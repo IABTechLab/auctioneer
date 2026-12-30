@@ -1109,6 +1109,18 @@ pub(super) fn engine_warning(
     Ok(())
 }
 
+fn response_engine_warning(
+    message: &'static str,
+    receiver: Option<&BidderName>,
+    bookkeeping: &mut BookkeepingBudget,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+    prebid: &mut Vec<ErrorEntry>,
+) {
+    if engine_warning(message, receiver, bookkeeping, bundles, prebid).is_err() {
+        log::warn!(target: "auctioneer::modules", "general_response_diagnostic_omitted");
+    }
+}
+
 pub(super) struct ResponseStageInput<'a> {
     pub original: Option<&'a OriginalModuleScope>,
     pub plan: &'a AuctionPlan,
@@ -1254,13 +1266,13 @@ pub(super) fn response_stages(
                         .bids
                         .clear();
                     identities.get_mut(name).ok_or_else(invalid_scope)?.clear();
-                    engine_warning(
+                    response_engine_warning(
                         "general receiver processing unavailable",
                         Some(name),
                         bookkeeping,
                         bundles,
                         prebid,
-                    )?;
+                    );
                 }
             }
         }
@@ -1306,13 +1318,13 @@ pub(super) fn response_stages(
                 for ids in identities.values_mut() {
                     ids.clear();
                 }
-                engine_warning(
+                response_engine_warning(
                     "general aggregate processing unavailable",
                     None,
                     bookkeeping,
                     bundles,
                     prebid,
-                )?;
+                );
             }
         }
     }
@@ -1437,7 +1449,7 @@ fn unavailable() -> AuctionError {
 mod tests {
     use super::{
         EnrichmentConstruction, HostReadWindow, ModuleHostSnapshot, OriginalModuleScope,
-        append_final_diagnostics, append_warnings, plans_match,
+        append_final_diagnostics, append_warnings, plans_match, response_engine_warning,
     };
     use crate::bookkeeping::BookkeepingBudget;
     use crate::fanout::TmaxSource;
@@ -1537,6 +1549,24 @@ mod tests {
                 if nodes == 7 {
                     assert_eq!(budget.retained_peak().unwrap(), before);
                 }
+            }
+        }
+        for nodes in [7, 8] {
+            let mut budget = BookkeepingBudget::new(1024, nodes).unwrap();
+            let before = budget.retained_peak().unwrap();
+            let mut bundles = BTreeMap::new();
+            let mut warnings = Vec::new();
+            response_engine_warning(
+                "general aggregate processing unavailable",
+                None,
+                &mut budget,
+                &mut bundles,
+                &mut warnings,
+            );
+            assert_eq!(warnings.len(), usize::from(nodes == 8));
+            assert!(bundles.is_empty());
+            if nodes == 7 {
+                assert_eq!(budget.retained_peak().unwrap(), before);
             }
         }
     }

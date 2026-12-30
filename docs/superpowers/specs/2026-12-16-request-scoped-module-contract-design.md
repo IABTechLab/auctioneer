@@ -572,9 +572,9 @@ response declaration; do not invent an impossible response input to test it.
 | Role | Trait | Manifest | Implementation folder | Discovery | Inputs | Outputs | Stage | Privacy check | Timing | Failure behavior |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Bidder | Existing `Bidder` | `bidder.toml` | `auctioneer-provider/src/bidders/<key>/`, migrated from `auctioneer-bidder` | Existing bidder discovery/index rules, relocated with their owner | Bidder-specific authorized request/settings; sealed response | Budgeted requests, bids, bounded errors | Existing bidder execution | Existing bidder/alias activity, regulatory and host ceiling | Existing auction cutoff and tmax rules, with the enrichment-only adjustment below | Existing bidder error/no-bid/partial-result semantics |
-| Enrichment | Planned `EnrichmentProvider` | `enrichment.toml` | `auctioneer-provider/src/enrichment/<key>/` | Committed-folder generated role wiring into existing indexes | Authorized typed view/settings; sealed response | Budgeted requests and sealed typed patch | Exchange hook after privacy, before projection | `Rtd`, `enrichUfpd`, recipient vendor/purposes, applicable regulations and host ceiling | Original cutoff, module allowance and protected minimum bidder window | Discard uncommitted patch; continue with last authorized committed data |
-| Analytics | Planned `AnalyticsProvider` | `analytics.toml` | `auctioneer-provider/src/analytics/<key>/` | Committed-folder generated role wiring into existing indexes | Funded authorized outcome summary/settings | Budgeted delivery plan and bounded status | After response completion under admitted host owner | `Analytics`, `reportAnalytics`, same resolved recipient decision and host ceiling | Finite total post-response deadline and host lifetime; no response wait | Best effort; release its owner; completed response remains unchanged |
-| General | Planned stage-specific `GeneralModule` operations | `general.toml` | `auctioneer-provider/src/general/<key>/` | Committed-folder generated stage/role wiring into existing indexes | Stage-specific projected request, receiver, candidate-set or response facts | Enumerated typed request restrictions, keep/reject masks or auction rejection; no arbitrary merge | Supported PBS-mapped stages below | `General` activity/data-access projection and host ceiling; local code has no recipient vendor | Original cutoff for request work; qualified bounded synchronous response pass after collection; no I/O or new tmax rule | Fixed no-bid for explicit processed rejection or auction-scoped engine case-(b) failure; valid receiver rejection/masks affect only their scope. Callback errors and cases (a)/(c) discard or skip with a fixed warning and continue; preserve valid siblings. Host execution denial skips the owner with the fixed operator-only WARN, not a wire warning. |
+| Enrichment | `EnrichmentProvider` | `enrichment.toml` | `auctioneer-provider/src/enrichment/<key>/` | Committed-folder generated role wiring into existing indexes | Authorized typed view/settings; sealed response | Budgeted requests and sealed typed patch | Exchange hook after privacy, before projection | `Rtd`, `enrichUfpd`, recipient vendor/purposes, applicable regulations and host ceiling | Original cutoff, module allowance and protected minimum bidder window | Discard uncommitted patch; continue with last authorized committed data |
+| Analytics | `AnalyticsProvider` | `analytics.toml` | `auctioneer-provider/src/analytics/<key>/` | Committed-folder generated role wiring into existing indexes | Funded authorized outcome summary/settings | Budgeted delivery plan and bounded status | After response completion under admitted host owner | `Analytics`, `reportAnalytics`, same resolved recipient decision and host ceiling | Finite total post-response deadline and host lifetime; no response wait | Best effort; release its owner; completed response remains unchanged |
+| General | Stage-specific `GeneralModule` operations | `general.toml` | `auctioneer-provider/src/general/<key>/` | Committed-folder generated stage/role wiring into existing indexes | Stage-specific projected request, receiver, candidate-set or response facts | Enumerated typed request restrictions, keep/reject masks or auction rejection; no arbitrary merge | Supported PBS-mapped stages below | `General` activity/data-access projection and host ceiling; local code has no recipient vendor | Original cutoff for request work; qualified bounded synchronous response pass after collection; no I/O or new tmax rule | Fixed no-bid for explicit processed rejection or auction-scoped engine case-(b) failure; valid receiver rejection/masks affect only their scope. Callback errors and cases (a)/(c) discard or skip with a fixed warning and continue; preserve valid siblings. Host execution denial skips the owner with the fixed operator-only WARN, not a wire warning. |
 
 
 ## Discovery, identity and activation
@@ -1951,8 +1951,9 @@ delivery, a direct exchange call with a supplied General plan but no executable
 qualified binding must refuse with the existing unavailable internal category
 before dispatch, rather than silently using the bidder-only path. This bridge
 does not implement the distinct admitted-General missing-host-ceiling no-bid
-contract. Full activation remains closed until the live joins and controllers
-below are complete.
+contract. The live joins and controllers below now implement that distinct
+no-bid outcome; physical adapter certification and real-host acceptance remain
+separate activation gates.
 
 Core moves the owned checked plan into `PreparedState.plan`. It separately
 projects only the active owners' typed settings into request-owned
@@ -2429,15 +2430,11 @@ grant, including recipient SF1 declaration and user opt-in when enforced by
 its existing evaluator. These conservative consequences belong to the
 reported packet decision, not an implied earlier channel-gate approval.
 
-The two abstract channel restrictions are approved, not shipped checks;
-their concrete write-flag and per-fact bindings have the separately reported
-packet approval. Direct confirmation is now recorded; implementation and
-qualification remain required. Item 13 must
-prove the receiver-writer combination refusal before any factory call and
-the independent analytics-recipient permitted/denied cases before summary
-construction. Activation remains unavailable until these approved gates are
-implemented and qualified in this same PR. They cannot be deferred as an
-unmentioned residual channel.
+The two channel restrictions and their reviewed write-flag/per-fact bindings
+are implemented. Item 13 verifies the receiver-writer combination refusal
+before any factory call and independent analytics-recipient permitted/denied
+cases before summary construction. Physical adapter qualification and real-host
+acceptance remain required; implementation is not a readiness certificate.
 
 The remaining approved information flows are routing outcomes: protected
 readers may narrow current membership, later protected readers may see that

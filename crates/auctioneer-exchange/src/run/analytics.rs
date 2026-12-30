@@ -809,6 +809,127 @@ mod tests {
     }
 
     #[test]
+    fn terminal_projection_deleted_vendor_cannot_silence_a_consented_sibling() {
+        use auctioneer_config_data::types::{
+            AccountConfig, EnforceAlgo, HostConfig, PurposeEnforcement, SpecialFeatureEnforcement,
+            TriState,
+        };
+        use auctioneer_openrtb::types::bid_request::BidRequest;
+        use auctioneer_privacy::ResolveOptions;
+        use auctioneer_privacy::gcl::{CmpRecord, Gcl};
+        use auctioneer_privacy::gvl::{Gvl, GvlStore};
+        use auctioneer_privacy::test_support::tc_encode::{
+            VendorSectionSpec, encode_core, valid_core_spec, with_minimal_dv,
+        };
+        use time::macros::datetime;
+
+        static DELETED: AnalyticsRegistration = AnalyticsRegistration {
+            key: "fake_analytics_deleted",
+            resource_contract: "fake_terminal_projection",
+            data_access: DataAccess {
+                ufpd: Access::Omit,
+                precise_geo: Access::Omit,
+                transaction_ids: Access::Omit,
+            },
+            recipient: RecipientRequirements {
+                vendor_id: 9,
+                ..RECIPIENT
+            },
+            endpoint,
+            factory: forbidden,
+        };
+        let mut core = valid_core_spec();
+        core.tcf_policy_version = 5;
+        core.purposes_consent = vec![1];
+        core.special_feature_optins = vec![1];
+        core.vendor_consent = VendorSectionSpec::Bitfield {
+            max_vendor_id: 9,
+            set: vec![8, 9],
+        };
+        let request: BidRequest = serde_json::from_value(json!({
+            "id": "fake_auction", "imp": [], "regs": {"gdpr": 1},
+            "user": {"consent": with_minimal_dv(&encode_core(&core))}
+        }))
+        .unwrap();
+        let mut policy = HostConfig::default();
+        policy.gdpr.enabled = true;
+        policy.gdpr.tcf2.enabled = true;
+        policy.gdpr.tcf2.purposes.insert(
+            1,
+            PurposeEnforcement {
+                enforce_algo: EnforceAlgo::Full,
+                enforce_purpose: TriState::Enabled,
+                enforce_vendors: TriState::Enabled,
+                vendor_exceptions: Vec::new(),
+            },
+        );
+        policy.gdpr.tcf2.special_features.insert(
+            1,
+            SpecialFeatureEnforcement {
+                enforce: TriState::Enabled,
+                vendor_exceptions: Vec::new(),
+            },
+        );
+        let gvl = Gvl::load_from_json(
+            &json!({
+                "gvlSpecificationVersion": 3, "tcfPolicyVersion": 5,
+                "vendorListVersion": core.vendor_list_version,
+                "lastUpdated": "2026-07-01T00:00:00Z",
+                "purposes": {"1": {"id": 1, "name": "Purpose"}},
+                "specialPurposes": {}, "features": {},
+                "specialFeatures": {"1": {"id": 1, "name": "Location"}},
+                "vendors": {
+                    "8": {"id": 8, "name": "fake_consented", "purposes": [1],
+                        "legIntPurposes": [], "flexiblePurposes": [], "specialFeatures": [1]},
+                    "9": {"id": 9, "name": "fake_deleted", "purposes": [1],
+                        "legIntPurposes": [], "flexiblePurposes": [], "specialFeatures": [1],
+                        "deletedDate": "2026-08-28T00:00:00Z"}
+                }
+            })
+            .to_string(),
+            None,
+        )
+        .unwrap();
+        let store = GvlStore::for_test(vec![(3, u32::from(core.vendor_list_version), gvl)]);
+        let gcl = Gcl::for_test(
+            vec![CmpRecord {
+                id: core.cmp_id,
+                deleted_date: None,
+            }],
+            datetime!(2027-01-01 00:00 UTC),
+        );
+        let privacy = PrivacyContext::resolve(
+            &request,
+            &AccountConfig::default(),
+            &policy,
+            &store,
+            &gcl,
+            datetime!(2026-08-29 12:00 UTC),
+            ResolveOptions::default(),
+        )
+        .unwrap()
+        .context;
+        assert!(privacy.consent_usable);
+        assert!(privacy.tcf.as_deref().unwrap().vendor_consent.contains(9));
+        assert!(
+            privacy
+                .gvl
+                .vendor(9)
+                .unwrap()
+                .is_deleted_at(privacy.authorization_now)
+        );
+        let response = response(&[]);
+        let host = host();
+        for selected in [[&DELETED, &REGISTRY[0]], [&REGISTRY[0], &DELETED]] {
+            let projection = project_terminal(&input(&response, &[], &privacy, &host, &selected))
+                .unwrap()
+                .unwrap();
+            assert_eq!(projection.recipients.len(), 1);
+            assert_eq!(projection.recipients[0].0.key, "fake_analytics_omit");
+        }
+    }
+
+    #[test]
     fn terminal_projection_required_ufpd_and_identifier_union_are_independent() {
         let denied = Host {
             restrictions: HostRestrictions {

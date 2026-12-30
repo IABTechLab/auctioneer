@@ -1576,7 +1576,8 @@ mod tests {
             [
                 json!({"id": "fake_module_auction", "cur": "USD", "seatbid": [{"seat": "fake_upstream", "bid": [{
                     "id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64, "adm": "fake_creative",
-                    "crid": "fake_creative_id", "w": 300_u32, "h": 250_u32, "mtype": 1_u8}]}]}),
+                    "crid": "fake_creative_id", "w": 300_u32, "h": 250_u32, "mtype": 1_u8,
+                    "cat": null, "attr": "fake_wrong_type"}]}]}),
                 json!({"id": "1"}),
                 json!({"id": "delivered"}),
                 json!({"outcome": if bids { "bids" } else { "no_bid" }, "admitted": 2_u32,
@@ -3194,6 +3195,7 @@ mod tests {
 
         pub(super) fn direct_host_boundary(binding: &NativeBinding<'_>) {
             use auctioneer_core::config::module_settings::RuntimeModuleSettings;
+            use auctioneer_exchange::budgets::BidderBudgets;
             use auctioneer_exchange::context::{ModuleExecutionInput, RequestConstructionLimits};
             use auctioneer_exchange::scrub::DisclosureAudit;
             use auctioneer_exchange::{
@@ -3234,7 +3236,13 @@ mod tests {
                 let plan = AuctionPlan::new(
                     ResolvedAliases::wrap(aliases),
                     BTreeSet::new(),
-                    BTreeMap::new(),
+                    BTreeMap::from([(
+                        BidderName::new("fake_aaa"),
+                        BidderBudgets {
+                            max_transport_bytes: limits.max_transport_bytes,
+                            max_decoded_bytes: limits.max_decoded_bytes,
+                        },
+                    )]),
                     BTreeMap::new(),
                 )
                 .with_boot_envelope(BootEnvelope {
@@ -3436,7 +3444,7 @@ mod tests {
         use serde_json::json;
         use std::mem::{align_of, size_of};
         use std::ptr;
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
         use std::sync::{Arc, Mutex};
         use std::task::{Context, Poll, Waker};
         use std::time::Duration;
@@ -3463,6 +3471,9 @@ mod tests {
             clock: Arc<FakeClock>,
             limits: ResolvedIsolateLimits,
             responses: Mutex<Responses>,
+            enrichment_timeout_nanos: AtomicU64,
+            receiver_blocks_expected: AtomicBool,
+            boundary_tmax: Mutex<Option<&'static [u8]>>,
         }
 
         impl Host {
@@ -3487,11 +3498,41 @@ mod tests {
                             bidder_calls: 0,
                         },
                     }),
+                    enrichment_timeout_nanos: AtomicU64::new(0),
+                    receiver_blocks_expected: AtomicBool::new(true),
+                    boundary_tmax: Mutex::new(None),
                 }
+            }
+
+            pub(super) fn boundary_case(
+                &self,
+                timeout_lateness: Option<Duration>,
+                tmax: Option<&'static [u8]>,
+            ) {
+                self.receiver_blocks_expected.store(false, Ordering::SeqCst);
+                *self.boundary_tmax.lock().unwrap() = tmax;
+                self.enrichment_timeout_nanos.store(
+                    timeout_lateness.map_or(0, |late| {
+                        u64::try_from(late.as_nanos())
+                            .unwrap()
+                            .checked_add(1)
+                            .unwrap()
+                    }),
+                    Ordering::SeqCst,
+                );
             }
 
             pub(super) fn counts(&self) -> Counts {
                 self.responses.lock().unwrap().counts
+            }
+
+            pub(super) fn replace_bidder_responses(&self, replies: Vec<BidderCallResult>) {
+                assert!(
+                    replies.len() <= usize::try_from(self.limits.max_outbound_requests).unwrap()
+                );
+                let mut responses = self.responses.lock().unwrap();
+                assert_eq!(responses.counts.bidder_calls, 0);
+                responses.bidders = Some(replies);
             }
 
             fn module_result(
@@ -3560,7 +3601,20 @@ mod tests {
                 calls: Vec<BidderCall>,
                 cutoff: MonotonicInstant,
             ) -> Batch {
-                self.module_result(role, key, calls, cutoff)
+                let lateness = self.enrichment_timeout_nanos.load(Ordering::SeqCst);
+                let result = self.module_result(role, key, calls, cutoff);
+                if role == Role::Enrichment && lateness != 0 {
+                    drop(result?);
+                    let wait = cutoff
+                        .checked_duration_since(self.clock.now_monotonic())
+                        .unwrap();
+                    self.clock.advance(
+                        wait.checked_add(Duration::from_nanos(lateness.checked_sub(1).unwrap()))
+                            .unwrap(),
+                    );
+                    return Err(FanoutInternalError::NoOutboundCapability);
+                }
+                result
             }
 
             fn bidder_result(&self, calls: Vec<BidderCall>, deadline: AuctionDeadline) -> Batch {
@@ -3588,11 +3642,24 @@ mod tests {
                     .filter(|total| *total <= self.limits.max_outbound_requests)
                     .expect("existing installed outbound call limit");
                 for (call, result) in calls.into_iter().zip(&results) {
+                    if let Some(fragment) = *self.boundary_tmax.lock().unwrap() {
+                        assert!(
+                            call.request
+                                .body()
+                                .windows(fragment.len().checked_add(1).unwrap())
+                                .any(|window| {
+                                    window.starts_with(fragment)
+                                        && matches!(window.last(), Some(b',' | b'}'))
+                                }),
+                            "the bidder body must use the independent boundary-case tmax"
+                        );
+                    }
                     assert_eq!(
                         contains(call.request.body(), br#""context":1"#),
                         responses.counts.enrichment == 1
+                            && self.enrichment_timeout_nanos.load(Ordering::SeqCst) == 0
                     );
-                    if receiver_scoped {
+                    if receiver_scoped && self.receiver_blocks_expected.load(Ordering::SeqCst) {
                         let base = contains(call.request.body(), br#""badv":["fake_aaa"]"#);
                         let alias = contains(call.request.body(), br#""badv":["fake_alias"]"#);
                         assert_ne!(base, alias);
@@ -3603,7 +3670,7 @@ mod tests {
                         assert_response_caps(response, &call);
                     }
                 }
-                if receiver_scoped {
+                if receiver_scoped && self.receiver_blocks_expected.load(Ordering::SeqCst) {
                     assert_eq!((base_seen, alias_seen), (true, true));
                 }
                 results
@@ -4003,6 +4070,14 @@ mod tests {
             wrapped
         }
 
+        #[derive(Clone, Copy)]
+        enum BoundaryRead {
+            Ready,
+            MissingEnrichment,
+            SlowEnrichment,
+            SlowAnalytics,
+        }
+
         struct Fixture {
             profile: AuctionResourceProfile,
             bindings: Vec<BidderImplementationBinding>,
@@ -4015,6 +4090,7 @@ mod tests {
             analytics: Arc<AnalyticsHost>,
             registry: Option<BidderRegistry>,
             mode: HostMode,
+            boundary_read: BoundaryRead,
         }
 
         impl HostRestrictionSource for Fixture {
@@ -4023,6 +4099,14 @@ mod tests {
             }
 
             fn module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions> {
+                match (self.boundary_read, component) {
+                    (BoundaryRead::MissingEnrichment, Component::Rtd(_)) => return None,
+                    (BoundaryRead::SlowEnrichment, Component::Rtd(_))
+                    | (BoundaryRead::SlowAnalytics, Component::Analytics(_)) => {
+                        self.clock.advance(Duration::from_millis(4));
+                    }
+                    _ => {}
+                }
                 let mut answer = UnrestrictedHostRestrictions.module_restrictions(component)?;
                 if let HostMode::ConstructionAdvance { enrichment } = self.mode
                     && matches!(component, Component::Rtd("fake_enrichment_recipient"))
@@ -4094,6 +4178,7 @@ mod tests {
                     analytics,
                     registry: None,
                     mode: HostMode::FixedReadyUnrestricted,
+                    boundary_read: BoundaryRead::Ready,
                 }
             }
 
@@ -4271,6 +4356,280 @@ mod tests {
             }
         }
 
+        fn timing_and_role_boundaries() {
+            // Each row is a subset of the admitted processed corpus: no new
+            // owner/settings/list/string storage. tmax occupies its existing
+            // inline field; the request's nodes/bytes are checked below. The
+            // native script's actual layouts include its fixed timing controls.
+            let processed = Case::Processed {
+                writer_first: false,
+                raw: Action::Continue,
+                aggregate: Action::Continue,
+                final_selected: 1,
+            };
+            for (read, general, enrichment, tmax, late, expected_tmax, sends, bidders) in [
+                (
+                    BoundaryRead::Ready,
+                    false,
+                    true,
+                    40,
+                    None,
+                    Some(b"\"tmax\":40".as_slice()),
+                    0,
+                    2,
+                ),
+                (
+                    BoundaryRead::MissingEnrichment,
+                    false,
+                    true,
+                    100,
+                    None,
+                    Some(b"\"tmax\":100".as_slice()),
+                    0,
+                    2,
+                ),
+                (
+                    BoundaryRead::SlowEnrichment,
+                    false,
+                    true,
+                    100,
+                    None,
+                    Some(b"\"tmax\":100".as_slice()),
+                    0,
+                    2,
+                ),
+                (
+                    BoundaryRead::Ready,
+                    true,
+                    true,
+                    40,
+                    None,
+                    Some(b"\"tmax\":40".as_slice()),
+                    0,
+                    2,
+                ),
+                (
+                    BoundaryRead::SlowAnalytics,
+                    true,
+                    false,
+                    100,
+                    None,
+                    Some(b"\"tmax\":100".as_slice()),
+                    0,
+                    2,
+                ),
+                (
+                    BoundaryRead::Ready,
+                    false,
+                    true,
+                    100,
+                    None,
+                    Some(b"\"tmax\":71".as_slice()),
+                    1,
+                    2,
+                ),
+                (
+                    BoundaryRead::Ready,
+                    false,
+                    true,
+                    100,
+                    Some(0),
+                    Some(b"\"tmax\":46".as_slice()),
+                    1,
+                    2,
+                ),
+                (
+                    BoundaryRead::Ready,
+                    false,
+                    true,
+                    100,
+                    Some(1),
+                    Some(b"\"tmax\":45".as_slice()),
+                    1,
+                    2,
+                ),
+                (
+                    BoundaryRead::Ready,
+                    false,
+                    true,
+                    100,
+                    Some(29),
+                    Some(b"\"tmax\":17".as_slice()),
+                    1,
+                    2,
+                ),
+                (BoundaryRead::Ready, false, true, 100, Some(30), None, 1, 0),
+                (BoundaryRead::Ready, false, true, 100, Some(75), None, 1, 0),
+            ] {
+                let mut binding = super::finite_live::reviewed_binding();
+                binding.execution.maximum_sync_duration = Duration::from_millis(3);
+                let corpus = GeneralCorpus::with_recipients(processed).unwrap();
+                corpus.admit().unwrap();
+                let profile = install(&corpus, NativeEvidence::Reviewed(&binding)).unwrap();
+                let mut host = Fixture::new(profile, Case::Receiver);
+                host.boundary_read = read;
+                host.script
+                    .boundary_case(late.map(Duration::from_millis), expected_tmax);
+                let (mut request, mut policy) = corpus.into_parts();
+                request.tmax = Some(tmax);
+                policy.general.processed_auction_request.clear();
+                policy.general.bidder_request.clear();
+                if !general {
+                    policy.general.raw_bidder_response.clear();
+                    policy.general.all_processed_bid_responses.clear();
+                    policy.general.auction_response.clear();
+                    policy.general_settings = None;
+                }
+                if !enrichment {
+                    policy.enrichment.clear();
+                }
+                // Only this row needs the analytics host read. Every other row
+                // checks enrichment independently of post-egress scheduling.
+                if !matches!(read, BoundaryRead::SlowAnalytics) {
+                    policy.analytics.clear();
+                }
+                let settings = direct_config(policy);
+                let total = host.profile.derived().auction_charges.total().unwrap();
+                let ledger = Arc::new(AuctionBudget::new(total));
+                let gate = AdmissionGate::new(host.profile.inputs().limits.max_concurrent_auctions);
+                let funding =
+                    AuctionFunding::prepay(&host.profile, &ledger, gate.try_acquire().unwrap())
+                        .unwrap();
+                let original = to_value(&request).unwrap();
+                let prepared = prepare_auction(
+                    &settings,
+                    AuctionInput::Typed {
+                        request: &request,
+                        headers: RequestHeaders::default(),
+                    },
+                    host.services(),
+                    funding,
+                )
+                .unwrap();
+                let completed = block_on(prepared.run())
+                    .expect("a recipient-local refusal is not an Internal error");
+                assert!(!completed.outcome().is_general_rejected());
+                assert_eq!(completed.outcome().selected_bid(0).is_some(), bidders != 0);
+                assert_eq!(
+                    host.script.counts(),
+                    native_script::Counts {
+                        enrichment: sends,
+                        analytics: 0,
+                        bidder_calls: bidders,
+                    }
+                );
+                let mut response = completed.into_wire_response().unwrap();
+                assert_eq!(
+                    to_value(response.response()).unwrap()["ext"]["tmaxrequest"],
+                    json!(tmax)
+                );
+                assert_eq!(to_value(&request).unwrap(), original);
+                assert_eq!(ledger.in_use(), total);
+                response.finish(CompletionStatus::Error);
+                drop(response);
+                assert_eq!(ledger.in_use(), 0);
+                assert_eq!(gate.in_use(), 0);
+                assert_eq!(host.aux_work.in_use(), 0);
+                assert_eq!(host.aux_gate.in_use(), 0);
+            }
+        }
+
+        fn response_metadata_siblings(binding: &NativeBinding<'_>) {
+            let case = Case::Processed {
+                writer_first: false,
+                raw: Action::Continue,
+                aggregate: Action::Continue,
+                final_selected: 1,
+            };
+            for stage in ["raw", "aggregate", "final"] {
+                for malformed in [false, true] {
+                    let corpus = GeneralCorpus::with_recipients(case).unwrap();
+                    corpus.admit().unwrap();
+                    let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+                    let host = Fixture::new(profile, Case::Receiver);
+                    host.script.boundary_case(None, None);
+                    let mut replies = Vec::new();
+                    for invalid_receiver in [true, false] {
+                        let mut bid = json!({
+                            "id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64,
+                            "adm": "fake_creative", "crid": "fake_creative_id",
+                            "w": 300_u32, "h": 250_u32, "mtype": 1_u8
+                        });
+                        if invalid_receiver {
+                            // Optional null is absent; a wrong type rejects only
+                            // this bid. Neither changes a sibling's attribution.
+                            if malformed {
+                                bid["attr"] = json!("fake_wrong_type");
+                            } else {
+                                bid["cat"] = json!(null);
+                            }
+                        }
+                        replies.push(BidderCallResult {
+                            result: Ok(BidderHttpResponse::new(
+                                200,
+                                Vec::new(),
+                                serde_json::to_vec(
+                                    &json!({"id": "fake_module_auction", "cur": "USD",
+                                    "seatbid": [{"seat": "fake_upstream", "bid": [bid]}]}),
+                                )
+                                .unwrap(),
+                            )),
+                            elapsed: Duration::ZERO,
+                        });
+                    }
+                    host.script.replace_bidder_responses(replies);
+                    let (request, mut policy) = corpus.into_parts();
+                    policy.enrichment.clear();
+                    policy.analytics.clear();
+                    policy.general.processed_auction_request.clear();
+                    policy.general.bidder_request.clear();
+                    if stage != "raw" {
+                        policy.general.raw_bidder_response.clear();
+                    }
+                    if stage != "aggregate" {
+                        policy.general.all_processed_bid_responses.clear();
+                    }
+                    if stage != "final" {
+                        policy.general.auction_response.clear();
+                    }
+                    let settings = direct_config(policy);
+                    let total = host.profile.derived().auction_charges.total().unwrap();
+                    let ledger = Arc::new(AuctionBudget::new(total));
+                    let gate =
+                        AdmissionGate::new(host.profile.inputs().limits.max_concurrent_auctions);
+                    let funding =
+                        AuctionFunding::prepay(&host.profile, &ledger, gate.try_acquire().unwrap())
+                            .unwrap();
+                    let prepared = prepare_auction(
+                        &settings,
+                        AuctionInput::Typed {
+                            request: &request,
+                            headers: RequestHeaders::default(),
+                        },
+                        host.services(),
+                        funding,
+                    )
+                    .unwrap();
+                    let mut completed = block_on(prepared.run()).unwrap();
+                    assert!(!completed.outcome().is_general_rejected());
+                    assert_eq!(host.script.counts().bidder_calls, 2);
+                    let bundles = completed.outcome().bidders();
+                    assert_eq!(
+                        bundles["fake_aaa"].bids.len(),
+                        usize::from(!malformed),
+                        "{stage}"
+                    );
+                    assert_eq!(bundles["fake_alias"].bids.len(), 1, "{stage}");
+                    assert!(bundles["fake_alias"].dispatched);
+                    assert!(completed.outcome().selected_bid(0).is_some());
+                    completed.finish(CompletionStatus::Success);
+                    drop(completed);
+                    assert_eq!(ledger.in_use(), 0);
+                    assert_eq!(gate.in_use(), 0);
+                }
+            }
+        }
+
         pub(super) fn completion(binding: &NativeBinding<'_>) {
             for case in [
                 Case::Processed {
@@ -4318,6 +4677,8 @@ mod tests {
                 assert_eq!(response.response().id, "fake_module_auction");
             }
             construction_pair(binding);
+            timing_and_role_boundaries();
+            response_metadata_siblings(binding);
         }
 
         pub(super) fn refusals(binding: &NativeBinding<'_>) {

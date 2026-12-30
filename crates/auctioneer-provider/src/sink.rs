@@ -463,11 +463,14 @@ impl<'budget> RequestSinkState<'budget> {
         self.accepted.len()
     }
 
-    pub(super) fn try_finalize<T, E>(
+    pub(super) fn try_finalize<T, E, F>(
         self,
         construction_failure: E,
-        mut finalize: impl FnMut(BidderHttpRequest) -> Result<T, E>,
-    ) -> Result<Vec<T>, E> {
+        mut finalize: F,
+    ) -> Result<Vec<T>, E>
+    where
+        F: FnMut(BidderHttpRequest) -> Result<T, E>,
+    {
         if !self.errors.is_empty()
             || self.suppressed_error_count != 0
             || self.rejected_call_count != 0

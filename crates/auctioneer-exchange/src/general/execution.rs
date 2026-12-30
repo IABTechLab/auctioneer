@@ -1737,7 +1737,8 @@ mod tests {
     use super::{
         GeneralExecution, GeneralExecutionError, GeneralExecutionInput, GeneralInstances,
         GeneralWarning, GeneralWarningKind, ProcessedDecision, ProjectionBinding, ScopedBid,
-        construct_instances, general_population, plan_entries,
+        construct_instances, general_population, plan_entries, record_drops, retained_processed,
+        validate_entries,
     };
     use crate::context::RequestConstructionLimits;
     use crate::fanout::{AuctionDeadline, TmaxSource};
@@ -1779,7 +1780,10 @@ mod tests {
         RequestConstructionCosts, ResolvedIsolateLimits, TargetPlatformConstants,
     };
     use serde_json::json;
-    use std::{ptr, time::Duration};
+    use std::{
+        ptr,
+        time::{Duration, Instant},
+    };
 
     const fn capabilities(
         processed: &'static [GeneralFactRequirement],
@@ -2169,6 +2173,64 @@ mod tests {
                 impression_index: 0,
             },
         ]
+    }
+
+    #[test]
+    fn receiver_run_preparation_handles_the_parse_population_without_prefix_rescans() {
+        // One membership per parsed node is a conservative stress upper bound,
+        // not a claim this synthetic population fits the wire byte ceiling.
+        let count = usize::try_from(
+            auctioneer_config_data::product_host_default()
+                .resource_limits
+                .max_parsed_nodes,
+        )
+        .unwrap();
+        assert_eq!(count, 65_536);
+        let input = request();
+        let memberships: Vec<_> = (0..count)
+            .map(|original_index| RequestedEntryFacts {
+                original_index,
+                receiver: ReceiverFacts {
+                    original_index,
+                    requested: "fake_receiver",
+                    canonical: "fake_bidder",
+                },
+                impression_index: 0,
+            })
+            .collect();
+        let before = vec![true; count];
+        let mut after = before.clone();
+        *after.last_mut().unwrap() = false;
+        let started = Instant::now();
+        validate_entries(&input, &memberships).unwrap();
+        let mut warnings = Vec::new();
+        record_drops(&memberships, &before, &after, &OWNERS[0], &mut warnings).unwrap();
+        let retained = retained_processed(&OWNERS[0], &input, &memberships).unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].receiver_index,
+            Some(count.checked_sub(1).unwrap())
+        );
+        assert_eq!(retained.len(), count);
+        assert_eq!(retained.first().unwrap().receiver_index, 0);
+        assert_eq!(
+            retained.last().unwrap().receiver_index,
+            count.checked_sub(1).unwrap()
+        );
+        println!("General receiver-run preparation: entries={count}; elapsed={elapsed:?}");
+        let mut reversed = entries();
+        reversed[0].receiver.original_index = 9;
+        assert_eq!(
+            validate_entries(&input, &reversed),
+            Err(GeneralError::InvalidAction)
+        );
+        let mut mismatched = entries();
+        mismatched[1].receiver.original_index = 3;
+        assert_eq!(
+            validate_entries(&input, &mismatched),
+            Err(GeneralError::InvalidAction)
+        );
     }
 
     fn bid(id: &str) -> TypedBid {
@@ -3045,6 +3107,8 @@ mod tests {
             first_state
                 .root
                 .domains
+                .as_ref()
+                .unwrap()
                 .as_ref()
                 .unwrap()
                 .iter()

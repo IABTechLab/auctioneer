@@ -47,6 +47,26 @@ the existing finite ledger, without a fitted reserve. General's allocation
 observation must fit the independently derived Context contribution itself,
 not merely the much larger full auction total. Keep the original total checks.
 
+The current backing row is `CandidateBackingSlot = Option<CandidateBacking>`,
+not the historical untagged row in the dated formulas below. Atomic module
+finalization's `(BidderCall, CallReservation)` buffer overlaps its accepted
+and ready buffers and is charged for both recipient roles. The native script's
+actual layout includes fixed scalar timeout controls and a borrowed static
+tmax assertion fragment; it does not retain request bodies or a growing log.
+The additional live controls select subsets of the processed corpus, keep
+the original endpoint/settings strings, and vary only inline tmax and host
+answers. Wrong-type/null candidate controls add no nested candidate backing;
+their finite raw reply owner uses the larger literal below. Broader decoded
+storage remains charged against the unchanged installed byte/node caps.
+
+The old scaffold names `supplied_module_policy_never_silently_falls_back_in_either_input_representation`
+and `effective_policy_refuses_linked_module_activation_until_executor_is_installed`
+in dated RED records below are retired. Their current owners are
+`active_module_policy_never_silently_falls_back_in_either_input_representation`,
+`empty_module_selection_keeps_normal_funded_execution_and_the_supplied_policy`,
+and `effective_policy_accepts_linked_authoring_but_runtime_still_requires_qualification`.
+No historical result line is renamed into an execution claim for a new test.
+
 ## Approved input and phase gates
 
 Runtime scope amendment, 2026-12-18: the maintainer subsequently clarified
@@ -4053,7 +4073,7 @@ the plan-capacity boundary. Correctly implemented adjacent controls may pass.
 | General selection units | `repeated_in_range_indices_are_idempotent_in_both_response_sinks`; `overlength_repeated_indices_taint_without_changing_the_original_scope` |
 | Provider plan units | `general_plan_order_vectors_retain_only_the_requested_capacity`; `membership_and_stage_refusals_precede_an_already_detectable_conflict` |
 | Core profile units | `an_existing_binding_refuses_before_a_second_envelope_or_catalog_mismatch` |
-| Existing copied-core child | `config_callbacks::effective_policy_refuses_linked_module_activation_until_executor_is_installed`; `config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable` |
+| Existing copied-core child | `config_callbacks::effective_policy_accepts_linked_authoring_but_runtime_still_requires_qualification`; `config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable` |
 
 Retain all 43 prior child names and add those two, with literal census 45,
 resource-only filtered count 45 and zero-run filtered count 46. Do not alter

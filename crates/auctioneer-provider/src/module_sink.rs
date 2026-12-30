@@ -109,11 +109,10 @@ impl<'budget> ModuleRequestConstruction<'budget> {
     /// # Errors
     /// Returns `construction_failure` when any sink operation failed, or the
     /// finalizer's error. Either failure refunds every accepted sibling.
-    pub fn try_finalize<T, E>(
-        self,
-        construction_failure: E,
-        finalize: impl FnMut(crate::BidderHttpRequest) -> Result<T, E>,
-    ) -> Result<Vec<T>, E> {
+    pub fn try_finalize<T, E, F>(self, construction_failure: E, finalize: F) -> Result<Vec<T>, E>
+    where
+        F: FnMut(crate::BidderHttpRequest) -> Result<T, E>,
+    {
         self.state.try_finalize(construction_failure, finalize)
     }
 }

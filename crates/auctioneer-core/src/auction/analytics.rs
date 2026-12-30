@@ -12,8 +12,7 @@ use auctioneer_privacy::module_decision::{
 use auctioneer_provider::analytics::{AnalyticsProvider, AnalyticsRegistration, AnalyticsSummary};
 use auctioneer_provider::module_settings::analytics::SettingsMap;
 use auctioneer_provider::{
-    BidderHttpRequest, CallBudget, ModuleRequestConstruction, SinkLimits, TransportFinalize,
-    finalize_for_transport,
+    CallBudget, ModuleRequestConstruction, SinkLimits, TransportFinalize, finalize_for_transport,
 };
 use auctioneer_runtime::aux_work::{AuxWorkBudget, AuxWorkError, OwnedAuxWorkReservation};
 use auctioneer_runtime::{AuxGate, AuxPermit, Clock, MonotonicInstant, ResolvedIsolateLimits};
@@ -496,8 +495,11 @@ async fn deliver_recipient(
         drop(construction.into_outcome_discarding_accepted());
         return Some(());
     }
-    let accepted = construction.into_outcome().accepted;
-    let mut calls = finalize_calls(view, window, accepted)?;
+    let Some(mut calls) = finalize_calls(view, window, construction) else {
+        window.fence()?;
+        log::warn!(target: "auctioneer::modules", "analytics_construction_discarded");
+        return Some(());
+    };
     if calls.is_empty() {
         return Some(());
     }
@@ -526,29 +528,26 @@ async fn deliver_recipient(
 fn finalize_calls(
     view: &AnalyticsView<'_>,
     window: &mut AnalyticsWindow<'_>,
-    requests: Vec<BidderHttpRequest>,
+    construction: ModuleRequestConstruction<'_>,
 ) -> Option<Vec<BidderCall>> {
-    let mut calls = Vec::new();
-    calls.try_reserve_exact(requests.len()).ok()?;
     let options = TransportFinalize {
         gpc: None,
         compression: None,
         max_encoded_bytes: view.limits.max_outbound_request_bytes,
     };
-    for request in requests {
-        window.fence()?;
-        let (_metadata, finalized) = finalize_for_transport(request, &options);
-        let (_, remaining) = window.sample()?;
-        if let Ok(ready_request) = finalized {
-            calls.push(BidderCall {
-                request: ready_request,
+    construction
+        .try_finalize((), |request| {
+            window.fence().ok_or(())?;
+            let (_metadata, finalized) = finalize_for_transport(request, &options);
+            let (_, remaining) = window.sample().ok_or(())?;
+            Ok(BidderCall {
+                request: finalized.map_err(|_error| ())?,
                 timeout: remaining,
                 max_transport_bytes: view.limits.max_transport_bytes,
                 max_decoded_bytes: view.limits.max_decoded_bytes,
-            });
-        }
-    }
-    Some(calls)
+            })
+        })
+        .ok()
 }
 
 fn read_acknowledgements(

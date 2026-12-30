@@ -15,6 +15,7 @@ use crate::general::{
     RawResponseFacts, ReceiverDecision,
 };
 use crate::{ModuleConfigError, ModuleConfigInput};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Request-local control over the real processed-request view and action interface.
 pub type ProcessedHook<'a> = dyn Fn(&ProcessedFacts<'_>, &mut dyn ProcessedActions) -> Result<AuctionDecision, GeneralError>
@@ -85,19 +86,18 @@ pub fn create_general_with_program(program: FakeGeneralProgram) -> Box<dyn Gener
 pub fn create_general_from_settings(
     settings: FakeGeneralSettingsView<'_>,
 ) -> Box<dyn GeneralModule> {
-    SETTINGS_CONSTRUCTIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    SETTINGS_CONSTRUCTIONS.fetch_add(1, Ordering::SeqCst);
     let program = program_from_settings(settings).expect("fake_general_invalid_settings");
     create_general_with_program(program)
 }
 
-static SETTINGS_CONSTRUCTIONS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static SETTINGS_CONSTRUCTIONS: AtomicUsize = AtomicUsize::new(0);
 
 /// Monotonic factory-entry count for isolated, serial generated-catalog tests.
 /// It records no settings, protected facts or retained per-request data.
 #[must_use]
 pub fn settings_constructions() -> usize {
-    SETTINGS_CONSTRUCTIONS.load(std::sync::atomic::Ordering::SeqCst)
+    SETTINGS_CONSTRUCTIONS.load(Ordering::SeqCst)
 }
 
 /// The settings-free fake has no additional semantic configuration requirements.
