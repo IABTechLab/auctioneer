@@ -5047,3 +5047,20 @@ No consent, request or authority enters post-egress analytics. Its existing
 complete post row changes only by a nonnegative concrete-future excess.
 This fixture review supplies no physical certificate, timing adequacy claim or
 whole-PR approval; all 65 cases and final hosted gates still require execution.
+
+At `ffcfeacc`, settings job `162897452825` executes the complete literal
+65-case corpus: `55 passed; 10 failed` in 0.26s; the parent reports
+`24 passed; 1 failed` in 342.65s. Every original case still passes. These
+failures expose fixture assumptions, not permission to weaken assertions:
+the completed response must be dropped before checking release of its retained
+auction funding, and normalization removes the inherited TEST-NET address
+before General can read it. The new corpus reuses that longer String backing
+for the existing normalization-positive public-IP control; the old 55 inputs,
+storage formulas and workload limits remain unchanged. Preserve every zero,
+precision, dispatch, sentinel and log assertion.
+
+Publish those fixture corrections with the semicolon-scope lint repair, then
+require the fixed operator-warning assertions to execute on GitHub before
+publishing their runtime implementation. The cleanup failure previously masked
+those checks and is not credited as their RED. Runtime/source-recipe work may
+continue locally meanwhile. No local test, Clippy or proof execution is used.

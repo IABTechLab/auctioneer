@@ -1024,6 +1024,19 @@ mod tests {
         assert!(detail.contains(reason), "expected {reason}, got {detail}");
     }
 
+    fn assert_supplied_module_semantic_refusal(complete: &Value) {
+        let modules = complete.clone();
+        let data = json!({"schema_version": 1_u64, "modules": modules});
+        let structural: AuctioneerAppConfig = serde_json::from_value(data.clone()).unwrap();
+        structural
+            .validate()
+            .expect("the semantic activation refusal must be reached");
+        assert_production_error(
+            &Fixture::new(&envelope(&data)),
+            "config store extraction failed: Validation at runtime",
+        );
+    }
+
     #[test]
     fn production_resolution_funds_supplied_module_refusal_and_cleanup() {
         let names: Vec<_> = (0_usize..128)
@@ -1061,18 +1074,7 @@ mod tests {
         for (_stage, entries) in retained.general.entries() {
             assert!(entries.is_empty());
         }
-        {
-            let modules = complete.clone();
-            let data = json!({"schema_version": 1_u64, "modules": modules});
-            let structural: AuctioneerAppConfig = serde_json::from_value(data.clone()).unwrap();
-            structural
-                .validate()
-                .expect("the semantic activation refusal must be reached");
-            assert_production_error(
-                &Fixture::new(&envelope(&data)),
-                "config store extraction failed: Validation at runtime",
-            )
-        };
+        assert_supplied_module_semantic_refusal(&complete);
         let mut oversized_modules = complete;
         oversized_modules["enrichment"]
             .as_array_mut()

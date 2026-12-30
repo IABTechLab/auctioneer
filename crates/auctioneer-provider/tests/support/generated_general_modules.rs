@@ -2357,7 +2357,7 @@ mod tests {
         use auctioneer_runtime::{AdmissionGate, AuctionBudget, Clock as _, FakeClock, SeededRng};
         use futures::executor::block_on;
         use serde_json::{json, to_value};
-        use std::future::{Future, Ready, ready};
+        use std::future::{Future, ready};
         use std::mem::{align_of, size_of};
         use std::num::NonZeroU64;
         use std::pin::Pin;
@@ -3880,7 +3880,7 @@ mod tests {
                     "ext": {"prebid": {"bidder": {(WIRE): {}}}}}],
                 "site": {"domain": "publisher.example", "publisher": {"id": "fake_account"}},
                 "user": {"id": "fake_user", "consent": consent(row.sf1())},
-                "device": {"ip": "198.51.100.42"}, "regs": {"gdpr": 1_u8}
+                "device": {"ip": "8.8.8.8"}, "regs": {"gdpr": 1_u8}
             })
         }
 
@@ -3889,6 +3889,12 @@ mod tests {
             let ext = input.imp[0].ext.as_mut().unwrap();
             let prebid = ext.prebid.as_mut().unwrap();
             prebid.bidder = BTreeMap::from([(WIRE.to_owned(), json!({}))]);
+            let address = input.device.as_mut().unwrap().ip.as_mut().unwrap();
+            assert_eq!(address.as_str(), "198.51.100.42");
+            // Normalization removes TEST-NET-2. Reuse its longer backing for
+            // the existing public-IP positive, without growing fixture storage.
+            address.clear();
+            address.push_str("8.8.8.8");
             input.user.as_mut().unwrap().consent = Some(consent(row.sf1()));
             input.regs.as_mut().unwrap().gdpr = Some(1);
             input
@@ -4663,7 +4669,7 @@ mod tests {
                 assert!(alloc_track::peak_since(baseline) <= total);
                 assert_eq!(ledger.in_use(), total);
                 Observed {
-                    response,
+                    response: Some(response),
                     selected,
                     general_rejected,
                     required_warnings,
@@ -4677,7 +4683,7 @@ mod tests {
         }
 
         struct Observed {
-            response: CompletedResponse,
+            response: Option<CompletedResponse>,
             selected: bool,
             general_rejected: bool,
             required_warnings: usize,
@@ -4691,18 +4697,20 @@ mod tests {
         impl Observed {
             fn finish(&mut self) {
                 assert_eq!(self.transport.counts()[1], 0);
-                self.response.finish(CompletionStatus::Success);
+                let response = self.response.as_mut().unwrap();
+                response.finish(CompletionStatus::Success);
                 let counts = self.transport.counts();
-                self.response.finish(CompletionStatus::Success);
+                response.finish(CompletionStatus::Success);
                 assert_eq!(self.transport.counts(), counts);
                 assert_eq!(self.aux_work.in_use(), 0);
                 assert_eq!(self.aux_gate.in_use(), 0);
+                drop(self.response.take().unwrap());
                 assert_eq!(self.ledger.in_use(), 0);
             }
 
             fn fixed_rejection(&self) {
                 assert!(self.general_rejected);
-                let response = self.response.response();
+                let response = self.response.as_ref().unwrap().response();
                 assert_eq!(response.id, "fake_module_auction");
                 assert!(response.seatbid.is_empty());
                 assert_eq!(response.nbr, Some(0));
