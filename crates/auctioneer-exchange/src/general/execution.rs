@@ -1790,6 +1790,7 @@ mod tests {
         RequestConstructionCosts, ResolvedIsolateLimits, TargetPlatformConstants,
     };
     use serde_json::json;
+    use std::io::{self, Write as _};
     use std::{
         ptr,
         time::{Duration, Instant},
@@ -2195,7 +2196,7 @@ mod tests {
                 .max_parsed_nodes,
         )
         .unwrap();
-        assert_eq!(count, 65_536);
+        assert_eq!(count, 0x0001_0000);
         let input = request();
         let memberships: Vec<_> = (0..count)
             .map(|original_index| RequestedEntryFacts {
@@ -2228,7 +2229,12 @@ mod tests {
             retained.last().unwrap().receiver_index,
             count.checked_sub(1).unwrap()
         );
-        println!("General receiver-run preparation: entries={count}; elapsed={elapsed:?}");
+        let elapsed_ns = elapsed.as_nanos();
+        writeln!(
+            io::stdout().lock(),
+            "General receiver-run preparation: entries={count}; elapsed_ns={elapsed_ns}"
+        )
+        .unwrap();
         let mut reversed = entries();
         reversed[0].receiver.original_index = 9;
         assert_eq!(

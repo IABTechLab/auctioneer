@@ -309,6 +309,8 @@ mod tests {
         GeneralPrecision, RecipientRequirements,
     };
     use auctioneer_config_data::types::MediaType;
+    use auctioneer_privacy::gcl::{CmpRecord, Gcl};
+    use auctioneer_privacy::gvl::{Gvl, GvlStore};
     use auctioneer_privacy::module_decision::{DerivedReadSet, derived_analytics_allowed};
     use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions, PrivacyContext};
     use auctioneer_provider::analytics::{
@@ -808,16 +810,75 @@ mod tests {
         );
     }
 
+    fn deleted_vendor_authorities(list: u16, cmp: u16) -> (GvlStore, Gcl) {
+        use time::macros::datetime;
+        let gvl = Gvl::load_from_json(
+            &json!({
+                "gvlSpecificationVersion": 3_u32, "tcfPolicyVersion": 5_u32,
+                "vendorListVersion": list, "lastUpdated": "2026-07-01T00:00:00Z",
+                "purposes": {"1": {"id": 1_u8, "name": "Purpose"}},
+                "specialPurposes": {}, "features": {},
+                "specialFeatures": {"1": {"id": 1_u8, "name": "Location"}},
+                "vendors": {
+                    "8": {"id": 8_u16, "name": "fake_consented", "purposes": [1_u8],
+                        "legIntPurposes": [], "flexiblePurposes": [], "specialFeatures": [1_u8]},
+                    "9": {"id": 9_u16, "name": "fake_deleted", "purposes": [1_u8],
+                        "legIntPurposes": [], "flexiblePurposes": [], "specialFeatures": [1_u8],
+                        "deletedDate": "2026-08-28T00:00:00Z"}
+                }
+            })
+            .to_string(),
+            None,
+        )
+        .unwrap();
+        assert!(
+            gvl.vendor(9)
+                .unwrap()
+                .is_deleted_at(datetime!(2026-08-29 12:00 UTC))
+        );
+        (
+            GvlStore::for_test(vec![(3, u32::from(list), gvl)]),
+            Gcl::for_test(
+                vec![CmpRecord {
+                    id: cmp,
+                    deleted_date: None,
+                }],
+                datetime!(2027-01-01 00:00 UTC),
+            ),
+        )
+    }
+
+    fn deleted_vendor_policy() -> auctioneer_config_data::types::HostConfig {
+        use auctioneer_config_data::types::{
+            EnforceAlgo, HostConfig, PurposeEnforcement, SpecialFeatureEnforcement, TriState,
+        };
+        let mut policy = HostConfig::default();
+        policy.gdpr.enabled = true;
+        policy.gdpr.tcf2.enabled = true;
+        policy.gdpr.tcf2.purposes.insert(
+            1,
+            PurposeEnforcement {
+                enforce_algo: EnforceAlgo::Full,
+                enforce_purpose: TriState::Enabled,
+                enforce_vendors: TriState::Enabled,
+                vendor_exceptions: Vec::new(),
+            },
+        );
+        policy.gdpr.tcf2.special_features.insert(
+            1,
+            SpecialFeatureEnforcement {
+                enforce: TriState::Enabled,
+                vendor_exceptions: Vec::new(),
+            },
+        );
+        policy
+    }
+
     #[test]
     fn terminal_projection_deleted_vendor_cannot_silence_a_consented_sibling() {
-        use auctioneer_config_data::types::{
-            AccountConfig, EnforceAlgo, HostConfig, PurposeEnforcement, SpecialFeatureEnforcement,
-            TriState,
-        };
+        use auctioneer_config_data::types::AccountConfig;
         use auctioneer_openrtb::types::bid_request::BidRequest;
         use auctioneer_privacy::ResolveOptions;
-        use auctioneer_privacy::gcl::{CmpRecord, Gcl};
-        use auctioneer_privacy::gvl::{Gvl, GvlStore};
         use auctioneer_privacy::module_decision::RecipientUnavailable;
         use auctioneer_privacy::tcf::parse_tcf_v2;
         use auctioneer_privacy::test_support::tc_encode::{
@@ -849,68 +910,18 @@ mod tests {
             set: vec![8, 9],
         };
         let request: BidRequest = serde_json::from_value(json!({
-            "id": "fake_auction", "imp": [], "regs": {"gdpr": 1},
+            "id": "fake_auction", "imp": [], "regs": {"gdpr": 1_i32},
             "user": {"consent": with_minimal_dv(&encode_core(&core))}
         }))
         .unwrap();
-        let mut policy = HostConfig::default();
-        policy.gdpr.enabled = true;
-        policy.gdpr.tcf2.enabled = true;
-        policy.gdpr.tcf2.purposes.insert(
-            1,
-            PurposeEnforcement {
-                enforce_algo: EnforceAlgo::Full,
-                enforce_purpose: TriState::Enabled,
-                enforce_vendors: TriState::Enabled,
-                vendor_exceptions: Vec::new(),
-            },
-        );
-        policy.gdpr.tcf2.special_features.insert(
-            1,
-            SpecialFeatureEnforcement {
-                enforce: TriState::Enabled,
-                vendor_exceptions: Vec::new(),
-            },
-        );
-        let gvl = Gvl::load_from_json(
-            &json!({
-                "gvlSpecificationVersion": 3, "tcfPolicyVersion": 5,
-                "vendorListVersion": core.vendor_list_version,
-                "lastUpdated": "2026-07-01T00:00:00Z",
-                "purposes": {"1": {"id": 1, "name": "Purpose"}},
-                "specialPurposes": {}, "features": {},
-                "specialFeatures": {"1": {"id": 1, "name": "Location"}},
-                "vendors": {
-                    "8": {"id": 8, "name": "fake_consented", "purposes": [1],
-                        "legIntPurposes": [], "flexiblePurposes": [], "specialFeatures": [1]},
-                    "9": {"id": 9, "name": "fake_deleted", "purposes": [1],
-                        "legIntPurposes": [], "flexiblePurposes": [], "specialFeatures": [1],
-                        "deletedDate": "2026-08-28T00:00:00Z"}
-                }
-            })
-            .to_string(),
-            None,
-        )
-        .unwrap();
-        assert!(
-            gvl.vendor(9)
-                .unwrap()
-                .is_deleted_at(datetime!(2026-08-29 12:00 UTC))
-        );
+        let policy = deleted_vendor_policy();
         assert!(
             parse_tcf_v2(request.user.as_ref().unwrap().consent.as_deref().unwrap())
                 .unwrap()
                 .vendor_consent
                 .contains(9)
         );
-        let store = GvlStore::for_test(vec![(3, u32::from(core.vendor_list_version), gvl)]);
-        let gcl = Gcl::for_test(
-            vec![CmpRecord {
-                id: core.cmp_id,
-                deleted_date: None,
-            }],
-            datetime!(2027-01-01 00:00 UTC),
-        );
+        let (store, gcl) = deleted_vendor_authorities(core.vendor_list_version, core.cmp_id);
         let privacy = PrivacyContext::resolve(
             &request,
             &AccountConfig::default(),

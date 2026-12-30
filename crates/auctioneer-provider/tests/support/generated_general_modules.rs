@@ -510,10 +510,10 @@ mod tests {
                 model.vector("RetainedBlocking", 4)?,
                 processed_blocking_growth(model)?,
                 model.vector("CandidateIdsMap", 1)?,
-                times(5, model.collect("ScopedBid", 1)?)?,
-                model.vector("ScopedBid", 2)?,
-                times(2, response(model, 1)?)?,
-                response(model, 2)?,
+                times(5, model.collect("ScopedBid", 2)?)?,
+                model.vector("ScopedBid", 3)?,
+                times(2, response(model, 2)?)?,
+                response(model, 3)?,
                 warning_bytes(model, 13)?,
             ])
         }
@@ -1574,10 +1574,13 @@ mod tests {
                 ),
             };
             [
-                json!({"id": "fake_module_auction", "cur": "USD", "seatbid": [{"seat": "fake_upstream", "bid": [{
-                    "id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64, "adm": "fake_creative",
-                    "crid": "fake_creative_id", "w": 300_u32, "h": 250_u32, "mtype": 1_u8,
-                    "cat": null, "attr": "fake_wrong_type"}]}]}),
+                json!({"id": "fake_module_auction", "cur": "USD", "seatbid": [{"seat": "fake_upstream", "bid": [
+                    {"id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64, "adm": "fake_creative",
+                     "crid": "fake_creative_id", "w": 300_u32, "h": 250_u32, "mtype": 1_u8,
+                     "cat": null, "attr": "fake_wrong_type"},
+                    {"id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64, "adm": "fake_creative",
+                     "crid": "fake_creative_id", "w": 300_u32, "h": 250_u32, "mtype": 1_u8}
+                ]}]}),
                 json!({"id": "1"}),
                 json!({"id": "delivered"}),
                 json!({"outcome": if bids { "bids" } else { "no_bid" }, "admitted": 2_u32,
@@ -4555,6 +4558,7 @@ mod tests {
                             "adm": "fake_creative", "crid": "fake_creative_id",
                             "w": 300_u32, "h": 250_u32, "mtype": 1_u8
                         });
+                        let sibling = bid.clone();
                         if invalid_receiver {
                             // Optional null is absent; a wrong type rejects only
                             // this bid. Neither changes a sibling's attribution.
@@ -4564,13 +4568,17 @@ mod tests {
                                 bid["cat"] = json!(null);
                             }
                         }
+                        let mut bids = vec![bid];
+                        if invalid_receiver {
+                            bids.push(sibling);
+                        }
                         replies.push(BidderCallResult {
                             result: Ok(BidderHttpResponse::new(
                                 200,
                                 Vec::new(),
                                 serde_json::to_vec(
                                     &json!({"id": "fake_module_auction", "cur": "USD",
-                                    "seatbid": [{"seat": "fake_upstream", "bid": [bid]}]}),
+                                    "seatbid": [{"seat": "fake_upstream", "bid": bids}]}),
                                 )
                                 .unwrap(),
                             )),
@@ -4616,7 +4624,7 @@ mod tests {
                     let bundles = completed.outcome().bidders();
                     assert_eq!(
                         bundles["fake_aaa"].bids.len(),
-                        usize::from(!malformed),
+                        1 + usize::from(!malformed),
                         "{stage}"
                     );
                     assert_eq!(bundles["fake_alias"].bids.len(), 1, "{stage}");

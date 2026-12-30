@@ -241,16 +241,16 @@ mod tests {
 
     #[test]
     fn module_finalization_commits_the_whole_batch_or_refunds_every_sibling() {
-        for failed_index in [Some(0), Some(1), None] {
+        for failed_index in [Some(0_usize), Some(1_usize), None] {
             let budget = CallBudget::new(2);
             let policy = destination(false);
             let mut construction =
                 ModuleRequestConstruction::new(SinkLimits::new(2, 1), &budget, &policy);
-            for _ in 0..2 {
+            for _ in 0_usize..2 {
                 construction.as_sink().push_request(meta, body).unwrap();
             }
             assert_eq!(budget.remaining(), 0);
-            let mut next = 0;
+            let mut next = 0_usize;
             let ready = construction.try_finalize("construction", |_request| {
                 let index = next;
                 next += 1;

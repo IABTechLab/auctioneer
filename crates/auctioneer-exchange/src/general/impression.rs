@@ -304,8 +304,8 @@ mod tests {
                 assert_empty(&storage);
                 assert_eq!(serde_json::to_value(&input).unwrap(), before);
                 let valid = one_field(slot, json!([1_i64]));
-                let facts = impression_facts(7, &valid, &mut storage).unwrap();
-                assert_eq!(codes(&facts, slot).unwrap(), Some([1_i64].as_slice()));
+                let valid_facts = impression_facts(7, &valid, &mut storage).unwrap();
+                assert_eq!(codes(&valid_facts, slot).unwrap(), Some([1_i64].as_slice()));
             }
         }
     }

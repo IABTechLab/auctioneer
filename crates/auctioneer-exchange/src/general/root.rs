@@ -229,14 +229,14 @@ mod tests {
                 assert_eq!(actual, Err(MalformedBlockingField));
                 assert_empty(&storage);
                 assert_eq!(serde_json::to_value(&invalid_input).unwrap(), before);
-                let facts = root_blocks(&valid_input, &mut storage).unwrap();
-                let actual = match field {
-                    "badv" => facts.advertiser_domains,
-                    "bapp" => facts.app_bundles,
-                    "bcat" => facts.categories,
+                let valid_facts = root_blocks(&valid_input, &mut storage).unwrap();
+                let valid_field = match field {
+                    "badv" => valid_facts.advertiser_domains,
+                    "bapp" => valid_facts.app_bundles,
+                    "bcat" => valid_facts.categories,
                     _ => panic!("unknown root fixture field"),
                 };
-                assert_eq!(actual.unwrap(), Some(["fake_valid"].as_slice()));
+                assert_eq!(valid_field.unwrap(), Some(["fake_valid"].as_slice()));
             }
         }
     }

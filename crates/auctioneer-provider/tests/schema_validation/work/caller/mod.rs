@@ -3513,7 +3513,7 @@ fn module_validation_recipe() -> syn::Block {
             Some(services.resources.module_resources().ok_or_else(|| {
                 log::warn!(target: "auctioneer::modules", "module_qualification_unavailable");
                 unavailable()
-            })?,)
+            })?)
         } else { None };
         if let Some(checked_resource) = resources {
             let demand = ModuleDemand::measure(policy).map_err(|_error| unavailable())?;
