@@ -171,7 +171,7 @@ mod tests {
     fn unknown_error_no_bid_preserves_an_explicit_empty_seatbid_array() {
         let response = BidResponse {
             id: "fake_rejected_auction".into(),
-            nbr: Some(0),
+            nbr: Some(0_i32),
             ext: Some(json!({"warnings": ["fake_prior_warning"]})),
             ..BidResponse::default()
         };
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn ordinary_no_live_and_post_dispatch_no_bids_keep_their_existing_omission_rules() {
-        for reason in [None, Some(7)] {
+        for reason in [None, Some(7_i32)] {
             let response = BidResponse {
                 id: "fake_ordinary_no_bid".into(),
                 nbr: reason,

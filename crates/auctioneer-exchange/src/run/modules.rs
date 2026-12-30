@@ -121,10 +121,7 @@ pub(super) fn capture_host(
         .transpose();
     match result {
         Ok(snapshot) => (snapshot, false),
-        Err(_error) => {
-            log::warn!(target: "auctioneer::modules", "module host authorization unavailable");
-            (None, true)
-        }
+        Err(_error) => (None, true),
     }
 }
 
@@ -535,7 +532,24 @@ impl ModuleHostSnapshot {
             snapshot.insert(Component::Analytics(owner.key), source, &mut window)?;
         }
         window.sample()?;
+        snapshot.log_general_host_answers();
         Ok(snapshot)
+    }
+
+    fn log_general_host_answers(&self) {
+        if self.entries.iter().any(|(component, answer)| {
+            matches!(component, Component::General(_)) && answer.is_none()
+        }) {
+            log::warn!(target: "auctioneer::modules", "general_host_ceiling_unavailable");
+            return;
+        }
+        for (component, answer) in &self.entries {
+            if matches!(component, Component::General(_))
+                && answer.is_some_and(|ceilings| !ceilings.allow_fetch)
+            {
+                log::warn!(target: "auctioneer::modules", "general_host_execution_denied");
+            }
+        }
     }
 
     fn insert(

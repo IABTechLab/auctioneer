@@ -5064,3 +5064,21 @@ require the fixed operator-warning assertions to execute on GitHub before
 publishing their runtime implementation. The cleanup failure previously masked
 those checks and is not credited as their RED. Runtime/source-recipe work may
 continue locally meanwhile. No local test, Clippy or proof execution is used.
+
+Warning RED is confirmed at `c55bc2c8`, settings job `162906995495`:
+`63 passed; 2 failed` in 0.57s, with parent `24 passed; 1 failed` in
+547.18s. Both `module_host_fetch_controls_same_programs` and
+`general_host_mixed_denied_missing_prefers_unavailable` now reach their
+operator-log assertions and observe 0 instead of the required 1. The prior
+cleanup and public-IP controls pass, including the General precision and
+analytics ID/SF1 cases. Earlier masked assertions are not counted as RED.
+
+Publish the reviewed static-warning fix after this evidence: collect every
+host answer and pass the final window sample first; any missing General
+answer emits exactly one unavailable category and suppresses denial messages;
+otherwise emit one denied category per distinct denied General owner. Add no
+names or protected text, wire warnings, host queries, allocations or new owner.
+Remove the obsolete generic capture-error warning so original expiry does not
+become a host-capability diagnostic. Keep failure flags and source recipes
+identical in behavior apart from the specified operator messages. The complete
+65-case and full current-head hosted matrix remain mandatory.
