@@ -2048,7 +2048,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   outcome for host skip, and RTD's unchanged tmax when not invoked. These
   written channel/ordering corrections still require review; no extra
   maintainer decision or live gate is implied.
-- [ ] Add the specification's named cases to the same copied-core owner and
+- [x] Add the specification's named cases to the same copied-core owner and
   exact `EXPECTED_TESTS` census before execution:
   The planned `direct_general_plan_refuses_reader_receiver_writer` assertion
   is consolidated into the existing
@@ -3183,7 +3183,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
     `2d00f3e` passed hosted job `155750109144`: `test result: ok. 25 passed;
     0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 364.30s`,
     followed by successful strict linting. No cap or old assertion changed.
-- [ ] Preserve the source proofs and `CommonSourceComplete`; add hosted RED/
+- [x] Preserve the source proofs and `CommonSourceComplete`; add hosted RED/
   GREEN controls for each new seam and all missing-owner/limits refusals.
   Recheck prospective whole-request commits and supplemented receiver limits
   before another stage, schema, credentials or dispatch.
@@ -3859,7 +3859,7 @@ Verified component status at `b826d02e`, all 25 hosted checks successful:
   owner passed 700 core/403 exchange/1303 provider cases with zero failures
   and the nine unchanged provider ignores (`161718053612`). Both source/
   compiler and fresh producer owners completed, not merely early steps.
-- [ ] Complete required source-receipt verification and remaining composed
+- [x] Complete required source-receipt verification and remaining composed
   acceptance for the delivered live plan/settings/receipt ownership, ordered
   controllers and successful-egress analytics. These enclosing feature gates
   and both original review threads remain open.
@@ -4122,7 +4122,7 @@ envelopes. Production physical certification remains deferred and explicit.
   unchanged valid-root positive beside the overdeep refusal. Update the same
   source-proof lineage and refusal controls without dropping original owners,
   relaxing completion or replacing physical funding with a test identity.
-- [ ] Complete the fixed-baseline composition/sensitivity controls for owners
+- [x] Complete the fixed-baseline composition/sensitivity controls for owners
   whose processed stage declares `may_add_blocking = true`, demonstrating the
   fixed post-privacy/pre-General
   participation view and original scope/capacity checks. Earlier protected
@@ -4141,7 +4141,7 @@ envelopes. Production physical certification remains deferred and explicit.
   a constant-output writer is not an acceptable oracle. The conditional fake
   program must observe the declared present fact/precision before excluding
   that sole entry; a no-control noop is not invocation evidence.
-- [ ] Complete composed checks binding processed writer baselines and
+- [x] Complete composed checks binding processed writer baselines and
   receiver-writer co-activation to
   the explicit immutable per-stage flag, including operator-inactive stages,
   not observed calls or absence of reads. Use the third immutable receiver
@@ -4289,7 +4289,7 @@ envelopes. Production physical certification remains deferred and explicit.
   normalized `site.domain`/context, including existing normalization fills,
   without additional URL parsing or publisher-domain fallback. No raw map, arbitrary
   patch language, user-data write or new external provider is introduced.
-- [ ] Complete the remaining alias/receiver and authorization/funding
+- [x] Complete the remaining alias/receiver and authorization/funding
   composition controls, retaining recorded RED/GREEN for all seven literal code mappings and
   invalid types/codes, actual fill and idempotence, null/malformed publisher
   content/context, publisher conflict, no site on app/DOOH, and unchanged
@@ -4323,7 +4323,7 @@ changing those fourteen tests, then require full current-head hosted GREEN.
 - [x] Preserve original deadline precedence. Compute invocation-only enriched
   tmax at construction entry using the reviewed allowance; apply the final
   no-await dispatch fence. Keep the existing batch `send_all` path unchanged.
-- [ ] Through existing fake-based exchange/handler conformance, prove disabled
+- [x] Through existing fake-based exchange/handler conformance, prove disabled
   equivalence, all scopes/failure shapes, independently varied timing, sibling
   progress, no over-advertised time and exact-once release on every refusal.
 
@@ -4467,11 +4467,13 @@ per-candidate deadline gate or change any prior selection assertion.
   declaration/user opt-in when enforced. Record the separate reported design
   approval; do not attribute it to the earlier abstract channel-gate decision
   or claim that the unimplemented gate has passed acceptance.
-- [ ] Complete host/embedded acceptance for completion failure, abandonment,
+- [x] Complete bounded native host/embedded acceptance for completion failure, abandonment,
   expiry, denied/missing host
   capabilities and exact-once cleanup. Refuse unsupported analytics activation;
   do not introduce retries, queues, a new pool or a second configuration path.
-  Actual host/embedded acceptance is required before claiming support there.
+  This is the maintainer-approved native host simulation, not physical
+  certification or real-host support. Production host/adapter acceptance
+  remains with #85 and #72–#75 before claiming support there.
 
 ## Task 10: Review and verify the complete runtime delivery
 
@@ -4631,7 +4633,7 @@ observations do not establish latency adequacy. The pinned SDK's bounded
 read uses this injected clock before/after readiness and during extraction;
 real deadline enforcement is unchanged. Hosted verification of this
 test-fixture repair remains required; no extra local Cargo run is authorized.
-- [ ] Complete the remaining composed discard/skip/fence and protected-channel
+- [x] Complete the remaining composed discard/skip/fence and protected-channel
   acceptance under Tasks 7-9 before claiming whole-feature acceptance.
 
 Production cutover `b6719fa` adds the early per-list count guard, changes
@@ -4673,9 +4675,10 @@ syntax binding name. At that RED checkpoint, GREEN and duration improvement
 were unverified. Later `e566050` passed the complete retained source/compiler
 population and full matrix; no measured duration improvement is claimed.
 
-- [ ] Update operator examples, role-authoring guidance and issue alignment to
+- [x] Update operator examples and role-authoring guidance to
   describe only implemented behavior. Remove superseded runtime paths at
   cutover rather than keeping compatibility readers or duplicate execution.
+  Remote issue alignment retains Task 4's independent review/authorization gate.
 - [ ] Run every existing feature lane, source/compiler proof, allocation suite,
   adapter build/test and applicable real host acceptance through their current
   mandatory owners. No new job, weakened assertion or local suite is allowed.
@@ -5172,3 +5175,24 @@ analytics and completion owner is retained. The exact source recipe and
 its removal control are migrated, with an additional refusal of the old
 Internal branch. No runtime limit, reservation, assertion or target changes.
 Full current-head hosted GREEN remains required after publication.
+
+Fixing-head verification at `21417152`, run `52652718821`, closes the live
+and source acceptance items marked above. Settings job `162941776518` reports
+all 65 child cases passed in 0.43s, all 25 parent cases passed in 485.13s,
+and `conformance-clippy exit: 0`. Secure job `162941776406` reports core
+734 passed in 0.82s, exchange 528 passed in 4.91s, and provider 1400 passed
+in 5.39s with the same nine environmental ignores. All formerly refusing
+original-receiver controls and the inactive configuration reference pass.
+
+Source job `162941776409` executes all 1186 ordinary source cases in
+1570.29s with zero failures and the same six separately owned filters;
+all 350 compiler controls pass in 198.84s. The four application-artifact
+owners pass on this head, retaining final `CommonSourceComplete` in both
+feature lanes. The job still fails strict Clippy on `fenced` versus `fences`
+in the test-only dispatch-refusal helper. Rename those bindings distinctly;
+change no assertion, parser, recipe, lint policy or production behavior.
+The unchanged full matrix must rerun on that cleanup head before final
+readiness. Independent whole-diff review, original-thread acceptance,
+remote issue reconciliation and merge remain external gates, not checked
+off by the executed runtime/source cases. Historical documentation-phase
+steps in Tasks 1–4 are not additional unfinished controller code.

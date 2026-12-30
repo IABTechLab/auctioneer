@@ -13425,7 +13425,7 @@ pub(super) mod tests {
         let guard: syn::ExprIf = syn::parse_quote! {
             if let Some(stamp) = enriched_construction && #check.is_err() {}
         };
-        let mut fences = block.stmts.iter().filter_map(|statement| {
+        let mut candidates = block.stmts.iter().filter_map(|statement| {
             if let syn::Stmt::Expr(syn::Expr::If(branch), None) = statement
                 && tokens(&branch.cond) == tokens(&guard.cond)
             {
@@ -13434,8 +13434,8 @@ pub(super) mod tests {
                 None
             }
         });
-        let fenced = fences.next().unwrap();
-        assert!(fences.next().is_none());
+        let matched_guard = candidates.next().unwrap();
+        assert!(candidates.next().is_none());
         let legacy: syn::Expr = syn::parse_quote! {
             if let Some(stamp) = enriched_construction {
                 stamp.check_dispatch(ctx.clock.now_monotonic()).map_err(|_error| {
@@ -13443,8 +13443,12 @@ pub(super) mod tests {
                 })?;
             }
         };
-        let internal_failure =
-            module_expression_control(run, "run_auction", syn::Expr::If(fenced.clone()), legacy);
+        let internal_failure = module_expression_control(
+            run,
+            "run_auction",
+            syn::Expr::If(matched_guard.clone()),
+            legacy,
+        );
         assert_eq!(
             super::enriched_tmax_gate(&function(&internal_failure, "run_auction"), modules, timing),
             Err(Refusal::Context(ContextRefusal::SourceShape(
