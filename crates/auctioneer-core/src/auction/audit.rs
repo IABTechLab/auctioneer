@@ -563,8 +563,8 @@ mod tests {
         assert_eq!(
             additional,
             // Independent macOS compiler leaves plus the refusal-body source bound.
-            // See docs/testing/evidence/provider-policy-layout-20261219.md.
-            15_600 + 4_024 + 1_040 + 256 + 32,
+            // See docs/testing/evidence/edgezero101-native-layout-20261230-merged.md.
+            15_392 + 4_024 + 1_040 + 256 + 32,
             "reviewed macOS owner layout and unchanged refusal-body bound"
         );
     }

@@ -590,11 +590,13 @@ mod tests {
     fn independent_native_owner_bytes() -> u64 {
         #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
         {
-            15_600 + 4_024 + 1_040 + 256 + 32
+            // Current GNU witness: edgezero101-native-layout-20261230-merged.md.
+            15_392 + 4_024 + 1_040 + 256 + 32
         }
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
         {
-            15_600 + 4_024 + 1_040 + 256 + 32
+            // Current macOS witness: edgezero101-native-layout-20261230-merged.md.
+            15_392 + 4_024 + 1_040 + 256 + 32
         }
         #[cfg(not(any(
             all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"),
@@ -756,7 +758,8 @@ mod tests {
         assert_eq!(
             derived.total_bytes,
             // Independent compiler owners per admitted auction, not production
-            // getters. See edgezero101-native-layout-20261222-gnu.md for GNU;
+            // getters. See edgezero101-native-layout-20261230-merged.md for GNU and macOS;
+            // edgezero101-native-layout-20261222-gnu.md,
             // provider-policy-layout-20261219.md and
             // edgezero-v1-implementation-20261214.md are historical captures.
             2_536_754_680 + 2 * 128 * 1024 + 26_214_400 + 2 * native_owners
