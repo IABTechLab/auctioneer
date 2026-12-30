@@ -2904,7 +2904,7 @@ fn module_handoff_sources(parsed: &ParsedSources) -> Result<(), Refusal> {
         .inspect_err(|_error| super::super::source_refusal("caller/imp_enrichment_types", None))?;
     enrichment_execution_gate(parsed.file(Owner::Caller(CallerUnit::ExchangeEnrichmentExecution))?)
         .inspect_err(|_error| {
-            super::super::source_refusal("caller/imp_enrichment_execution", None)
+            super::super::source_refusal("caller/imp_enrichment_execution", None);
         })?;
     module_imp_handoff_gate(
         parsed.file(Owner::Context(SourceRole::ExchangeSplit))?,

@@ -1866,7 +1866,7 @@ mod tests {
                 .any(|(unit, _)| source.unit == source_unit_label(*unit))
         });
         assert_eq!(before_count.checked_sub(sources.len()), Some(13));
-        assert_eq!(sources.len(), 53);
+        assert_eq!(sources.len(), 54);
         assert_eq!(
             sources
                 .iter()

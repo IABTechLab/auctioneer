@@ -2665,12 +2665,12 @@ mod tests {
         for &(path, bytes) in MODULE_SEAM_SOURCES {
             assert!(files.insert(path.to_owned(), file_witness(bytes)).is_none());
         }
-        assert_eq!(files.len(), 43);
+        assert_eq!(files.len(), 44);
         assert_eq!(MODULE_PLAN_SOURCES.len(), 2);
         for &(path, bytes) in MODULE_PLAN_SOURCES {
             assert!(files.insert(path.to_owned(), file_witness(bytes)).is_none());
         }
-        assert_eq!(files.len(), 45);
+        assert_eq!(files.len(), 46);
         let identity = json!({"measurement_sources":files});
         let origin = measurement_models(&manifest, &identity).unwrap();
         assert_eq!(origin["origin"], "same-build-current-measurement");

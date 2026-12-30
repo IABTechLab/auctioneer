@@ -3073,10 +3073,17 @@ fn general_plan_declaration_recipe() -> syn::File {
     }
 }
 
-#[rustfmt::skip]
 fn snapshot_recipe() -> syn::ItemImpl {
+    let mut snapshot = snapshot_members_recipe();
+    snapshot
+        .items
+        .insert(0, syn::ImplItem::Fn(snapshot_capture_recipe()));
+    snapshot
+}
+
+#[rustfmt::skip]
+fn snapshot_capture_recipe() -> syn::ImplItemFn {
     syn::parse_quote! {
-impl ModuleHostSnapshot {
     pub(super) fn capture(
         selection: &ModuleExecutionSelection<'_>,
         source: Option<&dyn HostRestrictionSource>,
@@ -3135,7 +3142,13 @@ impl ModuleHostSnapshot {
         snapshot.log_general_host_answers();
         Ok(snapshot)
     }
+    }
+}
 
+#[rustfmt::skip]
+fn snapshot_members_recipe() -> syn::ItemImpl {
+    syn::parse_quote! {
+impl ModuleHostSnapshot {
     fn capture_entry(
         &mut self,
         component: Component<'static>,
@@ -3965,9 +3978,11 @@ fn module_handoff_enums(modules: &syn::File) -> Result<(), Refusal> {
     ];
     let owner = Owner::Caller(CallerUnit::ExchangeModules);
     for recipe in expected {
-        let mut declarations = modules.items.iter().filter_map(|item| match item {
-            syn::Item::Enum(item) if item.ident == recipe.ident => Some(item),
-            _ => None,
+        let mut declarations = modules.items.iter().filter_map(|declaration| {
+            let syn::Item::Enum(enumeration) = declaration else {
+                return None;
+            };
+            (enumeration.ident == recipe.ident).then_some(enumeration)
         });
         let mut actual = declarations.next().ok_or_else(|| shape(owner))?.clone();
         if declarations.next().is_some() {
@@ -7603,7 +7618,7 @@ pub(super) mod tests {
                 .iter()
                 .map(|(_, bytes)| *bytes)
                 .collect::<Vec<_>>(),
-            [25, 25, 43, 30]
+            [25, 25, 42, 30]
         );
         assert_eq!(source.impressions(), &expected().original_impressions_upper);
         assert_eq!(source.bidders(), &expected().effective_bidder_cap);
@@ -8668,7 +8683,7 @@ pub(super) mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<(), &'static str> {
-        if inputs.source_count() != 66 {
+        if inputs.source_count() != 67 {
             return Err("exact caller/context source census");
         }
         for unknown in [
@@ -9116,7 +9131,7 @@ pub(super) mod tests {
                         CallerUnit::ExchangePlan | CallerUnit::ProviderGeneralPlan
                     ))
                 .count(),
-            19
+            20
         );
         assert_eq!(
             rows.iter()
@@ -9131,7 +9146,7 @@ pub(super) mod tests {
             rows.iter()
                 .filter(|row| super::module_support_unit(row.unit))
                 .count(),
-            21
+            22
         );
         assert_eq!(rows.len(), 43);
         for (unit, path, bytes) in CALLER_SOURCES {
