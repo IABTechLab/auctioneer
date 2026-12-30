@@ -10,7 +10,7 @@ The [dated evidence](../testing/evidence/schema-residency-initialization-2026112
 
 Both source projections remain `TargetIncomplete`, with numeric costs null and receipt/physical-fit/serving flags false. Actual native requested-allocation observations and explicitly hypothetical C/I evaluation do not establish target layouts, physical/allocator bounds, actual linked-byte growth, adapter fit or permission to serve. #72-#75 and #47 retain those respective downstream obligations; reservations and guest publication restrictions are unchanged.
 
-**2026-12-16 validation-report update:** The [current validation owner](../../crates/auctioneer-bidder/tests/schema_validation/report/mod.rs) emits one strict `schema_validation_resources` report from the sealed descriptor, same-capture checked bodies and independent public-name census. Its completion gate is `CommonSourceComplete`: Storage, Work, StructuralStack, ShapeCorrespondence and AttemptedWork must all be `Complete` under the reviewed dependency premises. The earlier 2026-11-25 `Incomplete` checkpoint is historical, not the current report contract. This common-source status does not supply adapter facts: `target_status` remains `TargetIncomplete`, policy adequacy is `not_evaluated`, attempted-work funding is `not_established`, and resource qualification, physical fit and serving permission remain false. [Executed checkpoint evidence](../testing/evidence/schema-validation-resources-20261123.md) binds each result to its tested head; pending review repairs are not certified by an earlier passing capture.
+**2026-12-16 validation-report update:** The [current validation owner](../../crates/auctioneer-provider/tests/schema_validation/report/mod.rs) emits one strict `schema_validation_resources` report from the sealed descriptor, same-capture checked bodies and independent public-name census. Its completion gate is `CommonSourceComplete`: Storage, Work, StructuralStack, ShapeCorrespondence and AttemptedWork must all be `Complete` under the reviewed dependency premises. The earlier 2026-11-25 `Incomplete` checkpoint is historical, not the current report contract. This common-source status does not supply adapter facts: `target_status` remains `TargetIncomplete`, policy adequacy is `not_evaluated`, attempted-work funding is `not_established`, and resource qualification, physical fit and serving permission remain false. [Executed checkpoint evidence](../testing/evidence/schema-validation-resources-20261123.md) binds each result to its tested head; pending review repairs are not certified by an earlier passing capture.
 
 **2026-11-13 dependency amendment (historical):** That checkpoint selected
 `jsonschema = "=0.61.2"`, with the three compiler patches replayed against
@@ -93,8 +93,8 @@ two separately witnessed supplemental schemas outside that census.
 Run the focused controls without rebuilding the full-catalog child probes:
 
 ```sh
-cargo test --locked --offline -p auctioneer-bidder --test schema_source_conformance schema_selection -- --test-threads=2
-cargo test --locked --offline -p auctioneer-bidder --test schema_source_conformance --features insecure-bidders schema_selection -- --test-threads=2
+cargo test --locked --offline -p auctioneer-provider --test schema_source_conformance schema_selection -- --test-threads=2
+cargo test --locked --offline -p auctioneer-provider --test schema_source_conformance --features insecure-bidders schema_selection -- --test-threads=2
 ```
 
 Each lane passes 34 controls, including exact current membership, independent
@@ -135,7 +135,7 @@ The all-261 compatibility probes remain unchanged in scope. Selected probes
 exclude alternate schema-control wrappers and unselected workload data.
 
 ```sh
-cargo test --locked --offline -p auctioneer-bidder --test schema_source_conformance selected_schema_probe_links_and_executes_the_source_bound_cohort -- --test-threads=1 --nocapture
+cargo test --locked --offline -p auctioneer-provider --test schema_source_conformance selected_schema_probe_links_and_executes_the_source_bound_cohort -- --test-threads=1 --nocapture
 ```
 
 The command runs both schema-owner lanes. These are **schema probes, not the
@@ -229,7 +229,7 @@ checkpoint's stated premises. The complete 261-schema suite was not rerun.
 
 ## Selected Validation-Cache Heap
 
-The current selected probe emits `native_cache_observations` with status `ObservationOnly`, through [its dedicated owner](../../crates/auctioneer-bidder/tests/schema_validation/observations.rs). It preserves captured/authored verdicts, population histories and release checks, but neither supplies the canonical report's missing derivations nor authenticates the child's or guests' layouts. Each actual application capture separately attaches `validation_resources` while its own source window is live. There is no current cache-candidate reader, translation path or failed-proof fallback.
+The current selected probe emits `native_cache_observations` with status `ObservationOnly`, through [its dedicated owner](../../crates/auctioneer-provider/tests/schema_validation/observations.rs). It preserves captured/authored verdicts, population histories and release checks, but neither supplies the canonical report's missing derivations nor authenticates the child's or guests' layouts. Each actual application capture separately attaches `validation_resources` while its own source window is live. There is no current cache-candidate reader, translation path or failed-proof fallback.
 
 ### Historical Observation Checkpoint
 
@@ -314,7 +314,7 @@ application qualification were not rerun or claimed by this checkpoint.
 
 ### Five-Helper Half-Search Certificate
 
-The separate [half-search certificate](../../crates/auctioneer-bidder/tests/schema_selected_half_search/mod.rs)
+The separate [half-search certificate](../../crates/auctioneer-provider/tests/schema_selected_half_search/mod.rs)
 checks the source-bound selected owners in both secure and development cohorts:
 OpenX helpers 0/2, Rubicon helper 0 and shared-hostname use Core forward
 half-search; OpenX helper 1 uses ReverseAnchored. Under the unchanged pinned
@@ -350,7 +350,7 @@ quit/incomplete-graph refusals, component correspondence and actual selected
 owner changed-input replay in both cohorts:
 
 ```sh
-cargo test --locked --offline -p auctioneer-bidder --test schema_source_conformance selected_half_search -- --test-threads=1 --nocapture
+cargo test --locked --offline -p auctioneer-provider --test schema_source_conformance selected_half_search -- --test-threads=1 --nocapture
 ```
 
 This is a conditional native component certificate, not completed I/V or
@@ -623,7 +623,7 @@ nonzero C/I/V descriptors and prepaid registry/schema admission remain bidder ca
 
 ## Non-Serving Application Staging
 
-The internal Cargo feature `auctioneer-bidder/schema-artifact-staging` generates the
+The internal Cargo feature `auctioneer-provider/schema-artifact-staging` generates the
 selected schema union through existing discovery and the compile-time converter.
 It is the sole staging switch: dependency selection and mandatory unqualified
 mode cannot disagree. It adds no runtime setting, operator option or publication.
@@ -658,15 +658,15 @@ the expected answer from the build flag:
 
 ```sh
 env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test --locked -p auctioneer-core --lib schema_artifact_
-AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT=unqualified cargo test --locked -p auctioneer-core --features auctioneer-bidder/schema-artifact-staging --lib schema_artifact_
-AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT=unqualified cargo test --locked -p auctioneer-bidder --features schema-artifact-staging --test schema_source_conformance tests::staged_
+AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT=unqualified cargo test --locked -p auctioneer-core --features auctioneer-provider/schema-artifact-staging --lib schema_artifact_
+AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT=unqualified cargo test --locked -p auctioneer-provider --features schema-artifact-staging --test schema_source_conformance tests::staged_
 ```
 
 Build the CLI together with the bidder package to select the inspection feature,
 then invoke that binary directly:
 
 ```sh
-cargo build --locked -p auctioneer-cli -p auctioneer-bidder --features schema-artifact-staging
+cargo build --locked -p auctioneer-cli -p auctioneer-provider --features schema-artifact-staging
 target/debug/auctioneer-cli bidders resources --check --all-adapters
 ```
 
@@ -704,7 +704,7 @@ Bidder-specific cases are discovered from each owner's `tests/schema/`.
 Run both scopes:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test schema_build_controls --test schema_source_conformance
+cargo test --locked -p auctioneer-provider --test schema_build_controls --test schema_source_conformance
 ```
 
 Historical commands and observations below retain their original scope and
@@ -756,7 +756,7 @@ witnesses and the reference import manifest, including the literal source
 revision `d7f8515b86258688304b0d9b6668c6a0e258bc9e`.
 
 The captured inputs and their witness files are in
-[static catalog witnesses](../../crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/),
+[static catalog witnesses](../../crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/),
 shared by the native CLI import checks and schema controls. They are not
 runtime metadata or promoted schemas. Reports remain here. The
 [approved asset migration](../superpowers/plans/2026-10-23-bidder-owned-assets.md)
@@ -1240,7 +1240,7 @@ equation is introduced. Task 3 qualification and Task 12 integration remain open
 
 ## Captured Parameter Expectations
 
-The [parameter capture](../../crates/auctioneer-bidder/tests/conformance/fixtures/reference/schema-reference/README.md)
+The [parameter capture](../../crates/auctioneer-provider/tests/conformance/fixtures/reference/schema-reference/README.md)
 contains every accepted/rejected literal from fourteen pinned parameter-test tables,
 not expected results generated by Auctioneer. Source labels, order, duplicate entries,
 whitespace and malformed-JSON inputs are retained. No reference program
@@ -1430,7 +1430,7 @@ from schema refusals, never supplies the expected validation boolean.
 
 The current capture contains 300 rows from fourteen families: 106 accepts,
 181 schema refusals and 13 JSON refusals. Its 62,945 bytes remain below the
-unchanged 65,536-byte whole-capture limit. The [capture record](../../crates/auctioneer-bidder/tests/conformance/fixtures/reference/schema-reference/README.md)
+unchanged 65,536-byte whole-capture limit. The [capture record](../../crates/auctioneer-provider/tests/conformance/fixtures/reference/schema-reference/README.md)
 owns the exact digest, source lengths and spans. This extends native
 compatibility evidence, not production registration, migration or schema
 acceptance. The remaining 247 schemas, untested branches within these fourteen,
@@ -3391,8 +3391,8 @@ This experiment does not close those gates or bidder catalog.
 
 The [comparison plan](../superpowers/plans/2026-10-27-schema-matcher-comparison.md)
 records protocol revisions and reproduction commands. The frozen
-[pilot](../../crates/auctioneer-bidder/tests/data/schema-matchers/native-pilot-20261027.json) and
-[refined observations](../../crates/auctioneer-bidder/tests/data/schema-matchers/native-refined-20261027.json)
+[pilot](../../crates/auctioneer-provider/tests/data/schema-matchers/native-pilot-20261027.json) and
+[refined observations](../../crates/auctioneer-provider/tests/data/schema-matchers/native-refined-20261027.json)
 retain raw samples, phase metrics, provenance and source/binary hashes. The
 pilot is an intermediate-prototype record, not a published source checkpoint.
 The existing source-conformance target checks both records' exact digests,

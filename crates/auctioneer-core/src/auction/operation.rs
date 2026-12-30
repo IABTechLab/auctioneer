@@ -1,17 +1,26 @@
 //! Owned preparation; engine views borrow only inside the consuming future.
 
+use super::analytics::{AnalyticsAdmission, AnalyticsPayload, AnalyticsRecipient};
 use super::{
-    AuctionFailure, AuctionFailureReason, AuctionFunding, AuctionServices, CompletedAuction,
+    AuctionFailure, AuctionFailureReason, AuctionFunding, AuctionResourceProfile, AuctionServices,
+    CompletedAuction,
 };
+use crate::config::module_settings::RuntimeModuleSettings;
 use crate::config::{bidder_settings::RuntimeBidderSettings, resolve::ResolvedAccountOwned};
-use auctioneer_bidder::{BidderName, FloorConversion};
 use auctioneer_config::currency::FloorCurrencyConfig;
+use auctioneer_config::modules::{ModuleAnalyticsTiming, ModuleRequestTiming};
 use auctioneer_config_data::types::HostConfig;
+use auctioneer_exchange::context::ModuleExecutionInput;
 use auctioneer_exchange::{
-    AuctionContext, AuctionPlan, ExchangeFeatures, ResolvedAccount, run_auction,
+    AuctionContext, AuctionPlan, ExchangeFeatures, ResolvedAccount, run::AnalyticsProjection,
+    run_auction,
 };
 use auctioneer_openrtb::NormalizedBidRequest;
-use auctioneer_runtime::{ChargeKind, bounded_json::JsonFieldShape};
+use auctioneer_provider::module_resources::ModuleExecutionSelection;
+use auctioneer_provider::{BidderName, FloorConversion};
+use auctioneer_provider::{analytics::AnalyticsRegistration, enrichment::EnrichmentRegistration};
+use auctioneer_runtime::{ChargeKind, ResolvedIsolateLimits, bounded_json::JsonFieldShape};
+use std::time::Duration;
 use std::{collections::BTreeMap, fmt, mem::take};
 
 pub(super) struct PreparedState {
@@ -25,6 +34,96 @@ pub(super) struct PreparedState {
     pub features: ExchangeFeatures,
     pub original_ext: JsonFieldShape,
     pub debug_requested: bool,
+    pub modules: Option<Box<PreparedModules>>,
+}
+
+/// Selected destination owners only. General order already belongs to the plan.
+pub(super) struct PreparedModules {
+    pub settings: RuntimeModuleSettings,
+    pub enrichment: Vec<&'static EnrichmentRegistration>,
+    pub analytics: Vec<&'static AnalyticsRegistration>,
+    pub request_timing: Option<ModuleRequestTiming>,
+    pub analytics_timing: Option<ModuleAnalyticsTiming>,
+}
+
+impl PreparedState {
+    fn module_input<'a>(
+        &'a self,
+        profile: &'a AuctionResourceProfile,
+    ) -> Result<Option<ModuleExecutionInput<'a>>, AuctionFailureReason> {
+        let Some(modules) = self.modules.as_deref() else {
+            return Ok(None);
+        };
+        let unavailable = || AuctionFailureReason::Unavailable("module execution is unavailable");
+        let resources = profile.module_resources().ok_or_else(unavailable)?;
+        ModuleExecutionInput::try_new(
+            resources,
+            ModuleExecutionSelection::new(
+                modules.settings.as_view(),
+                self.plan.general_plan(),
+                &modules.enrichment,
+                &modules.analytics,
+            ),
+            modules.request_timing,
+            modules.analytics_timing,
+        )
+        .map(Some)
+        .map_err(|_error| unavailable())
+    }
+
+    fn analytics_payload(
+        &self,
+        projection: AnalyticsProjection,
+        limits: ResolvedIsolateLimits,
+        maximum_sync_duration: Duration,
+    ) -> Option<AnalyticsPayload> {
+        let recipients = projection
+            .recipients
+            .into_iter()
+            .filter_map(|(registration, grants)| {
+                AnalyticsRecipient::admit(registration, grants, projection.reads)
+            })
+            .collect::<Vec<_>>();
+        if recipients.is_empty() {
+            return None;
+        }
+        let settings = self
+            .modules
+            .as_deref()
+            .and_then(|modules| modules.settings.as_view().analytics)
+            .map(|settings| {
+                settings.project(|name| {
+                    recipients
+                        .iter()
+                        .any(|recipient| recipient.registration().key == name)
+                })
+            });
+        Some(AnalyticsPayload::new(
+            projection.summary,
+            settings,
+            recipients,
+            limits,
+            maximum_sync_duration,
+        ))
+    }
+}
+
+fn admit_analytics(
+    services: &AuctionServices<'_>,
+    input: Option<&ModuleExecutionInput<'_>>,
+) -> Option<AnalyticsAdmission> {
+    let selected_input =
+        input.filter(|module_selection| !module_selection.selection().analytics.is_empty())?;
+    let host = services.analytics_host?;
+    let peak = selected_input.resources().analytics_peak_bytes()?;
+    let timing = selected_input.analytics_timing()?;
+    match host.try_admit(peak, Duration::from_millis(timing.total_lifetime_ms)) {
+        Ok(admission) => Some(admission),
+        Err(_error) => {
+            log::warn!(target: "auctioneer::modules", "analytics auxiliary admission unavailable");
+            None
+        }
+    }
 }
 
 /// Request-owned policy projection followed by explicit borrowed host services.
@@ -73,6 +172,11 @@ impl<'host> PreparedAuction<'host> {
         };
         let id = take(&mut self.state.account.id);
         let state = &self.state;
+        let module_input = match state.module_input(services.resources) {
+            Ok(input) => input,
+            Err(reason) => return Err(AuctionFailure::new(reason, self.funding)),
+        };
+        let analytics_admission = admit_analytics(services, module_input.as_ref());
         let resolved = ResolvedAccount {
             id,
             source: state.account.source,
@@ -112,12 +216,30 @@ impl<'host> PreparedAuction<'host> {
                 .iter()
                 .find(|held| held.kind() == ChargeKind::Response);
             context.construction_limits = Some(construction);
+            context.modules = module_input.as_ref();
+            context.analytics_admitted = analytics_admission.is_some();
             run_auction(&state.request, &context, &state.plan, audit).await
         };
         drop(resolved);
-        drop(self.state);
         match result {
-            Ok(outcome) => Ok(CompletedAuction::new(outcome, self.funding)),
+            Ok(mut outcome) => {
+                let pending = match (
+                    module_input.as_ref(),
+                    analytics_admission,
+                    outcome.take_analytics(),
+                ) {
+                    (Some(input), Some(admission), Some(projection)) => state
+                        .analytics_payload(
+                            projection,
+                            services.resources.inputs().limits,
+                            input.resources().envelope().maximum_sync_duration,
+                        )
+                        .map(|payload| admission.bind_owned(payload)),
+                    _ => None,
+                };
+                drop(self.state);
+                Ok(CompletedAuction::new(outcome, self.funding).with_analytics(pending))
+            }
             Err(error) => Err(AuctionFailure::new(
                 AuctionFailureReason::Engine(error),
                 self.funding,

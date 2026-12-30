@@ -14,13 +14,13 @@
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use auctioneer_bidder::{
-        BidderName, BidderRequestInfo, CallBudget, EndpointRejectReason, EndpointValidator,
-        EntryPoint, OutboundRequestSink, SinkLimits,
-    };
     use auctioneer_core::host_primitives::{EdgeZeroFanout, SystemClock, axum_production_strategy};
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderFanout as _, FanoutError, TimeoutCause, TmaxSource,
+    };
+    use auctioneer_provider::{
+        BidderName, BidderRequestInfo, CallBudget, EndpointRejectReason, EndpointValidator,
+        EntryPoint, OutboundRequestSink, SinkLimits,
     };
     use auctioneer_runtime::{Clock, MonotonicInstant, Timer};
     use edgezero_adapter_axum::outbound::AxumOutboundClient;

@@ -1,7 +1,7 @@
 //! Peak allocation of synthetic bidder decoding and live exchange response assembly.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 mod support;
 
@@ -16,9 +16,6 @@ mod tests {
     use super::alloc_track;
     use crate::fake_bidder::FakeBidder;
     use crate::support::response_budgets;
-    use auctioneer_bidder::{
-        Bidder as _, BidderHttpResponse, BidderName, BidderRegistry, OutboundRequestMetaBuilder,
-    };
     use auctioneer_config_data::types::MAX_BIDDER_NAME_BYTES;
     use auctioneer_exchange::construction_costs;
     use auctioneer_exchange::scrub::DisclosureAudit;
@@ -30,6 +27,9 @@ mod tests {
     use auctioneer_openrtb::types::bid_request::{Banner, BidRequest, Imp};
     use auctioneer_openrtb::types::bid_response::BidResponse;
     use auctioneer_openrtb::{NormalizedBidRequest, PrepareLimits, RequestHeaders, prepare};
+    use auctioneer_provider::{
+        Bidder as _, BidderHttpResponse, BidderName, BidderRegistry, OutboundRequestMetaBuilder,
+    };
     use auctioneer_runtime::budget::{
         ASSEMBLY_FACTOR, Derived, HEADER_MAP_CHARGE, MAX_GVL_PARSED_BYTES,
         MIN_INBOUND_PARSE_FACTOR, MIN_RESPONSE_NODE_PEAK_BYTES, MIN_RESPONSE_PARSE_FACTOR,
@@ -58,8 +58,8 @@ mod tests {
 
     #[test]
     fn zero_call_diagnostic_owners_and_wire_rows_fit_their_separate_context_charge() {
-        use auctioneer_bidder::{ConstructionDiagnostic, ConstructionDiagnostics};
         use auctioneer_exchange::construction_diagnostics::construction_diagnostic_costs;
+        use auctioneer_provider::{ConstructionDiagnostic, ConstructionDiagnostics};
 
         for names in [1_u32, 16, 50] {
             for rows in [0_usize, 1, 32, 33, 1_000] {
@@ -212,7 +212,7 @@ mod tests {
                 }], "ext":{"prebid":{"targeting":{"prefix":prefix}}}});
                 if bidder != "fake_bb" { input["ext"]["prebid"]["aliases"] = json!({bidder.clone():"fake_bb"}); }
                 let req = prepare(serde_json::from_value(input).unwrap(), &RequestHeaders::default(), &PrepareLimits {max_impressions:100, ..PrepareLimits::default()}).unwrap();
-                let mut registry = auctioneer_bidder::BidderRegistry::new();
+                let mut registry = auctioneer_provider::BidderRegistry::new();
                 registry.register(Box::leak(Box::new(BidderInfo {name:"fake_bb".into(), endpoint:Some("https://example.test/bid".into()), ..BidderInfo::default()})), Box::new(FakeBidder::default())).expect("unique test bidder");
                 let mut host = auctioneer_config_data::host_default().clone();
                 host.gdpr.enabled = false;
@@ -310,7 +310,7 @@ mod tests {
         for visible in [false, true] {
             thread::spawn(move || {
                 let req = denial_request(visible);
-                let mut registry = auctioneer_bidder::BidderRegistry::new();
+                let mut registry = auctioneer_provider::BidderRegistry::new();
                 registry
                     .register(
                         Box::leak(Box::new(BidderInfo {
@@ -1195,7 +1195,7 @@ mod tests {
         derive_isolate_budget(
             &limits,
             &target,
-            auctioneer_bidder::outbound_meta_bytes(8),
+            auctioneer_provider::outbound_meta_bytes(8),
             construction_costs(),
             auctioneer_runtime::CatalogResourceCosts::UNCHANGED,
         )
@@ -1352,7 +1352,7 @@ mod tests {
             },
         )
         .unwrap();
-        let mut registry = auctioneer_bidder::BidderRegistry::new();
+        let mut registry = auctioneer_provider::BidderRegistry::new();
         registry
             .register(
                 Box::leak(Box::new(BidderInfo {

@@ -1,7 +1,7 @@
 //! Auction engine. `EdgeZero`-free.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -14,9 +14,13 @@ mod construction;
 pub mod construction_diagnostics;
 pub mod context;
 pub mod debug;
+mod enrichment;
 pub mod error;
 pub mod fanout;
+mod general;
 pub mod limits;
+pub mod module_timing;
+pub mod module_transport;
 mod outcome;
 pub mod plan;
 mod privacy_projection;

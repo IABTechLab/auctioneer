@@ -156,7 +156,7 @@ jobs:
 
       - name: Verify factory and metadata feature ownership
         if: matrix.lane == 'secure'
-        run: cargo test --locked -p auctioneer-bidder --test registry_join --test catalog_alloc --test registry_source_conformance
+        run: cargo test --locked -p auctioneer-provider --test registry_join --test catalog_alloc --test registry_source_conformance
 
       - name: Verify immutable bidder source inventory
         if: matrix.lane == 'secure'
@@ -225,15 +225,15 @@ jobs:
       - name: Run bidder, exchange and core tests (secure defaults)
         timeout-minutes: 25
         if: matrix.lane == 'secure'
-        run: cargo test --locked -p auctioneer-bidder -p auctioneer-exchange -p auctioneer-core --all-targets
+        run: cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets
 
       - name: Verify source selection (secure package graph)
         if: matrix.lane == 'secure'
-        run: bash .github/workflows/scripts/test/verify-schema-source.sh 34 schema_selection --locked -p auctioneer-bidder -p auctioneer-exchange -p auctioneer-core
+        run: bash .github/workflows/scripts/test/verify-schema-source.sh 34 schema_selection --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core
 
       - name: Verify bidder captures against the pinned main source
         if: matrix.lane == 'secure'
-        run: cargo test --locked -p auctioneer-bidder --lib source_objects_ -- --ignored
+        run: cargo test --locked -p auctioneer-provider --lib source_objects_ -- --ignored
 
       - name: Verify bidder captures against the pinned supplemental source
         if: matrix.lane == 'secure'
@@ -659,7 +659,7 @@ jobs:
         run: >
           bash .github/workflows/scripts/test/verify-schema-source.sh 1
           tests::actual_application_artifacts_${{ matrix.adapter }}_retain_every_selected_validator_in_both_feature_lanes
-          --locked -p auctioneer-bidder
+          --locked -p auctioneer-provider
 
   schema-source-probes:
     name: cargo test (schema source ${{ matrix.probe }})
@@ -739,7 +739,7 @@ jobs:
         shell: bash
         run: >
           bash .github/workflows/scripts/test/verify-schema-source.sh 1
-          '${{ matrix.case }}' --locked -p auctioneer-bidder
+          '${{ matrix.case }}' --locked -p auctioneer-provider
 
   # The `BidderFanout` conformance rows live in `[[test]]` targets carrying
   # `required-features = ["conformance-suite"]`. `--all-targets` does NOT
@@ -871,7 +871,7 @@ jobs:
       # Transitive builds do not compile the bidder crate's own test modules.
       - name: Lint bidder unit and conformance targets on ${{ matrix.target }}
         run: >
-          cargo clippy --locked -p auctioneer-bidder --all-targets
+          cargo clippy --locked -p auctioneer-provider --all-targets
           --target ${{ matrix.target }} -- -D warnings
 
       # The rows themselves execute in the `conformance-suite` job, on the

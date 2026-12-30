@@ -5,14 +5,19 @@
 
 use crate::host_primitives::fanout::ProxyClientApi;
 use crate::host_primitives::strategy::FanoutStrategy;
+use crate::outbound::module_transport::drive_modules;
 use crate::outbound::wave::{WaveHost, drive_fanout};
 use crate::outbound::{BoundedFetch, seal_bidder_response};
 use async_trait::async_trait;
-use auctioneer_bidder::{BidderHttpRequest, BidderHttpResponse, ProxyError};
+use auctioneer_config_data::modules::Role;
+use auctioneer_exchange::module_transport::ModuleTransport;
 use auctioneer_exchange::{
     AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
 };
-use auctioneer_runtime::{Clock, DecodeCooperator, ResolvedIsolateLimits, StreamGate, Timer};
+use auctioneer_provider::{BidderHttpRequest, BidderHttpResponse, ProxyError};
+use auctioneer_runtime::{
+    Clock, DecodeCooperator, MonotonicInstant, ResolvedIsolateLimits, StreamGate, Timer,
+};
 use edgezero_core::body::Body;
 use edgezero_core::http::{Method, Uri};
 use edgezero_core::outbound::{HttpClient, OutboundCachePolicy, OutboundRequest};
@@ -175,6 +180,16 @@ impl EdgeZeroFanout {
 
 #[async_trait(?Send)]
 impl BidderFanout for EdgeZeroFanout {
+    fn module_transport(&self) -> Option<&dyn ModuleTransport> {
+        self.wave.as_ref()?;
+        Some(self)
+    }
+
+    fn module_transport_owned(self: Arc<Self>) -> Option<Arc<dyn ModuleTransport>> {
+        self.wave.as_ref()?;
+        Some(self)
+    }
+
     async fn send_all(
         &self,
         calls: Vec<BidderCall>,
@@ -215,12 +230,41 @@ impl BidderFanout for EdgeZeroFanout {
     }
 }
 
+#[async_trait(?Send)]
+impl ModuleTransport for EdgeZeroFanout {
+    async fn send_all(
+        &self,
+        role: Role,
+        key: &'static str,
+        calls: Vec<BidderCall>,
+        cutoff: MonotonicInstant,
+    ) -> Result<Vec<BidderCallResult>, FanoutInternalError> {
+        let Some(wave) = self.wave.as_ref() else {
+            return Err(FanoutInternalError::NoOutboundCapability);
+        };
+        drive_modules(
+            role,
+            key,
+            calls,
+            cutoff,
+            &wave.fetch,
+            &wave.gate,
+            WaveHost {
+                clock: self.clock.as_ref(),
+                timer: self.timer.as_ref(),
+                cooperator: wave.cooperator.as_ref(),
+            },
+        )
+        .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::test_support::outbound_request;
 
     use super::{EdgeZeroProxyAdapter, ProxyClientApi as _};
-    use auctioneer_bidder::{DebugBodySchema, DebugBodyStatus};
+    use auctioneer_provider::{DebugBodySchema, DebugBodyStatus};
     use auctioneer_runtime::{Clock as _, FakeClock, Timer as _};
     use edgezero_core::body::Body;
     use edgezero_core::error::EdgeError;

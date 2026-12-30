@@ -57,14 +57,14 @@
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use auctioneer_bidder::{
-        BidderName, BidderRequestInfo, CallBudget, EndpointRejectReason, EndpointValidator,
-        EntryPoint, OutboundRequestSink, SinkLimits,
-    };
     use auctioneer_core::host_primitives::{EdgeZeroFanout, SystemClock, axum_production_strategy};
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderFanout as _, FanoutError, OversizeOrigin, TimeoutCause,
         TmaxSource,
+    };
+    use auctioneer_provider::{
+        BidderName, BidderRequestInfo, CallBudget, EndpointRejectReason, EndpointValidator,
+        EntryPoint, OutboundRequestSink, SinkLimits,
     };
     use auctioneer_runtime::{
         Clock, MAX_GVL_PARSED_BYTES, MIN_INBOUND_PARSE_FACTOR, MIN_RESPONSE_NODE_PEAK_BYTES,
@@ -1507,7 +1507,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn original_content_type_controls_safe_projection_over_real_transports() {
         with_local_scheduler(|executor| async move {
-            use auctioneer_bidder::{DebugBodySchema, DebugBodyStatus};
+            use auctioneer_provider::{DebugBodySchema, DebugBodyStatus};
             use serde_json::{Value, json};
 
             let body = serde_json::to_vec(&json!({"id":"private-wire-id", "seatbid":[]})).unwrap();

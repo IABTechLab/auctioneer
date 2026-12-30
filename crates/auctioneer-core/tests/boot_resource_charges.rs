@@ -7,7 +7,7 @@ use fanout_limits as envelope;
 mod support;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod tests {
@@ -83,7 +83,7 @@ mod tests {
                 .map(|call| {
                     captured.push(serde_json::from_slice(call.request.body()).unwrap());
                     auctioneer_exchange::BidderCallResult {
-                        result: Ok(auctioneer_bidder::BidderHttpResponse::new(
+                        result: Ok(auctioneer_provider::BidderHttpResponse::new(
                             204,
                             vec![],
                             Vec::new(),
@@ -231,7 +231,7 @@ mod tests {
             parser_transient_bytes: 0x4000,
             egress_handoff_factor: 2,
         };
-        let metadata = auctioneer_bidder::outbound_meta_bytes(limits.max_impressions_per_auction);
+        let metadata = auctioneer_provider::outbound_meta_bytes(limits.max_impressions_per_auction);
         let construction_costs = core_construction_costs();
         assert!(boot_gates().is_none());
         let resolved = resolve_budget_inputs(&limits).unwrap();

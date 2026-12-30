@@ -1,7 +1,7 @@
 // Debug projection evidence for default-active factories using their owner parameters.
 
 use super::*;
-use auctioneer_bidder::test_support::serving_catalog::default_active_publications;
+use auctioneer_provider::test_support::serving_catalog::default_active_publications;
 
 #[test]
 fn compiled_reference_bidders_project_both_sides_without_changing_ordinary_output() {

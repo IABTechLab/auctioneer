@@ -1,0 +1,1704 @@
+//! Original attribution and bounded General handoffs inside the one auction driver.
+
+use super::{PreparedSlot, analytics::AnalyticsReceivers, receiver_scrub_decisions};
+use crate::alias::AliasMap;
+use crate::bookkeeping::BookkeepingBudget;
+use crate::context::AuctionContext;
+use crate::enrichment::execution::{
+    EnrichmentExecutionError, EnrichmentExecutionInput, EnrichmentOutcome,
+    execute as execute_enrichment,
+};
+use crate::general::execution::{
+    FinalOutcome, GeneralExecution, GeneralExecutionError, GeneralExecutionInput, GeneralWarning,
+    GeneralWarningKind, ProcessedDecision, ReceiverOutcome, ScopedBid,
+};
+use crate::module_timing::{EnrichedConstruction, request_stage_cutoff};
+use crate::response::{BidderResultBundle, ErrorEntry};
+use crate::scrub::decision::Disclosure;
+use crate::split::BidderParticipation;
+use crate::targeting::Winner;
+use crate::tmax::{TmaxResolution, resolve_tmax};
+use crate::{AuctionDeadline, AuctionError, AuctionPlan, BidderCallResult};
+use auctioneer_config_data::modules::{GeneralStage, ModuleRequestTiming};
+use auctioneer_config_data::types::IpKeepBits;
+use auctioneer_openrtb::types::bid_request::BidRequest;
+use auctioneer_privacy::module_decision::DerivedReadSet;
+use auctioneer_privacy::{
+    BidderDecision, Component, HostRestrictionSource, HostRestrictions, PrivacyContext,
+};
+use auctioneer_provider::general::GeneralPlan;
+use auctioneer_provider::general::{ReceiverFacts, RequestedEntryFacts};
+use auctioneer_provider::module_resources::ModuleExecutionSelection;
+use auctioneer_provider::{BidderName, CallBudget};
+use auctioneer_runtime::{
+    ChargeKind, Clock, MonotonicInstant, ResourceError, checked_allocation_capacity,
+};
+use std::collections::BTreeMap;
+use std::ptr;
+use std::time::Duration;
+
+fn plans_match(actual: Option<&GeneralPlan>, selected: Option<&GeneralPlan>) -> bool {
+    match (actual, selected) {
+        (None, None) => true,
+        (Some(actual_plan), Some(selected_plan)) => ptr::eq(actual_plan, selected_plan),
+        _ => false,
+    }
+}
+
+pub(super) fn admit_execution(
+    ctx: &AuctionContext<'_>,
+    plan: &AuctionPlan,
+) -> Result<(), AuctionError> {
+    if !plans_match(
+        plan.general_plan(),
+        ctx.modules.and_then(|input| input.selection().general),
+    ) {
+        return Err(unavailable());
+    }
+    if let Some(input) = ctx.modules {
+        input
+            .resources()
+            .admit_execution(input.selection())
+            .map_err(|_error| unavailable())?;
+        let receipt = ctx.projection_reservation.ok_or_else(unavailable)?;
+        if ctx.construction_limits.is_none() || ctx.response_reservation.is_none() {
+            return Err(unavailable());
+        }
+        if ((!input.selection().enrichment.is_empty() || !input.selection().analytics.is_empty())
+            && ctx.host_restrictions.is_none())
+            || (!input.selection().enrichment.is_empty()
+                && (ctx.fanout.module_transport().is_none() || input.request_timing().is_none()))
+        {
+            return Err(unavailable());
+        }
+        receipt.ensure_capacity(
+            ChargeKind::Projection,
+            input.resources().catalog_costs().context_per_auction_bytes,
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn capture_host(
+    ctx: &AuctionContext<'_>,
+    request: &BidRequest,
+) -> (Option<ModuleHostSnapshot>, bool) {
+    let result = ctx
+        .modules
+        .map(|input| {
+            let deadline = resolve_tmax(
+                request.tmax.and_then(|value| u64::try_from(value).ok()),
+                ctx.host,
+                ctx.request_start,
+            )?
+            .with_outer_deadline(ctx.outer_deadline)
+            .deadline;
+            let selection = input.selection();
+            let request_stage = !selection.enrichment.is_empty()
+                || selection.general.is_some_and(|checked| {
+                    [
+                        GeneralStage::ProcessedAuctionRequest,
+                        GeneralStage::BidderRequest,
+                    ]
+                    .iter()
+                    .any(|stage| !checked.for_stage(*stage).is_empty())
+                });
+            let timing = if request_stage {
+                Some(input.request_timing().ok_or_else(|| {
+                    AuctionError::Internal("module request window unavailable".into())
+                })?)
+            } else {
+                None
+            };
+            let window = HostReadWindow::new(
+                ctx.clock,
+                deadline,
+                timing,
+                input.resources().envelope().maximum_sync_duration,
+            )?;
+            ModuleHostSnapshot::capture(selection, ctx.host_restrictions, window)
+        })
+        .transpose();
+    match result {
+        Ok(snapshot) => (snapshot, false),
+        Err(_error) => (None, true),
+    }
+}
+
+pub(super) fn capture_analytics(
+    ctx: &AuctionContext<'_>,
+    live: &[BidderName],
+) -> Result<Option<AnalyticsReceivers>, AuctionError> {
+    if !ctx.analytics_admitted {
+        return Ok(None);
+    }
+    let limits = ctx.construction_limits.ok_or_else(unavailable)?;
+    AnalyticsReceivers::capture(
+        live,
+        usize::try_from(limits.max_nodes).map_err(|_error| ResourceError::CapacityOverflow)?,
+    )
+    .map(Some)
+    .map_err(|_error| AuctionError::Internal("module outcome attribution unavailable".into()))
+}
+
+pub(super) fn record_analytics(
+    receivers: Option<&mut AnalyticsReceivers>,
+    slots: &[PreparedSlot],
+    results: &[BidderCallResult],
+) -> Result<(), AuctionError> {
+    if let Some(attribution) = receivers {
+        for slot in slots {
+            if let Some(index) = slot.call_index {
+                let result = results.get(index).ok_or_else(|| {
+                    AuctionError::Internal("module outcome attribution unavailable".into())
+                })?;
+                attribution
+                    .record(&slot.bidder, result.result.is_ok())
+                    .map_err(|_error| {
+                        AuctionError::Internal("module outcome attribution unavailable".into())
+                    })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) struct RequestModuleInput<'view, 'run, 'budget> {
+    pub ctx: &'run AuctionContext<'budget>,
+    pub plan: &'run AuctionPlan,
+    pub request: &'view BidRequest,
+    pub privacy: &'view PrivacyContext,
+    pub host: Option<&'view dyn HostRestrictionSource>,
+    pub host_failed: bool,
+}
+
+pub(super) struct RequestModuleState<'view> {
+    pub root: &'view mut Option<Box<BidRequest>>,
+    pub participation: &'view mut BidderParticipation,
+    pub live: &'view mut Vec<BidderName>,
+    pub bookkeeping: &'view mut BookkeepingBudget,
+    pub bundles: &'view mut BTreeMap<BidderName, BidderResultBundle>,
+}
+
+/// Existing owned stage results only; nothing borrows the caller's request root.
+pub(super) struct RequestModuleOutput<'run, 'budget> {
+    pub construction: Option<EnrichedConstruction>,
+    pub warnings: Vec<ErrorEntry>,
+    pub tmax: Option<TmaxResolution>,
+    pub general: Option<Box<GeneralExecution<'run, 'budget>>>,
+    pub scope: Option<Box<OriginalModuleScope>>,
+    pub reads: DerivedReadSet,
+    pub reject_general: bool,
+}
+
+impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
+    pub(super) fn new() -> Self {
+        Self {
+            construction: None,
+            warnings: Vec::new(),
+            tmax: None,
+            general: None,
+            scope: None,
+            reads: DerivedReadSet::from_requirements([]),
+            reject_general: false,
+        }
+    }
+
+    pub(super) fn run_general(
+        &mut self,
+        input: &RequestModuleInput<'_, 'run, 'budget>,
+        state: &mut RequestModuleState<'_>,
+    ) -> Result<(), AuctionError> {
+        let active = input.plan.general_plan().is_some()
+            || input
+                .ctx
+                .modules
+                .is_some_and(|module| !module.selection().enrichment.is_empty());
+        if !active {
+            return Ok(());
+        }
+        let resolved = resolve_tmax(
+            input
+                .request
+                .tmax
+                .and_then(|value| u64::try_from(value).ok()),
+            input.ctx.host,
+            input.ctx.request_start,
+        )?
+        .with_outer_deadline(input.ctx.outer_deadline);
+        self.reject_general = input.host_failed && input.plan.general_plan().is_some();
+        match general_driver(input.ctx, input.plan, resolved.deadline) {
+            Ok(driver) => self.general = driver.map(Box::new),
+            Err(_error) => self.reject_general = true,
+        }
+        let underlying = input.request;
+        *state.root = Some(Box::new(underlying.clone()));
+        self.processed(input, state)?;
+        self.tmax = Some(resolved);
+        Ok(())
+    }
+
+    fn processed(
+        &mut self,
+        input: &RequestModuleInput<'_, 'run, 'budget>,
+        state: &mut RequestModuleState<'_>,
+    ) -> Result<(), AuctionError> {
+        let Some(driver) = self.general.as_mut() else {
+            return Ok(());
+        };
+        state.participation.retain_receivers(state.live);
+        let scope = OriginalModuleScope::capture(state.participation)?;
+        let entries = scope.requested(&input.plan.aliases.map)?;
+        let processed = if let Some(restrictions) = input.host {
+            driver.processed(
+                state.root.as_deref_mut().ok_or_else(unavailable)?,
+                &entries,
+                input.privacy,
+                restrictions,
+            )
+        } else {
+            Err(GeneralExecutionError::Unavailable)
+        };
+        drop(entries);
+        let (processed_outcome, failure) = match processed {
+            Ok(outcome) => (Some(outcome), None),
+            Err(error) => (driver.take_processed_outcome(), Some(error)),
+        };
+        if let Some(outcome) = processed_outcome {
+            self.reject_general |= !matches!(outcome.decision, ProcessedDecision::Continue);
+            if matches!(outcome.decision, ProcessedDecision::Continue) {
+                state.participation.retain_entries(&outcome.keep)?;
+                state
+                    .live
+                    .retain(|name| state.participation.bidder_imps().contains_key(name));
+            }
+            if !matches!(outcome.decision, ProcessedDecision::HostUnavailable) {
+                append_warnings(
+                    &outcome.warnings,
+                    &scope,
+                    state.bookkeeping,
+                    state.bundles,
+                    &mut self.warnings,
+                )?;
+            }
+        }
+        self.reject_general |= failure.is_some_and(|error| error != GeneralExecutionError::Expired);
+        self.reads = driver.derived_reads();
+        self.scope = Some(Box::new(scope));
+        Ok(())
+    }
+
+    pub(super) fn rejection(&self, clock: &dyn Clock) -> Option<TmaxResolution> {
+        let resolved = self.tmax.as_ref()?;
+        if self.reject_general && clock.now_monotonic() < resolved.deadline.deadline_at {
+            // Copy timing scalars without borrowing the independently moved warnings.
+            return Some(TmaxResolution {
+                bidder_visible_tmax_ms: resolved.bidder_visible_tmax_ms,
+                deadline: resolved.deadline,
+            });
+        }
+        None
+    }
+
+    pub(super) async fn enrich(
+        &mut self,
+        input: &RequestModuleInput<'_, 'run, 'budget>,
+        call_budget: &CallBudget,
+        root: &mut Option<Box<BidRequest>>,
+        bookkeeping: &mut BookkeepingBudget,
+    ) -> Result<(), AuctionError> {
+        let ctx = input.ctx;
+        let Some(module) = ctx
+            .modules
+            .filter(|module| !module.selection().enrichment.is_empty())
+        else {
+            return Ok(());
+        };
+        let resolved = self.tmax.as_mut().ok_or_else(unavailable)?;
+        if ctx.clock.now_monotonic() >= resolved.deadline.deadline_at {
+            return Ok(());
+        }
+        let timing = module.request_timing().ok_or_else(unavailable)?;
+        let limits = ctx.construction_limits.ok_or_else(unavailable)?;
+        let request = root.as_deref_mut().ok_or_else(unavailable)?;
+        let outcome = match execute_enrichment(
+            request,
+            EnrichmentExecutionInput {
+                owners: module.selection().enrichment,
+                settings: module.selection().settings.enrichment,
+                privacy: input.privacy,
+                restrictions: input.host.ok_or_else(unavailable)?,
+                transport: ctx.fanout.module_transport().ok_or_else(unavailable)?,
+                clock: ctx.clock,
+                deadline: resolved.deadline,
+                timing,
+                limits,
+                call_budget,
+                maximum_sync_duration: module.resources().envelope().maximum_sync_duration,
+                max_transport_bytes: ctx.host.resource_limits.max_transport_bytes,
+                max_decoded_bytes: ctx.host.resource_limits.max_decoded_bytes,
+                max_outbound_raw_bytes: usize::try_from(
+                    ctx.host.resource_limits.max_outbound_raw_bytes,
+                )
+                .map_err(|_error| ResourceError::CapacityOverflow)?,
+                max_impressions: u16::try_from(input.request.imp.len())
+                    .map_err(|_error| ResourceError::CapacityOverflow)?,
+                max_outbound_request_bytes: ctx.host.resource_limits.max_outbound_request_bytes,
+                max_parsed_nodes: ctx.host.resource_limits.max_parsed_nodes,
+            },
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(
+                error @ (EnrichmentExecutionError::CapacityUnavailable
+                | EnrichmentExecutionError::WindowUnavailable
+                | EnrichmentExecutionError::Expired),
+            ) => EnrichmentOutcome {
+                failure: Some(error),
+                ..EnrichmentOutcome::default()
+            },
+            Err(
+                EnrichmentExecutionError::Unavailable
+                | EnrichmentExecutionError::InvalidInput
+                | EnrichmentExecutionError::ClockRegressed,
+            ) => return Err(unavailable()),
+        };
+        self.construction = finish_enrichment(
+            ctx,
+            timing,
+            resolved,
+            outcome,
+            bookkeeping,
+            &mut self.warnings,
+        )?;
+        Ok(())
+    }
+}
+
+fn finish_enrichment(
+    ctx: &AuctionContext<'_>,
+    timing: ModuleRequestTiming,
+    resolved: &mut TmaxResolution,
+    outcome: EnrichmentOutcome,
+    bookkeeping: &mut BookkeepingBudget,
+    warnings: &mut Vec<ErrorEntry>,
+) -> Result<Option<EnrichedConstruction>, AuctionError> {
+    for _warning in outcome.warnings {
+        let message = "enrichment module contribution discarded";
+        bookkeeping.warning(message)?;
+        warnings.push(ErrorEntry {
+            code: 10999,
+            message: message.into(),
+        });
+    }
+    if outcome.failure == Some(EnrichmentExecutionError::ClockRegressed) {
+        return Err(unavailable());
+    }
+    if outcome.failure.is_some() && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
+        let message = "enrichment stage unavailable";
+        bookkeeping.warning(message)?;
+        warnings.push(ErrorEntry {
+            code: 10999,
+            message: message.into(),
+        });
+    }
+    if outcome.invoked && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
+        let stamp = EnrichedConstruction::at_entry(
+            resolved.deadline.deadline_at,
+            ctx.clock.now_monotonic(),
+            Duration::from_millis(timing.minimum_bidder_window_ms),
+            Duration::from_millis(timing.construction_allowance_ms),
+            resolved.bidder_visible_tmax_ms,
+        )
+        .map_err(|_error| unavailable())?;
+        resolved.bidder_visible_tmax_ms = stamp.bidder_visible_tmax_ms();
+        return Ok(Some(stamp));
+    }
+    Ok(None)
+}
+
+/// Real host queries consume the same stage window as the later callbacks.
+/// Reading a frozen answer must not hide the cost of obtaining that answer.
+pub(super) struct HostReadWindow<'a> {
+    clock: &'a dyn Clock,
+    cutoff: MonotonicInstant,
+    last: MonotonicInstant,
+    maximum_sync_duration: Duration,
+}
+
+impl<'a> HostReadWindow<'a> {
+    pub(super) fn new(
+        clock: &'a dyn Clock,
+        deadline: AuctionDeadline,
+        request_timing: Option<ModuleRequestTiming>,
+        maximum_sync_duration: Duration,
+    ) -> Result<Self, AuctionError> {
+        let now = clock.now_monotonic();
+        if maximum_sync_duration.is_zero() || now >= deadline.deadline_at {
+            return Err(unavailable());
+        }
+        let cutoff = match request_timing {
+            Some(timing) => request_stage_cutoff(
+                deadline.deadline_at,
+                now,
+                Duration::from_millis(timing.minimum_bidder_window_ms),
+                Duration::from_millis(timing.construction_allowance_ms),
+            )
+            .map_err(|_error| unavailable())?,
+            None => deadline.deadline_at,
+        };
+        Ok(Self {
+            clock,
+            cutoff,
+            last: now,
+            maximum_sync_duration,
+        })
+    }
+
+    fn sample(&mut self) -> Result<MonotonicInstant, AuctionError> {
+        let now = self.clock.now_monotonic();
+        if now < self.last || now >= self.cutoff {
+            return Err(unavailable());
+        }
+        self.last = now;
+        Ok(now)
+    }
+
+    fn read(
+        &mut self,
+        component: Component<'static>,
+        source: Option<&dyn HostRestrictionSource>,
+    ) -> Result<Option<HostRestrictions>, AuctionError> {
+        let started = self.sample()?;
+        let answer = source.and_then(|host| host.module_restrictions(component));
+        let finished = self.sample()?;
+        let elapsed = finished
+            .checked_duration_since(started)
+            .ok_or_else(unavailable)?;
+        if elapsed > self.maximum_sync_duration {
+            return Err(unavailable());
+        }
+        Ok(answer)
+    }
+}
+
+/// One immutable host answer per selected role/key for this request. No module
+/// can query a later policy or turn an absent answer into an unrestricted one.
+pub(super) struct ModuleHostSnapshot {
+    entries: Vec<(Component<'static>, Option<HostRestrictions>)>,
+}
+
+impl ModuleHostSnapshot {
+    pub(super) fn capture(
+        selection: &ModuleExecutionSelection<'_>,
+        source: Option<&dyn HostRestrictionSource>,
+        mut window: HostReadWindow<'_>,
+    ) -> Result<Self, AuctionError> {
+        let stages = [
+            GeneralStage::ProcessedAuctionRequest,
+            GeneralStage::BidderRequest,
+            GeneralStage::RawBidderResponse,
+            GeneralStage::AllProcessedBidResponses,
+            GeneralStage::AuctionResponse,
+        ];
+        let general = stages.iter().try_fold(0_usize, |sum, stage| {
+            sum.checked_add(
+                selection
+                    .general
+                    .map_or(0, |plan| plan.for_stage(*stage).len()),
+            )
+            .ok_or(ResourceError::CapacityOverflow)
+        })?;
+        let count = general
+            .checked_add(selection.enrichment.len())
+            .and_then(|sum| sum.checked_add(selection.analytics.len()))
+            .ok_or(ResourceError::CapacityOverflow)?;
+        ensure_slots::<(Component<'static>, Option<HostRestrictions>)>(count)?;
+        let mut snapshot = Self {
+            entries: Vec::with_capacity(count),
+        };
+        if let Some(plan) = selection.general {
+            for stage in stages {
+                for owner in plan.for_stage(stage) {
+                    snapshot.insert(Component::General(owner.key), source, &mut window)?;
+                }
+            }
+        }
+        for owner in selection.enrichment {
+            snapshot.insert(Component::Rtd(owner.key), source, &mut window)?;
+        }
+        for owner in selection.analytics {
+            snapshot.insert(Component::Analytics(owner.key), source, &mut window)?;
+        }
+        window.sample()?;
+        snapshot.log_general_host_answers();
+        Ok(snapshot)
+    }
+
+    fn log_general_host_answers(&self) {
+        if self.entries.iter().any(|(component, answer)| {
+            matches!(component, Component::General(_)) && answer.is_none()
+        }) {
+            log::warn!(target: "auctioneer::modules", "general_host_ceiling_unavailable");
+            return;
+        }
+        for (component, answer) in &self.entries {
+            if matches!(component, Component::General(_))
+                && answer.is_some_and(|ceilings| !ceilings.allow_fetch)
+            {
+                log::warn!(target: "auctioneer::modules", "general_host_execution_denied");
+            }
+        }
+    }
+
+    fn insert(
+        &mut self,
+        component: Component<'static>,
+        source: Option<&dyn HostRestrictionSource>,
+        window: &mut HostReadWindow<'_>,
+    ) -> Result<(), AuctionError> {
+        if self
+            .entries
+            .iter()
+            .any(|(earlier, _)| *earlier == component)
+        {
+            return Ok(());
+        }
+        let answer = window.read(component, source)?;
+        self.entries.push((component, answer));
+        Ok(())
+    }
+}
+
+impl HostRestrictionSource for ModuleHostSnapshot {
+    fn restrictions(&self, _requested: &str, _canonical: &str) -> HostRestrictions {
+        HostRestrictions::default()
+    }
+
+    fn module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions> {
+        self.entries
+            .iter()
+            .find(|(original, _)| *original == component)
+            .and_then(|(_, answer)| *answer)
+    }
+}
+
+/// Immutable ancestry captured before a processed mask removes any membership.
+/// All strings and vectors belong to the qualified Context contribution.
+pub(super) struct OriginalModuleScope {
+    receivers: Vec<BidderName>,
+    entries: Vec<(usize, usize)>,
+}
+
+impl OriginalModuleScope {
+    pub(super) fn capture(participation: &BidderParticipation) -> Result<Self, AuctionError> {
+        let count = participation
+            .bidder_imps()
+            .values()
+            .try_fold(0_usize, |sum, indices| {
+                sum.checked_add(indices.len())
+                    .ok_or(ResourceError::CapacityOverflow)
+            })?;
+        ensure_slots::<BidderName>(participation.bidder_imps().len())?;
+        ensure_slots::<(usize, usize)>(count)?;
+        let mut receivers = Vec::with_capacity(participation.bidder_imps().len());
+        let mut entries = Vec::with_capacity(count);
+        for (receiver_index, (name, impressions)) in participation.bidder_imps().iter().enumerate()
+        {
+            receivers.push(name.clone());
+            entries.extend(impressions.iter().map(|index| (receiver_index, *index)));
+        }
+        Ok(Self { receivers, entries })
+    }
+
+    pub(super) fn requested<'a>(
+        &'a self,
+        aliases: &'a AliasMap,
+    ) -> Result<Vec<RequestedEntryFacts<'a>>, AuctionError> {
+        ensure_slots::<RequestedEntryFacts<'_>>(self.entries.len())?;
+        self.entries
+            .iter()
+            .enumerate()
+            .map(|(original_index, (receiver_index, impression_index))| {
+                let name = self
+                    .receivers
+                    .get(*receiver_index)
+                    .ok_or_else(invalid_scope)?;
+                Ok(RequestedEntryFacts {
+                    original_index,
+                    receiver: receiver_facts(*receiver_index, name, aliases),
+                    impression_index: *impression_index,
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn receiver<'a>(
+        &'a self,
+        name: &BidderName,
+        aliases: &'a AliasMap,
+    ) -> Result<ReceiverFacts<'a>, AuctionError> {
+        let (index, original) = self
+            .receivers
+            .iter()
+            .enumerate()
+            .find(|(_, candidate)| *candidate == name)
+            .ok_or_else(invalid_scope)?;
+        Ok(receiver_facts(index, original, aliases))
+    }
+}
+
+fn receiver_facts<'a>(
+    index: usize,
+    name: &'a BidderName,
+    aliases: &'a AliasMap,
+) -> ReceiverFacts<'a> {
+    ReceiverFacts {
+        original_index: index,
+        requested: name.as_str(),
+        canonical: aliases.bases.get(name).unwrap_or(name).as_str(),
+    }
+}
+
+pub(super) fn receiver_stage<'call, 'run, 'budget>(
+    general: Option<&'call mut GeneralExecution<'run, 'budget>>,
+    original: Option<&'call OriginalModuleScope>,
+    plan: &'call AuctionPlan,
+    source: &'call BidRequest,
+    bidder: &BidderName,
+    decisions: &BTreeMap<BidderName, BidderDecision>,
+    keep_bits: IpKeepBits,
+) -> Result<Option<ReceiverStage<'call, 'run, 'budget>>, AuctionError> {
+    match (general, original) {
+        (Some(driver), Some(scope))
+            if plan.general_plan().is_some_and(|checked| {
+                !checked.for_stage(GeneralStage::BidderRequest).is_empty()
+            }) =>
+        {
+            let decision = decisions.get(bidder).ok_or_else(|| {
+                AuctionError::Internal("missing survivor privacy decision".into())
+            })?;
+            Ok(Some(ReceiverStage {
+                driver,
+                original: scope,
+                aliases: &plan.aliases.map,
+                source,
+                disclosure: Disclosure::resolve(receiver_scrub_decisions(decision), keep_bits),
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn receiver_warnings(
+    scope: Option<&OriginalModuleScope>,
+    warnings: &[GeneralWarning],
+    drops: Vec<BidderName>,
+    bookkeeping: &mut BookkeepingBudget,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+    prebid: &mut Vec<ErrorEntry>,
+) -> Result<(), AuctionError> {
+    if let Some(original) = scope {
+        append_warnings(warnings, original, bookkeeping, bundles, prebid)?;
+    }
+    for bidder in drops {
+        engine_warning(
+            "General receiver stage unavailable",
+            Some(&bidder),
+            bookkeeping,
+            bundles,
+            prebid,
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) struct ReceiverStage<'call, 'run, 'budget> {
+    pub driver: &'call mut GeneralExecution<'run, 'budget>,
+    pub original: &'call OriginalModuleScope,
+    pub aliases: &'call AliasMap,
+    pub source: &'call BidRequest,
+    pub disclosure: Disclosure,
+}
+
+impl ReceiverStage<'_, '_, '_> {
+    pub(super) fn apply(
+        &mut self,
+        name: &BidderName,
+        request: &mut BidRequest,
+    ) -> Result<ReceiverOutcome, GeneralExecutionError> {
+        let receiver = self
+            .original
+            .receiver(name, self.aliases)
+            .map_err(|_error| GeneralExecutionError::InvalidInput)?;
+        ensure_slots::<usize>(request.imp.len())
+            .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
+        let indices = request
+            .imp
+            .iter()
+            .map(|imp| {
+                self.source
+                    .imp
+                    .iter()
+                    .position(|original| original.id == imp.id)
+                    .ok_or(GeneralExecutionError::InvalidInput)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.driver
+            .receiver(request, &receiver, &indices, self.disclosure)
+    }
+}
+
+pub(super) fn general_driver<'run, 'budget>(
+    ctx: &'run AuctionContext<'budget>,
+    plan: &'run AuctionPlan,
+    deadline: AuctionDeadline,
+) -> Result<Option<GeneralExecution<'run, 'budget>>, AuctionError>
+where
+    'budget: 'run,
+{
+    let Some(input) = ctx.modules else {
+        return if plan.general_plan().is_some() {
+            Err(unavailable())
+        } else {
+            Ok(None)
+        };
+    };
+    input
+        .resources()
+        .admit_execution(input.selection())
+        .map_err(|_error| unavailable())?;
+    if !plans_match(plan.general_plan(), input.selection().general) {
+        return Err(unavailable());
+    }
+    let Some(general) = plan.general_plan() else {
+        return Ok(None);
+    };
+    let receipt = ctx.projection_reservation.ok_or_else(unavailable)?;
+    receipt.ensure_capacity(
+        ChargeKind::Projection,
+        input.resources().catalog_costs().context_per_auction_bytes,
+    )?;
+    let limits = ctx.construction_limits.ok_or_else(unavailable)?;
+    let driver = GeneralExecution::new(GeneralExecutionInput {
+        plan: general,
+        resources: input.resources(),
+        settings: input.selection().settings.general,
+        clock: ctx.clock,
+        deadline,
+        request_timing: input.request_timing(),
+        keep_bits: ctx.account.config.ip_keep_bits(),
+        limits,
+        receiver_limits: limits.with_supplement(
+            ctx.host.resource_limits.max_parsed_nodes,
+            ctx.host.resource_limits.max_outbound_raw_bytes,
+        )?,
+        projection_receipt: receipt,
+    })
+    .map_err(general_error)?;
+    Ok(Some(driver))
+}
+
+/// Each ID is assigned once before raw-stage masking and follows its bid through
+/// aggregate masking and normal winner selection. Filtering never renumbers it.
+pub(super) type CandidateIds = BTreeMap<BidderName, Vec<usize>>;
+
+pub(super) fn candidate_ids(
+    bundles: &BTreeMap<BidderName, BidderResultBundle>,
+) -> Result<CandidateIds, AuctionError> {
+    let mut next = 0_usize;
+    let mut ids = BTreeMap::new();
+    for (name, bundle) in bundles {
+        ensure_slots::<usize>(bundle.bids.len())?;
+        let end = next
+            .checked_add(bundle.bids.len())
+            .ok_or(ResourceError::CapacityOverflow)?;
+        ids.insert(name.clone(), (next..end).collect());
+        next = end;
+    }
+    Ok(ids)
+}
+
+pub(super) fn scoped_bids<'a>(
+    scope: &'a OriginalModuleScope,
+    aliases: &'a AliasMap,
+    request: &BidRequest,
+    name: &BidderName,
+    bundle: &'a BidderResultBundle,
+    ids: &[usize],
+) -> Result<Vec<ScopedBid<'a>>, AuctionError> {
+    if bundle.bids.len() != ids.len() {
+        return Err(invalid_scope());
+    }
+    ensure_slots::<ScopedBid<'_>>(ids.len())?;
+    bundle
+        .bids
+        .iter()
+        .zip(ids)
+        .map(|(bid, original_index)| {
+            let impression_index = request
+                .imp
+                .iter()
+                .position(|imp| imp.id == bid.bid.impid)
+                .ok_or_else(invalid_scope)?;
+            Ok(ScopedBid {
+                original_index: *original_index,
+                receiver: scope.receiver(name, aliases)?,
+                impression_index,
+                bid,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn retain_candidates(
+    bundle: &mut BidderResultBundle,
+    ids: &mut Vec<usize>,
+    keep: &[bool],
+) -> Result<(), AuctionError> {
+    if ids.len() != bundle.bids.len() || keep.len() != ids.len() {
+        return Err(invalid_scope());
+    }
+    let mut bid_mask = keep.iter();
+    bundle
+        .bids
+        .retain(|_| bid_mask.next().copied().unwrap_or(false));
+    let mut identity_mask = keep.iter();
+    ids.retain(|_| identity_mask.next().copied().unwrap_or(false));
+    Ok(())
+}
+
+pub(super) fn selected_bids<'a>(
+    scope: &'a OriginalModuleScope,
+    aliases: &'a AliasMap,
+    request: &BidRequest,
+    bundles: &'a BTreeMap<BidderName, BidderResultBundle>,
+    ids: &CandidateIds,
+    winners: &[Option<Winner>],
+) -> Result<Vec<ScopedBid<'a>>, AuctionError> {
+    ensure_slots::<ScopedBid<'_>>(winners.len())?;
+    winners
+        .iter()
+        .enumerate()
+        .filter_map(|(impression_index, selected)| {
+            selected.as_ref().map(|winner| {
+                let bundle = bundles.get(&winner.bidder).ok_or_else(invalid_scope)?;
+                let bid = bundle
+                    .bids
+                    .get(winner.bid_index)
+                    .ok_or_else(invalid_scope)?;
+                if request
+                    .imp
+                    .get(impression_index)
+                    .is_none_or(|imp| imp.id != bid.bid.impid)
+                {
+                    return Err(invalid_scope());
+                }
+                Ok(ScopedBid {
+                    original_index: *ids
+                        .get(&winner.bidder)
+                        .and_then(|rows| rows.get(winner.bid_index))
+                        .ok_or_else(invalid_scope)?,
+                    receiver: scope.receiver(&winner.bidder, aliases)?,
+                    impression_index,
+                    bid,
+                })
+            })
+        })
+        .collect()
+}
+
+fn warning_message(warning: &GeneralWarning) -> Option<&'static str> {
+    Some(match warning.kind {
+        GeneralWarningKind::HostExecutionDenied => return None,
+        GeneralWarningKind::HostUnavailable => "general host capability unavailable",
+        GeneralWarningKind::RequiredFactsUnavailable => "general required facts unavailable",
+        GeneralWarningKind::CallbackFailed => "general callback failed",
+        GeneralWarningKind::InvalidAction => "general action discarded",
+        GeneralWarningKind::WorkLimitExceeded => "general work limit exceeded",
+        GeneralWarningKind::PreDispatchDrop => "general policy rejected receiver",
+    })
+}
+
+pub(super) fn append_warnings(
+    warnings: &[GeneralWarning],
+    scope: &OriginalModuleScope,
+    bookkeeping: &mut BookkeepingBudget,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+    prebid: &mut Vec<ErrorEntry>,
+) -> Result<(), AuctionError> {
+    for warning in warnings {
+        let Some(message) = warning_message(warning) else {
+            continue;
+        };
+        let receiver = warning
+            .receiver_index
+            .map(|index| scope.receivers.get(index).ok_or_else(invalid_scope))
+            .transpose()?;
+        bookkeeping.warning(message)?;
+        let entry = ErrorEntry {
+            code: 10999,
+            message: message.into(),
+        };
+        if let Some(name) = receiver {
+            bundles
+                .entry(name.clone())
+                .or_default()
+                .warnings
+                .push(entry);
+        } else {
+            prebid.push(entry);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn engine_warning(
+    message: &'static str,
+    receiver: Option<&BidderName>,
+    bookkeeping: &mut BookkeepingBudget,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+    prebid: &mut Vec<ErrorEntry>,
+) -> Result<(), AuctionError> {
+    bookkeeping.warning(message)?;
+    let entry = ErrorEntry {
+        code: 10999,
+        message: message.into(),
+    };
+    if let Some(name) = receiver {
+        bundles
+            .entry(name.clone())
+            .or_default()
+            .warnings
+            .push(entry);
+    } else {
+        prebid.push(entry);
+    }
+    Ok(())
+}
+
+pub(super) struct ResponseStageInput<'a> {
+    pub original: Option<&'a OriginalModuleScope>,
+    pub plan: &'a AuctionPlan,
+    pub request: &'a BidRequest,
+}
+
+pub(super) struct ResponseDiagnostics<'a> {
+    pub bookkeeping: &'a mut BookkeepingBudget,
+    pub warnings: &'a mut Vec<ErrorEntry>,
+}
+
+pub(super) fn run_response_stages(
+    general: Option<&mut GeneralExecution<'_, '_>>,
+    input: &ResponseStageInput<'_>,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+    diagnostics: &mut ResponseDiagnostics<'_>,
+    bookkeeping_charge: &mut u64,
+) -> Result<Option<Box<CandidateIds>>, AuctionError> {
+    if let (Some(driver), Some(scope), Some(checked_plan)) =
+        (general, input.original, input.plan.general_plan())
+        && [
+            GeneralStage::RawBidderResponse,
+            GeneralStage::AllProcessedBidResponses,
+            GeneralStage::AuctionResponse,
+        ]
+        .iter()
+        .any(|stage| !checked_plan.for_stage(*stage).is_empty())
+    {
+        let response_scope = ResponseScope {
+            original: scope,
+            plan: input.plan,
+            aliases: &input.plan.aliases.map,
+            request: input.request,
+        };
+        let identities = Some(Box::new(response_stages(
+            driver,
+            &response_scope,
+            bundles,
+            diagnostics.bookkeeping,
+            diagnostics.warnings,
+        )?));
+        *bookkeeping_charge = diagnostics.bookkeeping.retained_peak()?;
+        return Ok(identities);
+    }
+    Ok(None)
+}
+
+pub(super) fn observe_response(
+    general: Option<&mut GeneralExecution<'_, '_>>,
+    input: &ResponseStageInput<'_>,
+    bundles: &BTreeMap<BidderName, BidderResultBundle>,
+    ids: Option<&CandidateIds>,
+    winners: &[Option<Winner>],
+    diagnostics: &mut ResponseDiagnostics<'_>,
+    fund_diagnostics: impl FnOnce(u64) -> Result<(), AuctionError>,
+) {
+    if let (Some(driver), Some(scope), Some(identities), Some(checked_plan)) =
+        (general, input.original, ids, input.plan.general_plan())
+        && !checked_plan
+            .for_stage(GeneralStage::AuctionResponse)
+            .is_empty()
+    {
+        let response_scope = ResponseScope {
+            original: scope,
+            plan: input.plan,
+            aliases: &input.plan.aliases.map,
+            request: input.request,
+        };
+        observe_selected(
+            driver,
+            &response_scope,
+            bundles,
+            SelectedScope {
+                ids: identities,
+                winners,
+            },
+            diagnostics.bookkeeping,
+            diagnostics.warnings,
+            fund_diagnostics,
+        );
+    }
+}
+
+pub(super) struct ResponseScope<'a> {
+    pub original: &'a OriginalModuleScope,
+    pub plan: &'a AuctionPlan,
+    pub aliases: &'a AliasMap,
+    pub request: &'a BidRequest,
+}
+
+pub(super) fn response_stages(
+    driver: &mut GeneralExecution<'_, '_>,
+    input: &ResponseScope<'_>,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+    bookkeeping: &mut BookkeepingBudget,
+    prebid: &mut Vec<ErrorEntry>,
+) -> Result<CandidateIds, AuctionError> {
+    let scope = input.original;
+    let plan = input.plan;
+    let aliases = input.aliases;
+    let request = input.request;
+    let mut identities = candidate_ids(bundles)?;
+    let Some(general) = plan.general_plan() else {
+        return Err(unavailable());
+    };
+    if !general
+        .for_stage(GeneralStage::RawBidderResponse)
+        .is_empty()
+    {
+        for name in &scope.receivers {
+            let Some(bundle) = bundles.get(name).filter(|bundle| bundle.dispatched) else {
+                continue;
+            };
+            let ids = identities.get(name).ok_or_else(invalid_scope)?;
+            let result =
+                scoped_bids(scope, aliases, request, name, bundle, ids).and_then(|facts| {
+                    driver
+                        .raw(&scope.receiver(name, aliases)?, &facts)
+                        .map_err(general_error)
+                });
+            match result {
+                Ok(outcome) => {
+                    append_warnings(&outcome.warnings, scope, bookkeeping, bundles, prebid)?;
+                    let retained_bundle = bundles.get_mut(name).ok_or_else(invalid_scope)?;
+                    let retained_ids = identities.get_mut(name).ok_or_else(invalid_scope)?;
+                    retain_candidates(retained_bundle, retained_ids, &outcome.keep)?;
+                }
+                Err(_error) => {
+                    bundles
+                        .get_mut(name)
+                        .ok_or_else(invalid_scope)?
+                        .bids
+                        .clear();
+                    identities.get_mut(name).ok_or_else(invalid_scope)?.clear();
+                    engine_warning(
+                        "general receiver processing unavailable",
+                        Some(name),
+                        bookkeeping,
+                        bundles,
+                        prebid,
+                    )?;
+                }
+            }
+        }
+    }
+    if !general
+        .for_stage(GeneralStage::AllProcessedBidResponses)
+        .is_empty()
+    {
+        let count = bundles.values().try_fold(0_usize, |total, bundle| {
+            total
+                .checked_add(bundle.bids.len())
+                .ok_or(ResourceError::CapacityOverflow)
+        })?;
+        ensure_slots::<ScopedBid<'_>>(count)?;
+        let mut all = Vec::with_capacity(count);
+        for (name, bundle) in bundles.iter().filter(|(_, bundle)| !bundle.bids.is_empty()) {
+            let ids = identities.get(name).ok_or_else(invalid_scope)?;
+            all.extend(scoped_bids(scope, aliases, request, name, bundle, ids)?);
+        }
+        let result = driver.aggregate(&all);
+        drop(all);
+        match result {
+            Ok(outcome) => {
+                if outcome.keep.len() != count {
+                    return Err(invalid_scope());
+                }
+                append_warnings(&outcome.warnings, scope, bookkeeping, bundles, prebid)?;
+                let mut offset = 0_usize;
+                for (name, bundle) in bundles.iter_mut() {
+                    let end = offset
+                        .checked_add(bundle.bids.len())
+                        .ok_or(ResourceError::CapacityOverflow)?;
+                    let keep = outcome.keep.get(offset..end).ok_or_else(invalid_scope)?;
+                    let ids = identities.get_mut(name).ok_or_else(invalid_scope)?;
+                    retain_candidates(bundle, ids, keep)?;
+                    offset = end;
+                }
+            }
+            Err(_error) => {
+                for bundle in bundles.values_mut() {
+                    bundle.bids.clear();
+                }
+                for ids in identities.values_mut() {
+                    ids.clear();
+                }
+                engine_warning(
+                    "general aggregate processing unavailable",
+                    None,
+                    bookkeeping,
+                    bundles,
+                    prebid,
+                )?;
+            }
+        }
+    }
+    Ok(identities)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SelectedScope<'a> {
+    pub ids: &'a CandidateIds,
+    pub winners: &'a [Option<Winner>],
+}
+
+pub(super) fn observe_selected(
+    driver: &mut GeneralExecution<'_, '_>,
+    input: &ResponseScope<'_>,
+    bundles: &BTreeMap<BidderName, BidderResultBundle>,
+    selected: SelectedScope<'_>,
+    bookkeeping: &mut BookkeepingBudget,
+    prebid: &mut Vec<ErrorEntry>,
+    fund_diagnostics: impl FnOnce(u64) -> Result<(), AuctionError>,
+) {
+    let result = selected_bids(
+        input.original,
+        input.aliases,
+        input.request,
+        bundles,
+        selected.ids,
+        selected.winners,
+    )
+    .map_err(|_error| GeneralExecutionError::InvalidInput)
+    .and_then(|facts| driver.final_response(&facts));
+    let diagnostic = append_final_diagnostics(&result, bookkeeping, prebid, fund_diagnostics);
+    if diagnostic.is_err() {
+        log::warn!("general final diagnostic omitted: response metadata capacity unavailable");
+    }
+}
+
+fn final_messages(
+    result: &Result<FinalOutcome, GeneralExecutionError>,
+) -> impl Iterator<Item = &'static str> + '_ {
+    result
+        .as_ref()
+        .ok()
+        .into_iter()
+        .flat_map(|outcome| outcome.warnings.iter().filter_map(warning_message))
+        .chain(
+            result
+                .is_err()
+                .then_some("general final observation unavailable"),
+        )
+}
+
+/// Final hooks cannot veto selected bids. Admit their optional diagnostics
+/// transactionally before copying strings; an unfunded diagnostic changes nothing.
+fn append_final_diagnostics(
+    result: &Result<FinalOutcome, GeneralExecutionError>,
+    bookkeeping: &mut BookkeepingBudget,
+    prebid: &mut Vec<ErrorEntry>,
+    fund: impl FnOnce(u64) -> Result<(), AuctionError>,
+) -> Result<(), AuctionError> {
+    if result.as_ref().is_ok_and(|outcome| {
+        outcome
+            .warnings
+            .iter()
+            .any(|warning| warning.receiver_index.is_some())
+    }) {
+        return Err(invalid_scope());
+    }
+    if final_messages(result).next().is_none() {
+        return Ok(());
+    }
+    let mut prospective = *bookkeeping;
+    for message in final_messages(result) {
+        prospective.warning(message)?;
+    }
+    fund(prospective.retained_peak()?)?;
+    for message in final_messages(result) {
+        prebid.push(ErrorEntry {
+            code: 10999,
+            message: message.into(),
+        });
+    }
+    *bookkeeping = prospective;
+    Ok(())
+}
+
+fn ensure_slots<T>(count: usize) -> Result<(), AuctionError> {
+    let bytes = count
+        .checked_mul(size_of::<T>())
+        .ok_or(ResourceError::CapacityOverflow)?;
+    checked_allocation_capacity(
+        u64::try_from(bytes).map_err(|_error| ResourceError::CapacityOverflow)?,
+    )?;
+    Ok(())
+}
+
+pub(super) fn general_error(error: GeneralExecutionError) -> AuctionError {
+    match error {
+        GeneralExecutionError::Unavailable => unavailable(),
+        GeneralExecutionError::CapacityUnavailable => ResourceError::Exhausted {
+            kind: ChargeKind::Projection,
+        }
+        .into(),
+        GeneralExecutionError::InvalidInput => invalid_scope(),
+        GeneralExecutionError::Expired
+        | GeneralExecutionError::ClockRegressed
+        | GeneralExecutionError::WindowUnavailable => {
+            AuctionError::Internal("module request window unavailable".into())
+        }
+    }
+}
+
+fn invalid_scope() -> AuctionError {
+    AuctionError::Internal("invalid module scope".into())
+}
+
+fn unavailable() -> AuctionError {
+    AuctionError::Internal("module execution is unavailable".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HostReadWindow, ModuleHostSnapshot, append_final_diagnostics, plans_match};
+    use crate::bookkeeping::BookkeepingBudget;
+    use crate::fanout::TmaxSource;
+    use crate::general::execution::{FinalOutcome, GeneralExecutionError};
+    use crate::response::ErrorEntry;
+    use crate::{AuctionDeadline, AuctionError};
+    use auctioneer_config_data::modules::{GeneralStages, ModuleRequestTiming};
+    use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions};
+    use auctioneer_provider::general::GeneralPlan;
+    use auctioneer_provider::module_resources::ModuleExecutionSelection;
+    use auctioneer_provider::module_settings::SettingsView;
+    use auctioneer_runtime::{Clock as _, FakeClock};
+    use std::cell::Cell;
+    use std::ptr;
+    use std::time::Duration;
+    use time::OffsetDateTime;
+
+    fn empty_general_plan() -> GeneralPlan {
+        GeneralPlan::try_new(&GeneralStages::default(), &[]).unwrap()
+    }
+
+    #[test]
+    fn plan_identity_accepts_both_absent() {
+        assert!(plans_match(None, None));
+    }
+
+    #[test]
+    fn plan_identity_accepts_the_same_plan() {
+        let actual = empty_general_plan();
+        assert!(plans_match(Some(&actual), Some(&actual)));
+    }
+
+    #[test]
+    fn plan_identity_refuses_each_one_sided_absence() {
+        let actual = empty_general_plan();
+        assert!(!plans_match(Some(&actual), None));
+        assert!(!plans_match(None, Some(&actual)));
+    }
+
+    #[test]
+    fn plan_identity_refuses_distinct_plans_with_equal_stage_contents() {
+        let actual = empty_general_plan();
+        let equivalent = empty_general_plan();
+        assert!(!ptr::eq(ptr::from_ref(&actual), ptr::from_ref(&equivalent),));
+        for (stage, _) in GeneralStages::default().entries() {
+            assert!(actual.for_stage(stage).is_empty());
+            assert!(equivalent.for_stage(stage).is_empty());
+        }
+        assert!(!plans_match(Some(&actual), Some(&equivalent)));
+        assert!(!plans_match(Some(&equivalent), Some(&actual)));
+    }
+
+    fn host_window(clock: &FakeClock) -> HostReadWindow<'_> {
+        HostReadWindow::new(
+            clock,
+            AuctionDeadline {
+                deadline_at: clock
+                    .now_monotonic()
+                    .checked_add(Duration::from_millis(17))
+                    .unwrap(),
+                source: TmaxSource::Request,
+            },
+            None,
+            Duration::from_millis(3),
+        )
+        .unwrap()
+    }
+
+    fn next_host_call(count: usize) -> usize {
+        count.checked_add(1).expect("bounded test calls")
+    }
+
+    fn next_timed_host_call(count: u32) -> u32 {
+        count.checked_add(1).expect("bounded test calls")
+    }
+
+    struct ChangingSource {
+        calls: Cell<usize>,
+    }
+
+    impl HostRestrictionSource for ChangingSource {
+        fn restrictions(&self, _requested: &str, _canonical: &str) -> HostRestrictions {
+            panic!("module snapshot must not query bidder permissions");
+        }
+
+        fn module_restrictions(&self, _component: Component<'_>) -> Option<HostRestrictions> {
+            let ordinal = self.calls.get();
+            self.calls.set(next_host_call(ordinal));
+            Some(HostRestrictions {
+                allow_fetch: ordinal == 0,
+                allow_ids: ordinal == 0,
+                ..HostRestrictions::default()
+            })
+        }
+    }
+
+    #[test]
+    fn host_snapshot_queries_each_role_key_once_and_retains_the_original_answer() {
+        let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
+        let mut window = host_window(&clock);
+        let source = ChangingSource {
+            calls: Cell::new(0),
+        };
+        let mut snapshot = ModuleHostSnapshot {
+            entries: Vec::with_capacity(3),
+        };
+        snapshot
+            .insert(
+                Component::General("fake_shared"),
+                Some(&source),
+                &mut window,
+            )
+            .unwrap();
+        snapshot
+            .insert(
+                Component::General("fake_shared"),
+                Some(&source),
+                &mut window,
+            )
+            .unwrap();
+        snapshot
+            .insert(Component::Rtd("fake_shared"), Some(&source), &mut window)
+            .unwrap();
+        snapshot
+            .insert(
+                Component::Analytics("fake_shared"),
+                Some(&source),
+                &mut window,
+            )
+            .unwrap();
+        assert_eq!(source.calls.get(), 3);
+        assert_eq!(snapshot.entries.len(), 3);
+        for _ in 0_usize..2_usize {
+            let general = snapshot
+                .module_restrictions(Component::General("fake_shared"))
+                .unwrap();
+            assert!(general.allow_fetch);
+            assert!(general.allow_ids);
+            assert!(
+                !snapshot
+                    .module_restrictions(Component::Rtd("fake_shared"))
+                    .unwrap()
+                    .allow_fetch
+            );
+            assert!(
+                !snapshot
+                    .module_restrictions(Component::Analytics("fake_shared"))
+                    .unwrap()
+                    .allow_ids
+            );
+        }
+        assert_eq!(source.calls.get(), 3);
+        assert!(
+            snapshot
+                .module_restrictions(Component::Bidder("fake_shared"))
+                .is_none()
+        );
+        assert!(
+            snapshot
+                .module_restrictions(Component::General("fake_missing"))
+                .is_none()
+        );
+        assert_eq!(
+            snapshot.restrictions("fake_shared", "fake_protocol"),
+            HostRestrictions::default()
+        );
+    }
+
+    #[test]
+    fn host_snapshot_retains_absence_without_borrowing_a_permissive_sibling() {
+        let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
+        let mut window = host_window(&clock);
+        let source = ChangingSource {
+            calls: Cell::new(0),
+        };
+        let mut snapshot = ModuleHostSnapshot {
+            entries: Vec::with_capacity(2),
+        };
+        snapshot
+            .insert(Component::General("fake_absent"), None, &mut window)
+            .unwrap();
+        snapshot
+            .insert(
+                Component::General("fake_present"),
+                Some(&source),
+                &mut window,
+            )
+            .unwrap();
+        assert!(
+            snapshot
+                .module_restrictions(Component::General("fake_absent"))
+                .is_none()
+        );
+        assert!(
+            snapshot
+                .module_restrictions(Component::General("fake_present"))
+                .unwrap()
+                .allow_fetch
+        );
+        snapshot
+            .insert(
+                Component::General("fake_absent"),
+                Some(&source),
+                &mut window,
+            )
+            .unwrap();
+        assert_eq!(source.calls.get(), 1);
+        assert!(
+            snapshot
+                .module_restrictions(Component::General("fake_absent"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn host_snapshot_empty_actual_selection_performs_no_host_query() {
+        let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
+        let source = ChangingSource {
+            calls: Cell::new(0),
+        };
+        let selection = ModuleExecutionSelection::new(
+            SettingsView {
+                enrichment: None,
+                analytics: None,
+                general: None,
+            },
+            None,
+            &[],
+            &[],
+        );
+        let snapshot =
+            ModuleHostSnapshot::capture(&selection, Some(&source), host_window(&clock)).unwrap();
+        assert!(snapshot.entries.is_empty());
+        assert_eq!(snapshot.entries.capacity(), 0);
+        assert_eq!(source.calls.get(), 0);
+    }
+
+    struct TimedSource<'a> {
+        clock: &'a FakeClock,
+        elapsed: Duration,
+        calls: Cell<u32>,
+    }
+
+    impl HostRestrictionSource for TimedSource<'_> {
+        fn restrictions(&self, _requested: &str, _canonical: &str) -> HostRestrictions {
+            panic!("module time fence cannot query bidder permissions");
+        }
+
+        fn module_restrictions(&self, _component: Component<'_>) -> Option<HostRestrictions> {
+            self.calls.set(next_timed_host_call(self.calls.get()));
+            self.clock.advance(self.elapsed);
+            Some(HostRestrictions {
+                allow_fetch: true,
+                ..HostRestrictions::default()
+            })
+        }
+    }
+
+    #[test]
+    fn host_query_sync_bound_uses_actual_source_time_with_adjacent_positive() {
+        for elapsed_ms in [2_u64, 3, 4] {
+            let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
+            let mut window = host_window(&clock);
+            let source = TimedSource {
+                clock: &clock,
+                elapsed: Duration::from_millis(elapsed_ms),
+                calls: Cell::new(0),
+            };
+            let result = window.read(Component::General("fake_owner"), Some(&source));
+            assert_eq!(source.calls.get(), 1);
+            if elapsed_ms <= 3 {
+                assert!(
+                    result
+                        .expect("within the existing synchronous bound")
+                        .unwrap()
+                        .allow_fetch
+                );
+            } else {
+                result.expect_err("slow real host lookup must not authorize callbacks");
+            }
+        }
+    }
+
+    #[test]
+    fn host_query_original_expiry_prevents_the_query() {
+        let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
+        let mut expired = host_window(&clock);
+        let source = TimedSource {
+            clock: &clock,
+            elapsed: Duration::ZERO,
+            calls: Cell::new(0),
+        };
+        clock.advance(Duration::from_millis(17));
+        expired
+            .read(Component::Rtd("fake_owner"), Some(&source))
+            .expect_err("an expired original auction cannot query host permissions");
+        assert_eq!(source.calls.get(), 0);
+    }
+
+    #[test]
+    fn host_query_post_call_cutoff_rejects_the_answer() {
+        let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
+        let deadline = AuctionDeadline {
+            deadline_at: clock
+                .now_monotonic()
+                .checked_add(Duration::from_millis(17))
+                .unwrap(),
+            source: TmaxSource::Request,
+        };
+        let mut protected = HostReadWindow::new(
+            &clock,
+            deadline,
+            Some(ModuleRequestTiming {
+                minimum_bidder_window_ms: 5,
+                construction_allowance_ms: 3,
+            }),
+            Duration::from_millis(3),
+        )
+        .unwrap();
+        let source = TimedSource {
+            clock: &clock,
+            elapsed: Duration::from_millis(1),
+            calls: Cell::new(0),
+        };
+        clock.advance(Duration::from_millis(8));
+        protected
+            .read(Component::Analytics("fake_owner"), Some(&source))
+            .expect_err("an answer at the protected cutoff cannot authorize later work");
+        assert_eq!(source.calls.get(), 1);
+    }
+
+    #[test]
+    fn final_diagnostic_admission_failure_preserves_metadata_and_counter_state() {
+        let mut budget = BookkeepingBudget::new(1024, 64).unwrap();
+        budget.response("fake_result").unwrap();
+        let before = budget.retained_peak().unwrap();
+        let mut warnings = vec![ErrorEntry {
+            code: 6,
+            message: "fake existing warning".into(),
+        }];
+        let calls = Cell::new(0_u32);
+        let result = append_final_diagnostics(
+            &Err(GeneralExecutionError::InvalidInput),
+            &mut budget,
+            &mut warnings,
+            |peak| {
+                assert!(peak > before);
+                calls.set(1);
+                Err(AuctionError::Internal("fake funding refusal".into()))
+            },
+        );
+        result.expect_err("unfunded final diagnostics must be discarded transactionally");
+        assert_eq!(calls.get(), 1);
+        assert_eq!(budget.retained_peak().unwrap(), before);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].message, "fake existing warning");
+    }
+
+    #[test]
+    fn final_diagnostics_admit_before_copying_and_skip_funding_when_nothing_changed() {
+        let mut budget = BookkeepingBudget::new(1024, 64).unwrap();
+        budget.response("fake_result").unwrap();
+        let before = budget.retained_peak().unwrap();
+        let mut warnings = Vec::new();
+        append_final_diagnostics(
+            &Ok(FinalOutcome {
+                warnings: Vec::new(),
+            }),
+            &mut budget,
+            &mut warnings,
+            |_peak| panic!("no diagnostic needs no new funding"),
+        )
+        .unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!(budget.retained_peak().unwrap(), before);
+        append_final_diagnostics(
+            &Err(GeneralExecutionError::InvalidInput),
+            &mut budget,
+            &mut warnings,
+            |peak| {
+                assert!(peak > before);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].code, 10999);
+        assert_eq!(warnings[0].message, "general final observation unavailable");
+        assert!(budget.retained_peak().unwrap() > before);
+    }
+
+    #[test]
+    fn final_diagnostic_quota_failure_cannot_consume_budget_or_reach_receipt_funding() {
+        for (bytes, nodes) in [(1_u64, 64_u32), (1024, 7)] {
+            let mut budget = BookkeepingBudget::new(bytes, nodes).unwrap();
+            let before = budget.retained_peak().unwrap();
+            let mut warnings = Vec::new();
+            append_final_diagnostics(
+                &Err(GeneralExecutionError::InvalidInput),
+                &mut budget,
+                &mut warnings,
+                |_peak| panic!("quota refusal precedes receipt funding"),
+            )
+            .expect_err("diagnostic quota refusal must precede receipt funding");
+            assert_eq!(budget.retained_peak().unwrap(), before);
+            assert!(warnings.is_empty());
+        }
+    }
+}

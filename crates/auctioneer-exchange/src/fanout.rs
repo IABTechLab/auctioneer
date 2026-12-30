@@ -1,10 +1,12 @@
 //! `BidderFanout` trait + neutral types.
 
+use crate::module_transport::ModuleTransport;
 use async_trait::async_trait;
-pub use auctioneer_bidder::Compression;
-use auctioneer_bidder::types::{BidderHttpRequest, BidderHttpResponse};
+pub use auctioneer_provider::Compression;
+use auctioneer_provider::types::{BidderHttpRequest, BidderHttpResponse};
 use auctioneer_runtime::MonotonicInstant;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,6 +284,20 @@ pub enum FanoutInternalError {
 /// in trait` is not object-safe.
 #[async_trait(?Send)]
 pub trait BidderFanout: Send + Sync {
+    /// The same host's explicitly supported non-bidder transport, if any.
+    /// Ordinary bidder capability grants neither module permission nor funding.
+    /// Missing support refuses transmitting-module activation before construction.
+    fn module_transport(&self) -> Option<&dyn ModuleTransport> {
+        None
+    }
+
+    /// Retain the same owned host transport without borrowing request services.
+    /// This grants neither post-response SDK lifetime nor permission or funding.
+    /// Borrowed fanouts keep this default denial without a new static bound.
+    fn module_transport_owned(self: Arc<Self>) -> Option<Arc<dyn ModuleTransport>> {
+        None
+    }
+
     /// Dispatch every call concurrently and return them in order.
     ///
     /// Contract:

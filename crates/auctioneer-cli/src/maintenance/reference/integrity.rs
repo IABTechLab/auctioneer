@@ -16,7 +16,7 @@ use sha2::{Digest as _, Sha256};
 use super::provenance;
 
 const SOURCE_LOCK: &str =
-    "crates/auctioneer-bidder/tests/conformance/fixtures/usersync/sources.json";
+    "crates/auctioneer-provider/tests/conformance/fixtures/usersync/sources.json";
 const PRIVACY_CAPTURE: &str = "crates/auctioneer-privacy/tests/data/privacy/reference.json";
 const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 

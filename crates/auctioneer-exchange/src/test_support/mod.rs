@@ -3,6 +3,8 @@
 pub mod privacy_fixture;
 mod response_budgets;
 
+pub use crate::enrichment::enrichment_layouts;
+pub use crate::general::general_layouts;
 pub use response_budgets::response_budgets;
 
 #[cfg(test)]

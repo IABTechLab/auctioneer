@@ -4,9 +4,9 @@ use crate::config::{
     AuctionConfig, AuctioneerAppConfig, BidderOverrides, policy::OperatorPolicy,
     resolve::AccountSelection,
 };
-use auctioneer_bidder::BidderRegistry;
 use auctioneer_config_data::types::HostConfig;
 use auctioneer_exchange::{AccountSource, BidderBudgets, ResolvedAliases, ResolvedBudgets};
+use auctioneer_provider::BidderRegistry;
 use std::collections::BTreeMap;
 
 /// Resolve both caps per field: observable bidder, alias base, selected
@@ -182,12 +182,12 @@ mod tests {
     use crate::auction::audit::construction_costs;
     use crate::bidder_fixture::registry;
     use crate::config::{AuctioneerAppConfig, policy::OperatorPolicy, resolve::AccountSelection};
-    use auctioneer_bidder::BidderName;
     use auctioneer_config::policy::AccountPolicy;
     use auctioneer_config_data::types::HostConfig;
     use auctioneer_exchange::{
         AliasMap, BidderBudgets, BootEnvelope, ResolvedAliases, resolve_budget,
     };
+    use auctioneer_provider::BidderName;
     use serde_json::{Value, json};
     use validator::Validate as _;
 

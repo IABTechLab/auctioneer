@@ -9,5 +9,6 @@ pub mod bidder_fixture;
 pub mod boot_parity_fixture;
 pub mod config_store;
 pub mod live_catalog;
+pub mod module_layouts;
 pub mod outbound_request;
 pub mod usersync_keys;

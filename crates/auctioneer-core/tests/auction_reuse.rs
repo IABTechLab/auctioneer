@@ -10,7 +10,7 @@ mod config_funding_support;
 use config_funding_support as config_funding;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod fanout_limits;
@@ -20,7 +20,6 @@ mod tests {
     use crate::support::ctx_with_config;
     use crate::{config_funding, serving_catalog};
     use async_trait::async_trait;
-    use auctioneer_bidder::BidderHttpResponse;
     use auctioneer_core::config::AuctioneerAppConfig;
     use auctioneer_core::config::budgets::resolve_budgets;
     use auctioneer_core::config::resolve::resolve_host;
@@ -41,6 +40,7 @@ mod tests {
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::gcl::Gcl;
     use auctioneer_privacy::gvl::GvlStore;
+    use auctioneer_provider::BidderHttpResponse;
     use auctioneer_runtime::{Clock, FakeClock, Rng, SeededRng};
     use edgezero_core::body::Body;
     use edgezero_core::time::MonotonicClock;
@@ -124,7 +124,7 @@ mod tests {
     }
 
     async fn drive_direct(fanout: &dyn BidderFanout) -> BidResponse {
-        let registry = auctioneer_bidder::configured_registry().unwrap();
+        let registry = auctioneer_provider::configured_registry().unwrap();
         // Use the same host + account config the handler wires so the
         // direct-path and handler-path responses match byte-for-byte.
         let app_config = host_config();

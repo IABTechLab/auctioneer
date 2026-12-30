@@ -120,8 +120,8 @@ requalify historical results for another executable.
 Check the package you changed, then its owning unit module:
 
 ```sh
-cargo check --locked -p auctioneer-bidder --lib
-cargo test --locked -p auctioneer-bidder --lib endpoint_builder::tests::
+cargo check --locked -p auctioneer-provider --lib
+cargo test --locked -p auctioneer-provider --lib endpoint_builder::tests::
 cargo test --locked -p auctioneer-core --lib config::
 ```
 
@@ -146,10 +146,10 @@ Run affected libraries and public contracts, then lint the selected targets.
 For an endpoint-construction change, for example:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --lib
-cargo test --locked -p auctioneer-bidder --test endpoint_expansion_bound --test fake_bidder_contract
-cargo test --locked -p auctioneer-bidder --test test_isolation
-cargo clippy --locked -p auctioneer-bidder --lib --tests -- -D warnings
+cargo test --locked -p auctioneer-provider --lib
+cargo test --locked -p auctioneer-provider --test endpoint_expansion_bound --test fake_bidder_contract
+cargo test --locked -p auctioneer-provider --test test_isolation
+cargo clippy --locked -p auctioneer-provider --lib --tests -- -D warnings
 cargo fmt --all -- --check
 ```
 
@@ -182,7 +182,7 @@ cargo test --locked -p auctioneer-core --features conformance-suite --test fanou
 ```
 
 Controlled-native schema allocation acceptance uses the isolated
-`auctioneer-bidder --test native_schema_resources` target. Its cold pattern state and
+`auctioneer-provider --test native_schema_resources` target. Its cold pattern state and
 counting allocator cannot share a process with warmed matcher unit controls.
 The onboarding target similarly owns installed boot gates and the generated-App
 registry; it cannot share the unfunded/custom-registry handler process. Both
@@ -199,11 +199,11 @@ Catalog publication has a portable cross-module target. Run both feature
 lanes natively and with the Wasmtime version in `.tool-versions` on `PATH`:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test catalog_publication
-cargo test --locked -p auctioneer-bidder --test catalog_publication --features insecure-bidders
+cargo test --locked -p auctioneer-provider --test catalog_publication
+cargo test --locked -p auctioneer-provider --test catalog_publication --features insecure-bidders
 export CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD"
-cargo test --locked -p auctioneer-bidder --test catalog_publication --target wasm32-wasip1 -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test catalog_publication --target wasm32-wasip1 --features insecure-bidders -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test catalog_publication --target wasm32-wasip1 -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test catalog_publication --target wasm32-wasip1 --features insecure-bidders -- --test-threads=1
 ```
 
 Each command must execute both tests, with zero ignored or filtered cases.
@@ -227,14 +227,14 @@ setting changes default selection, not availability. Run the relevant owner
 explicitly when changing the compiler, discovery or config rejection behavior:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test schema_build_controls -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test schema_source_conformance -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test factory_binding_build
-cargo test --locked -p auctioneer-bidder --test registry_build -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test generated_settings -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test insecure_bidders_snapshot -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test response_body_is_sealed -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test feature_exports_source_conformance -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test schema_build_controls -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test schema_source_conformance -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test factory_binding_build
+cargo test --locked -p auctioneer-provider --test registry_build -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test generated_settings -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test insecure_bidders_snapshot -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test response_body_is_sealed -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test feature_exports_source_conformance -- --test-threads=1
 cargo test --locked -p auctioneer-config-data --test build_failure_harness
 cargo test --locked -p auctioneer-cli --test resource_boot_parity
 ```

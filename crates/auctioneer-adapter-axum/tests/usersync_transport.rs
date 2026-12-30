@@ -2,9 +2,9 @@
 
 #[cfg(test)]
 mod tests {
-    use auctioneer_bidder::test_support::serving_catalog;
     use auctioneer_core::App as AuctioneerApp;
     use auctioneer_core::test_support::live_catalog;
+    use auctioneer_provider::test_support::serving_catalog;
     use edgezero_core::app::Hooks as _;
     use edgezero_core::blob_envelope::BlobEnvelope;
     use serde_json::{Value, json};

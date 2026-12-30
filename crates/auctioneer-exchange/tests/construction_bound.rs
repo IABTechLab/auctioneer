@@ -19,7 +19,7 @@
 //! why that measurement lives here rather than beside the function.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 /// Test-scoped counting allocator (per-thread, peak bytes). Delegates
 /// every operation to `System`.
@@ -124,10 +124,6 @@ mod tests {
     use async_trait::async_trait;
     use futures::executor::block_on;
 
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
-        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-    };
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig, ResourceLimits};
     use auctioneer_exchange::construction_costs;
     use auctioneer_exchange::context::RequestConstructionLimits;
@@ -146,6 +142,10 @@ mod tests {
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::gcl::Gcl;
     use auctioneer_privacy::gvl::GvlStore;
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
+        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+    };
     use auctioneer_runtime::{
         AuctionBudget, ChargeKind, Clock as _, FakeClock, ResourceError, SeededRng,
     };
@@ -565,7 +565,7 @@ mod tests {
             );
         }
         let sampling = if scopes == 0 {
-            BTreeMap::from([(auctioneer_bidder::BidderName::new("fake_000"), 0.0_f64)])
+            BTreeMap::from([(auctioneer_provider::BidderName::new("fake_000"), 0.0_f64)])
         } else {
             BTreeMap::new()
         };

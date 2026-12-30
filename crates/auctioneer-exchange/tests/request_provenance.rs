@@ -1,7 +1,7 @@
 //! Trusted caller context through normalization, privacy and bidder scoping.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 mod support;
@@ -11,9 +11,6 @@ mod tests {
     use crate::fake_bidder::FakeBidder;
     use crate::support::response_budgets;
     use async_trait::async_trait;
-    use auctioneer_bidder::{
-        BidderRegistry, BidderRequestInfo, DebugBodySchema, EntryPoint, FloorConversion,
-    };
     use auctioneer_config_data::currency::FloorCurrencyConfig;
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig, ResourceLimits};
     use auctioneer_exchange::scrub::DisclosureAudit;
@@ -25,6 +22,9 @@ mod tests {
     use auctioneer_openrtb::types::bid_request::BidRequest;
     use auctioneer_openrtb::{NormalizedBidRequest, PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{
+        BidderRegistry, BidderRequestInfo, DebugBodySchema, EntryPoint, FloorConversion,
+    };
     use auctioneer_runtime::bounded_json::{JsonFieldShape, count_json_nodes_with_field};
     use auctioneer_runtime::{Clock as _, FakeClock, SeededRng};
     use futures::executor::block_on;

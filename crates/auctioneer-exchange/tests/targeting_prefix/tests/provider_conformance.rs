@@ -2,7 +2,7 @@
 // Generic targeting controls in the parent module use the canonical fake.
 
 use super::*;
-use auctioneer_bidder::test_support::serving_catalog::default_active_site_media;
+use auctioneer_provider::test_support::serving_catalog::default_active_site_media;
 
 #[test]
 fn mixed_media_response_preserves_winner_targeting_and_bid_local_errors() {

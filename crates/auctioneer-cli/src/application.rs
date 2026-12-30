@@ -444,7 +444,7 @@ mod config_contract {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
-            .join("auctioneer-bidder");
+            .join("auctioneer-provider");
         let manifest: toml::Value =
             toml::from_str(&fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
         let features = manifest["features"]

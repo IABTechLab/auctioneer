@@ -2,7 +2,7 @@
 //! Only the adapter transport is recorded; no privacy resolver/scrub is mocked.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 mod auction_support;
@@ -17,12 +17,12 @@ mod tests {
         ACCOUNT_ID, CLIENT_V4, CLIENT_V6, CONSENT, FPD_PATHS, Harness, ID_PATHS, IDENTIFIER_PATHS,
         UNKNOWN_PATHS, absent, coarse_geo, no_raw_ips, request, second_imp, unchanged,
     };
-    use auctioneer_bidder::BidderName;
     use auctioneer_config_data::types::{BidderImplementationBinding, TriState};
     use auctioneer_exchange::AuctionError;
     use auctioneer_privacy::{
-        HostRestrictionSource, HostRestrictions, UnrestrictedHostRestrictions,
+        Component, HostRestrictionSource, HostRestrictions, UnrestrictedHostRestrictions,
     };
+    use auctioneer_provider::BidderName;
     use serde_json::{Value, json};
     use std::sync::Mutex;
     use std::time::Duration;
@@ -72,6 +72,10 @@ mod tests {
                 UnrestrictedHostRestrictions
                     .restrictions(requested_bidder, canonical_implementation)
             }
+        }
+
+        fn module_restrictions(&self, _component: Component<'_>) -> Option<HostRestrictions> {
+            None
         }
     }
 

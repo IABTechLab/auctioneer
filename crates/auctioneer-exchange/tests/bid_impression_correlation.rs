@@ -1,7 +1,7 @@
 //! Returned-bid admission across the split, outbound metadata, and targeting.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 mod support;
 
@@ -12,10 +12,6 @@ mod tests {
     use async_trait::async_trait;
     use futures::executor::block_on;
 
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
-        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-    };
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig, ResourceLimits};
     use auctioneer_exchange::scrub::DisclosureAudit;
     use auctioneer_exchange::{
@@ -26,6 +22,10 @@ mod tests {
     use auctioneer_openrtb::types::bid_response::BidResponse;
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
+        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+    };
     use auctioneer_runtime::{Clock as _, FakeClock, SeededRng};
     use serde_json::{Value, json};
     use std::collections::{BTreeMap, BTreeSet};

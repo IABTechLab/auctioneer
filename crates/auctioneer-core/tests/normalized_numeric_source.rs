@@ -7,7 +7,7 @@ pub mod config_funding_support;
 use config_funding_support as config_funding;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod fanout_limits;
@@ -18,7 +18,6 @@ mod tests {
     use crate::config_funding;
     use crate::config_funding::envelope;
     use crate::serving_catalog;
-    use auctioneer_bidder::BidderHttpResponse;
     use auctioneer_core::App as AuctioneerApp;
     use auctioneer_core::auction::audit::construction_costs;
     use auctioneer_core::handlers::{TestFanoutHandle, auction};
@@ -29,6 +28,7 @@ mod tests {
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
+    use auctioneer_provider::BidderHttpResponse;
     use auctioneer_runtime::{
         Clock as _, FakeClock, SeededRng, TargetPlatformConstants, count_json_nodes,
     };
@@ -85,7 +85,7 @@ mod tests {
         install_boot_envelope(
             &limits,
             &target,
-            auctioneer_bidder::outbound_meta_bytes(limits.max_impressions_per_auction),
+            auctioneer_provider::outbound_meta_bytes(limits.max_impressions_per_auction),
             construction_costs(),
             auctioneer_runtime::CatalogResourceCosts::UNCHANGED,
         )

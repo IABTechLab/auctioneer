@@ -1,12 +1,12 @@
 use crate::fanout_limits::limits as baseline_limits;
-use auctioneer_bidder::{
+use auctioneer_config_data::types::BidderInfo;
+use auctioneer_provider::{
     schema::{native_schema_available, native_schema_required},
     test_support::{
         privacy_wire::PrivacyWireContract,
         serving_catalog::{self, ServingBidder},
     },
 };
-use auctioneer_config_data::types::BidderInfo;
 use auctioneer_runtime::ResolvedIsolateLimits;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -168,7 +168,7 @@ impl Flow {
 
 fn owner_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../auctioneer-bidder")
+        .join("../auctioneer-provider")
         .canonicalize()
         .unwrap()
 }

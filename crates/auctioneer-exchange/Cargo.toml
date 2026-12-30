@@ -11,7 +11,7 @@ version = { workspace = true }
 workspace = true
 
 [features]
-insecure-bidders = ["auctioneer-bidder/insecure-bidders"]
+insecure-bidders = ["auctioneer-provider/insecure-bidders"]
 test-support = []
 
 [dependencies]
@@ -19,7 +19,7 @@ async-trait    = { workspace = true }
 # Host-declared aliases fail permissively (drop, no warning code), so the
 # only operator-visible trace of a bad `[aliases]` row is a WARN line.
 log            = { workspace = true }
-auctioneer-bidder  = { workspace = true }
+auctioneer-provider  = { workspace = true }
 auctioneer-config-data  = { workspace = true }
 auctioneer-openrtb = { workspace = true }
 auctioneer-privacy = { workspace = true }
@@ -31,7 +31,7 @@ time           = { workspace = true }
 url            = { workspace = true }
 
 [dev-dependencies]
-auctioneer-bidder = { workspace = true, features = ["test-support"] }
+auctioneer-provider = { workspace = true, features = ["test-support"] }
 auctioneer-exchange = { workspace = true, features = ["test-support"] }
 auctioneer-runtime = { workspace = true, features = ["test-support"] }
 # Every async test driver in this crate uses futures::executor::block_on.

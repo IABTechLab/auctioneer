@@ -12,7 +12,7 @@
 //! whatever its cause, is still code 1 / `seatnonbid` statuscode 101.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 mod support;
 
@@ -21,8 +21,8 @@ mod tests {
     use crate::fake_bidder::FakeBidder;
     use crate::support::response_budgets;
     use async_trait::async_trait;
-    use auctioneer_bidder::BidderName;
-    use auctioneer_bidder::BidderRegistry;
+    use auctioneer_provider::BidderName;
+    use auctioneer_provider::BidderRegistry;
     use futures::executor::block_on;
 
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig, ResourceLimits};

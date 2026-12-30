@@ -161,7 +161,7 @@ pub(super) async fn run_bytes(
         let bytes = read_input(path).map_err(|_error| Error::WaveInput)?;
         let design = wave::parse(&bytes)?;
         let bindings_path = factory_bindings.unwrap_or(Path::new(
-            "crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-bindings.toml",
+            "crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-bindings.toml",
         ));
         let binding_bytes = read_input(bindings_path).map_err(|_error| Error::WaveInput)?;
         // A pending-review reference input, not a dependency on test source or

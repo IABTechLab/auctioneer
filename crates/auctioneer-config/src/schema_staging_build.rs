@@ -1362,6 +1362,30 @@ fn native_publication_bindings(catalog: &Catalog, selection: &Selection<'_>) -> 
     }
 }
 
+const MODULE_MODEL_SOURCES: &[&str] = &[
+    "crates/auctioneer-exchange/src/run/modules.rs",
+    "crates/auctioneer-exchange/src/general/mod.rs",
+    "crates/auctioneer-exchange/src/general/execution.rs",
+    "crates/auctioneer-exchange/src/general/blocking.rs",
+    "crates/auctioneer-exchange/src/general/instances.rs",
+    "crates/auctioneer-exchange/src/general/view.rs",
+    "crates/auctioneer-exchange/src/general/root.rs",
+    "crates/auctioneer-exchange/src/general/impression.rs",
+    "crates/auctioneer-exchange/src/enrichment/mod.rs",
+    "crates/auctioneer-exchange/src/enrichment/execution.rs",
+    "crates/auctioneer-exchange/src/enrichment/contextual.rs",
+    "crates/auctioneer-exchange/src/module_timing.rs",
+    "crates/auctioneer-provider/src/general/mod.rs",
+    "crates/auctioneer-provider/src/general_contract.rs",
+    "crates/auctioneer-provider/src/general_membership.rs",
+    "crates/auctioneer-provider/src/enrichment/mod.rs",
+    "crates/auctioneer-provider/src/enrichment_contract.rs",
+    "crates/auctioneer-provider/src/module_resources.rs",
+    "crates/auctioneer-provider/src/module_applicability.rs",
+    "crates/auctioneer-exchange/src/plan.rs",
+    "crates/auctioneer-provider/src/general_plan.rs",
+];
+
 fn record_source_inputs(
     crate_dir: &Path,
     workspace: &Path,
@@ -1382,9 +1406,18 @@ fn record_source_inputs(
     {
         add_file(inputs, rerun, workspace, path, InputKind::GeneratorSource)?;
     }
+    // Generator inputs belong to the explicitly supplied source owner. The
+    // offline growth reader also supplies its pinned historical data root.
+    for relative in ["Cargo.toml", "build.rs"] {
+        add_file(
+            inputs,
+            rerun,
+            workspace,
+            &crate_dir.join(relative),
+            InputKind::GeneratorSource,
+        )?;
+    }
     for relative in [
-        "crates/auctioneer-bidder/Cargo.toml",
-        "crates/auctioneer-bidder/build.rs",
         "crates/auctioneer-config/Cargo.toml",
         "crates/auctioneer-config/src/schema_staging.rs",
         "crates/auctioneer-config/src/schema_staging_codegen.rs",
@@ -1426,14 +1459,17 @@ fn record_source_inputs(
         "crates/auctioneer-exchange/src/lib.rs",
         "crates/auctioneer-exchange/src/split/mod.rs",
         "crates/auctioneer-exchange/src/response.rs",
-        "crates/auctioneer-bidder/src/lib.rs",
-        "crates/auctioneer-bidder/src/types.rs",
+        "crates/auctioneer-provider/src/lib.rs",
+        "crates/auctioneer-provider/src/types.rs",
         "crates/auctioneer-exchange/src/privacy_projection.rs",
         "crates/auctioneer-exchange/src/scrub/classified.rs",
         "crates/auctioneer-exchange/src/scrub/fields.rs",
         "crates/auctioneer-exchange/src/scrub/mod.rs",
         "crates/auctioneer-exchange/src/scrub/limits.rs",
-    ] {
+    ]
+    .into_iter()
+    .chain(MODULE_MODEL_SOURCES.iter().copied())
+    {
         add_file(
             inputs,
             rerun,

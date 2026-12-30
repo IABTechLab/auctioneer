@@ -50,7 +50,7 @@ impl Model {
     /// Construct a descriptor for use in a model's associated constant.
     ///
     /// # Panics
-    /// Invalid or duplicate wire fields and unsupported catch-alls fail const evaluation.
+    /// Invalid or duplicate Rust/wire fields and unsupported catch-alls fail const evaluation.
     #[must_use]
     pub const fn new<T: 'static>(
         wire_name: &'static str,
@@ -63,6 +63,18 @@ impl Model {
         let mut catch_all = false;
         while let Some((field, rest)) = remaining.split_first() {
             assert!(valid_name(field.name), "invalid metadata field name");
+            assert!(
+                valid_name(field.rust_name),
+                "invalid metadata Rust field name"
+            );
+            let mut rust_siblings = rest;
+            while let Some((other, tail)) = rust_siblings.split_first() {
+                assert!(
+                    !text_eq(field.rust_name, other.rust_name),
+                    "duplicate metadata Rust field"
+                );
+                rust_siblings = tail;
+            }
             if field.flattened {
                 assert!(!catch_all, "multiple metadata catch-alls");
                 assert!(
@@ -100,6 +112,8 @@ impl Model {
 /// A named slot or a direct flattened map, with compiler-resolved child metadata.
 #[derive(Clone, Copy, Debug)]
 pub struct Field {
+    /// Actual Rust field identifier, before any Serde wire rename.
+    pub rust_name: &'static str,
     pub name: &'static str,
     pub storage: Storage,
     pub flattened: bool,
@@ -112,12 +126,17 @@ impl Field {
     /// # Panics
     /// A flattened field that is not the direct JSON map fails const evaluation.
     #[must_use]
-    pub const fn of<T: FieldMetadata + ?Sized>(name: &'static str, flattened: bool) -> Self {
+    pub const fn of<T: FieldMetadata + ?Sized>(
+        rust_name: &'static str,
+        name: &'static str,
+        flattened: bool,
+    ) -> Self {
         assert!(
             !flattened || matches!(T::STORAGE, Storage::JsonMap),
             "flattened metadata requires a direct serde_json map"
         );
         Self {
+            rust_name,
             name,
             storage: T::STORAGE,
             flattened,
@@ -390,7 +409,7 @@ mod tests {
         const MODEL: Option<&'static Model> = Some(&Model::new::<Self>(
             "Child",
             "fake::Child",
-            &[Field::of::<Box<RawValue>>("ext", false)],
+            &[Field::of::<Box<RawValue>>("ext", "ext", false)],
         ));
     }
 
@@ -400,8 +419,8 @@ mod tests {
         "Root",
         "fake::Root",
         &[
-            Field::of::<Option<Child>>("child", false),
-            Field::of::<Map<String, Value>>("other", true),
+            Field::of::<Option<Child>>("child", "child", false),
+            Field::of::<Map<String, Value>>("other", "other", true),
         ],
     );
     const CHILD_FIELDS: &[ExpectedField<'static>] = &[ExpectedField {
@@ -475,12 +494,14 @@ mod tests {
             "root",
             &[
                 Field {
+                    rust_name: "first",
                     name: "first",
                     storage: Storage::Typed,
                     flattened: false,
                     child: Some(FIRST),
                 },
                 Field {
+                    rust_name: "second",
                     name: "second",
                     storage: Storage::Typed,
                     flattened: false,
@@ -552,7 +573,7 @@ mod tests {
             <BTreeMap<String, Value> as FieldMetadata>::STORAGE,
             Storage::Typed
         );
-        assert!(!Field::of::<Alias>("named", false).flattened);
+        assert!(!Field::of::<Alias>("named", "named", false).flattened);
     }
 
     #[test]
@@ -636,25 +657,64 @@ mod tests {
     #[test]
     #[should_panic(expected = "flattened metadata requires a direct serde_json map")]
     fn wrapped_json_maps_cannot_be_flattened() {
-        let _invalid = Field::of::<Option<Map<String, Value>>>("other", true);
+        let _invalid = Field::of::<Option<Map<String, Value>>>("other", "other", true);
     }
 
     #[test]
     #[should_panic(expected = "duplicate metadata wire field")]
     fn duplicate_named_wire_fields_are_rejected() {
         const FIELDS: &[Field] = &[
-            Field::of::<String>("id", false),
-            Field::of::<String>("id", false),
+            Field::of::<String>("first", "id", false),
+            Field::of::<String>("second", "id", false),
         ];
         let _invalid = Model::new::<Root>("Duplicate", "fake::Duplicate", FIELDS);
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate metadata Rust field")]
+    fn duplicate_rust_fields_with_distinct_wire_names_are_rejected() {
+        const FIELDS: &[Field] = &[
+            Field::of::<String>("id", "first", false),
+            Field::of::<String>("id", "second", false),
+        ];
+        assert_eq!(FIELDS.len(), 2);
+        assert_ne!(FIELDS[0].name, FIELDS[1].name);
+        let _invalid = Model::new::<Root>("Duplicate", "fake::Duplicate", FIELDS);
+    }
+
+    #[test]
+    fn compiler_metadata_retains_rust_fields_when_serde_swaps_wire_names() {
+        #[derive(auctioneer_macros::OpenRtbFieldMetadata)]
+        #[openrtb_metadata(crate_path = crate::field_metadata)]
+        struct Renamed {
+            #[serde(rename = "buyeruid")]
+            id: String,
+            #[serde(rename = "id")]
+            buyeruid: String,
+        }
+        let value = Renamed {
+            id: "fake_id".to_owned(),
+            buyeruid: "fake_buyeruid".to_owned(),
+        };
+        assert_eq!(value.id, "fake_id");
+        assert_eq!(value.buyeruid, "fake_buyeruid");
+        let fields = Renamed::MODEL.unwrap().fields;
+        assert_eq!(fields.len(), 2);
+        assert_eq!(
+            fields
+                .iter()
+                .map(|field| (field.rust_name, field.name))
+                .collect::<Vec<_>>(),
+            [("id", "buyeruid"), ("buyeruid", "id")]
+        );
     }
 
     #[test]
     #[should_panic(expected = "multiple metadata catch-alls")]
     fn multiple_catch_alls_are_rejected() {
         const FIELDS: &[Field] = &[
-            Field::of::<Map<String, Value>>("first", true),
-            Field::of::<Map<String, Value>>("second", true),
+            Field::of::<Map<String, Value>>("first", "first", true),
+            Field::of::<Map<String, Value>>("second", "second", true),
         ];
         let _invalid = Model::new::<Root>("Duplicate", "fake::Duplicate", FIELDS);
     }
@@ -678,6 +738,7 @@ mod tests {
             rust_name: "fake::Cycle",
             declaration: TypeId::of::<Root>(),
             fields: &[Field {
+                rust_name: "again",
                 name: "again",
                 storage: Storage::Typed,
                 flattened: false,

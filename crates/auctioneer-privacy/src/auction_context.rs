@@ -61,6 +61,8 @@ pub struct PrivacyContext {
     /// Immutable account rules shared without per-auction rule copies.
     pub(crate) activities: ActivityConfigs,
     pub(crate) independent: IndependentPolicies,
+    /// Normalized module-only US opt-out input, independent of bidder CCPA enablement.
+    pub(crate) module_us_opt_out: bool,
     /// Non-fatal warnings accumulated during resolution, drained once
     /// per auction by [`PrivacyContext::take_warnings`].
     pub(crate) warnings: Vec<auctioneer_openrtb::NonFatalWarning>,
@@ -145,6 +147,7 @@ impl PrivacyContext {
         Self {
             activities,
             independent: IndependentPolicies::default(),
+            module_us_opt_out: false,
             warnings: Vec::new(),
             per_purpose_effective: BTreeMap::new(),
             enforcement_active: false,
@@ -347,6 +350,13 @@ impl PrivacyContext {
         self.independent.ccpa
     }
 
+    /// Normalized module-only US opt-out, independent of host/account/channel enablement.
+    /// Never changes the published bidder decision or its CCPA enforcement gate.
+    #[must_use]
+    pub const fn module_us_opt_out(&self) -> bool {
+        self.module_us_opt_out
+    }
+
     /// Drains the accumulated non-fatal warnings. Called by
     /// `run_auction` once per auction, so a second call is empty.
     #[must_use]
@@ -439,6 +449,7 @@ mod tests {
             PrivacyContext {
                 activities: ActivityConfigs::default(),
                 independent: IndependentPolicies::default(),
+                module_us_opt_out: false,
                 warnings: Vec::new(),
                 per_purpose_effective: self.purposes,
                 enforcement_active: true,

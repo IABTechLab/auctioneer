@@ -30,14 +30,13 @@
 mod bounded_store;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod tests {
     use crate::bounded_store::bounded_over_get;
     use crate::serving_catalog;
     use async_trait::async_trait;
-    use auctioneer_bidder::BidderHttpResponse;
     use auctioneer_config::policy::HostPolicy;
     use auctioneer_core::auction::audit::construction_costs as core_construction_costs;
     use auctioneer_core::config::AuctioneerAppConfig;
@@ -54,6 +53,7 @@ mod tests {
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
+    use auctioneer_provider::BidderHttpResponse;
     use auctioneer_runtime::budget::ASSEMBLY_FACTOR;
     use auctioneer_runtime::{
         Clock, FakeClock, ImmediateResolveTimer, MAX_GVL_PARSED_BYTES, MIN_INBOUND_PARSE_FACTOR,
@@ -91,7 +91,7 @@ mod tests {
     const FINAL_RESPONSE_BYTES: u64 = 64 * CAP_256_KIB * ASSEMBLY_FACTOR;
     const BYTES_64_KIB: u32 = 1 << 16;
     const BYTES_16_KIB: u32 = 1 << 14;
-    const OUTBOUND_META_BYTES: u32 = auctioneer_bidder::outbound_meta_bytes(100);
+    const OUTBOUND_META_BYTES: u32 = auctioneer_provider::outbound_meta_bytes(100);
 
     /// The envelope's write budget for these tests. Deliberately SHORT
     /// and distinctive: the whole question is which instant the budget

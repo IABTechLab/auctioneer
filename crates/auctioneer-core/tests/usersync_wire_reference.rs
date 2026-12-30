@@ -9,7 +9,7 @@ mod tests {
     #[test]
     fn captured_wire_inputs_retain_their_reference_time_and_unique_cases() {
         let corpus: Value = serde_json::from_str(include_str!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/usersync/wire.json"
+            "../../auctioneer-provider/tests/conformance/fixtures/usersync/wire.json"
         ))
         .unwrap();
         time::OffsetDateTime::parse(corpus["reference"]["now"].as_str().unwrap(), &Rfc3339)

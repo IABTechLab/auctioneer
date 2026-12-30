@@ -28,7 +28,7 @@ mod tests {
             let directory = tempdir_in(temp_dir().canonicalize().unwrap()).unwrap();
             let inventory = directory.path().join("inventory.toml");
             fs::write(&inventory, include_bytes!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-inventory.toml"
+            "../../auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-inventory.toml"
         )).unwrap();
             Self {
                 directory,

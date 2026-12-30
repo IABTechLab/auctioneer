@@ -8,8 +8,8 @@
 //!   already sorted; we never re-shuffle).
 
 use crate::responsetime::ResponseTimeStat;
-use auctioneer_bidder::{BidderName, BrowserAuctionConfig, ConstructionDiagnostics, TypedBid};
 use auctioneer_openrtb::types::bid_response::{Bid, BidResponse, SeatBid};
+use auctioneer_provider::{BidderName, BrowserAuctionConfig, ConstructionDiagnostics, TypedBid};
 use serde::ser::{Error as _, SerializeSeq as _};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -324,7 +324,7 @@ mod tests {
         BidderName, BidderResultBundle, BrowserAuctionResult, ErrorEntry, ResponseInput,
         build_response,
     };
-    use auctioneer_bidder::BrowserAuctionConfig;
+    use auctioneer_provider::BrowserAuctionConfig;
     use serde_json::json;
     use std::collections::BTreeMap;
 
@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn nonfatal_diagnostics_join_existing_errors_without_losing_global_alias_rows() {
-        use auctioneer_bidder::{ConstructionDiagnostic, ConstructionDiagnostics};
+        use auctioneer_provider::{ConstructionDiagnostic, ConstructionDiagnostics};
         use serde_json::json;
 
         let mut diagnostics = ConstructionDiagnostics::default();

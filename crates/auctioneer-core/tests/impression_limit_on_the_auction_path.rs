@@ -3,13 +3,12 @@
 //! account resolution; a disabled account still precedes prepare validation.
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod tests {
     use crate::serving_catalog::{ServingBidder, default_active_publications};
     use async_trait::async_trait;
-    use auctioneer_bidder::{BidderHttpResponse, outbound_meta_bytes};
     use auctioneer_config_data::types::MediaType;
     use auctioneer_core::auction::audit::construction_costs as core_construction_costs;
     use auctioneer_core::config::AuctioneerAppConfig;
@@ -24,6 +23,7 @@ mod tests {
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
     use auctioneer_openrtb::types::bid_request::BidRequest;
+    use auctioneer_provider::{BidderHttpResponse, outbound_meta_bytes};
     use auctioneer_runtime::budget::{ASSEMBLY_FACTOR, derive_aux_work_for_profile};
     use auctioneer_runtime::{
         BoundedJsonError, Clock, FakeClock, ImmediateResolveTimer, MAX_GVL_PARSED_BYTES,

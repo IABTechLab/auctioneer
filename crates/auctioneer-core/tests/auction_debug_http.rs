@@ -4,7 +4,7 @@ mod usersync_app;
 use usersync_app as app;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod bounded_store;
@@ -15,12 +15,12 @@ mod fanout_limits;
 #[cfg(test)]
 mod tests {
     use super::{app, serving_catalog};
-    use auctioneer_bidder::{BidderHttpResponse, DebugBodyEligibility};
     use auctioneer_core::handlers::{TestFanoutHandle, auction::TestAuctionBudget};
     use auctioneer_core::host_primitives::{TestMonotonicClockHandle, TestRngHandle};
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
+    use auctioneer_provider::{BidderHttpResponse, DebugBodyEligibility};
     use auctioneer_runtime::{AuctionBudget, Clock as _, FakeClock, SeededRng};
     use edgezero_core::time::MonotonicClock;
     use edgezero_core::{

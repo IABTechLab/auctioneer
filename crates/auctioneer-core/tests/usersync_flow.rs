@@ -212,7 +212,9 @@ mod tests {
         assert_eq!(setuid.headers().get("content-type").unwrap(), "image/png");
         assert_eq!(
             body(&setuid),
-            include_bytes!("../../auctioneer-bidder/tests/conformance/fixtures/usersync/pixel.png")
+            include_bytes!(
+                "../../auctioneer-provider/tests/conformance/fixtures/usersync/pixel.png"
+            )
         );
         let cookie_header = carried_cookie(&setuid, role.family(), "buyer-123");
         let getuids = app.dispatch(

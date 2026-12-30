@@ -2018,13 +2018,13 @@ mod classified_tests {
         use crate::fake_bidder::{self, FakeBidder};
         use crate::scrub::{DisclosureAudit, apply_classified, apply_classified_with_limits};
         use crate::split::{group_by_bidder, materialize_per_bidder};
-        use auctioneer_bidder::BidderRegistry;
         use auctioneer_config_data::disclosure::SchemaId;
         use auctioneer_openrtb::ext::imp::{ExtImpPrebid, ImpExt};
         use auctioneer_openrtb::types::bid_request::{Banner, BidRequest, Imp};
         use auctioneer_openrtb::types::field::JsonField;
         use auctioneer_openrtb::types::inventory::Site;
         use auctioneer_openrtb::types::user::User;
+        use auctioneer_provider::BidderRegistry;
         use auctioneer_runtime::json_preflight::{PreflightError, preflight};
         use serde_json::{Map, Value, json};
         use std::cell::Cell;
@@ -3386,10 +3386,10 @@ mod boundary_proof {
 
     use crate::resolve_aliases;
     use crate::split::{group_by_bidder, materialize_per_bidder};
-    use auctioneer_bidder::BidderRegistry;
     use auctioneer_config_data::types::IpKeepBits;
     use auctioneer_openrtb::types::bid_request::BidRequest;
     use auctioneer_openrtb::types::device::Geo;
+    use auctioneer_provider::BidderRegistry;
     use serde_json::{Value, json};
     use std::collections::{BTreeMap, BTreeSet};
 

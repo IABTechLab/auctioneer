@@ -91,7 +91,7 @@ pub(super) fn test_environment(root: &Path) -> BTreeMap<OsString, OsString> {
     let mut environment = environment();
     environment.insert(
         OsString::from("CARGO_MANIFEST_DIR"),
-        root.join("crates/auctioneer-bidder").into_os_string(),
+        root.join("crates/auctioneer-provider").into_os_string(),
     );
     environment
 }
@@ -190,7 +190,7 @@ fn build_spec(root: &Path, target: &str, target_directory: &Path) -> ProcessSpec
         "--offline",
         "--no-default-features",
         "-p",
-        "auctioneer-bidder",
+        "auctioneer-provider",
         "--features",
         "test-support",
         "--test",
@@ -284,10 +284,10 @@ fn executable(
         {
             let row = message.target.ok_or(Refusal::BuildOutput)?;
             if found.is_some()
-                || message.manifest_path != Some(root.join("crates/auctioneer-bidder/Cargo.toml"))
+                || message.manifest_path != Some(root.join("crates/auctioneer-provider/Cargo.toml"))
                 || row.kind != ["test"]
                 || row.src_path
-                    != root.join("crates/auctioneer-bidder/tests/schema_source_conformance.rs")
+                    != root.join("crates/auctioneer-provider/tests/schema_source_conformance.rs")
                 || !message.profile.is_some_and(|profile| profile.test)
                 || message.features != ["test-support"]
             {
@@ -649,8 +649,8 @@ mod tests {
 
     fn artifact(root: &Path) -> serde_json::Value {
         json!({
-            "reason":"compiler-artifact", "manifest_path":root.join("crates/auctioneer-bidder/Cargo.toml"),
-            "target":{"name":TARGET,"kind":["test"],"src_path":root.join("crates/auctioneer-bidder/tests/schema_source_conformance.rs")},
+            "reason":"compiler-artifact", "manifest_path":root.join("crates/auctioneer-provider/Cargo.toml"),
+            "target":{"name":TARGET,"kind":["test"],"src_path":root.join("crates/auctioneer-provider/tests/schema_source_conformance.rs")},
             "profile":{"test":true},"features":["test-support"],
             "executable":root.join("target/native-fixture/debug/deps/schema_source_conformance-abc123")
         })
@@ -767,7 +767,7 @@ mod tests {
                 "--offline",
                 "--no-default-features",
                 "-p",
-                "auctioneer-bidder",
+                "auctioneer-provider",
                 "--features",
                 "test-support",
                 "--test",
@@ -835,7 +835,7 @@ mod tests {
             assert_eq!(validation.program, executable);
             assert_eq!(
                 validation.env.get(&OsString::from("CARGO_MANIFEST_DIR")),
-                Some(&root.join("crates/auctioneer-bidder").into_os_string()),
+                Some(&root.join("crates/auctioneer-provider").into_os_string()),
                 "runtime expansion must resolve the owning bidder target, never the CLI manifest"
             );
             assert_eq!(

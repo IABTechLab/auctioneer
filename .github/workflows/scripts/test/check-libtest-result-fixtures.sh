@@ -197,7 +197,7 @@ case " $* " in
   *' schema_validation:: '*) role=validation ;;
   *' tests::staged_ '*)
     case " $* " in
-      *insecure-bidders,auctioneer-bidder/schema-artifact-staging*) role=staged ;;
+      *insecure-bidders,auctioneer-provider/schema-artifact-staging*) role=staged ;;
       *) role=normal ;;
     esac
     ;;

@@ -7,7 +7,7 @@ use std::{
     str,
 };
 
-use auctioneer_bidder::{CappedWriter, accepts_sync_uid};
+use auctioneer_provider::{CappedWriter, accepts_sync_uid};
 use base64::{
     Engine as _, alphabet,
     engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, URL_SAFE},
@@ -1169,7 +1169,7 @@ mod tests {
     #[test]
     fn captured_nonempty_uid_rejection_applies_to_reads_mutation_and_decode() {
         let corpus: Value = serde_json::from_str(include_str!(
-            "../../../auctioneer-bidder/tests/conformance/fixtures/usersync/cookies.json"
+            "../../../auctioneer-provider/tests/conformance/fixtures/usersync/cookies.json"
         ))
         .unwrap();
         let cases = corpus["cases"].as_array().unwrap();
@@ -1284,7 +1284,7 @@ mod tests {
     #[test]
     fn prepared_set_cookie_matches_complete_reference_fields() {
         let corpus: Value = serde_json::from_str(include_str!(
-            "../../../auctioneer-bidder/tests/conformance/fixtures/usersync/cookies.json"
+            "../../../auctioneer-provider/tests/conformance/fixtures/usersync/cookies.json"
         ))
         .unwrap();
         let cases = corpus["cases"].as_array().unwrap();

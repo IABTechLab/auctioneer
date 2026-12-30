@@ -1,7 +1,7 @@
 //! Allocation and privacy guards over the sealed projector, collector and engine.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 use auctioneer_runtime::test_support::alloc_track;
@@ -15,12 +15,12 @@ static ALLOCATOR: debug_allocation::Allocator = debug_allocation::Allocator;
 #[cfg(test)]
 mod tests {
     use super::{alloc_track, debug_allocation};
-    use auctioneer_bidder::{
+    use auctioneer_exchange::debug::capture::Capture;
+    use auctioneer_exchange::{BidderCallResult, FanoutError};
+    use auctioneer_provider::{
         BidderError, BidderErrorKind, BidderHttpResponse, DebugBodyEligibility, DebugBodySchema,
         DebugBodyStatus, project_request_body,
     };
-    use auctioneer_exchange::debug::capture::Capture;
-    use auctioneer_exchange::{BidderCallResult, FanoutError};
     use auctioneer_runtime::bounded_json::NODE_RETAINED_BYTES;
     use auctioneer_runtime::debug_budget::{
         DEBUG_BODY_INPUT_FACTOR, DEBUG_CONVERSION_RETAINED_FACTOR, DEBUG_DEPTH_FRAME_BYTES,

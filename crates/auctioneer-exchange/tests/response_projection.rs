@@ -3,7 +3,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 #[cfg(test)]
 use auctioneer_runtime::test_support::alloc_track;
 
@@ -13,15 +13,15 @@ static ALLOCATOR: alloc_track::CountingAllocator = alloc_track::CountingAllocato
 #[cfg(test)]
 mod tests {
     use super::{alloc_track, fake_bidder::FakeBidder};
-    use auctioneer_bidder::{
-        Bidder as _, BidderHttpResponse, BidderName, BidderResponse, META_BYTES_CAPACITY,
-        OutboundRequestMetaBuilder,
-    };
     use auctioneer_config_data::types::MediaType;
     use auctioneer_exchange::{
         BidderResultBundle, ResponseInput, ResponseTimeStat, build_response,
     };
     use auctioneer_openrtb::types::bid_request::BidRequest;
+    use auctioneer_provider::{
+        Bidder as _, BidderHttpResponse, BidderName, BidderResponse, META_BYTES_CAPACITY,
+        OutboundRequestMetaBuilder,
+    };
     use auctioneer_runtime::{
         budget::{MIN_RESPONSE_PARSE_FACTOR, RESPONSE_ASSEMBLY_FACTOR},
         count_json_nodes,

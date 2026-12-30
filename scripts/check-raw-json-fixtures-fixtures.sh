@@ -187,15 +187,15 @@ expect_reject "raw objects after ordinary strings or quote characters" \
 
 # -- Case 11: owner-local budgets are read from the tested tree. -----
 c11="$work/owner-local"; build_tree "$c11"
-mkdir -p "$c11/crates/auctioneer-bidder/tests/conformance"
-mv "$c11/allow" "$c11/crates/auctioneer-bidder/tests/conformance/raw-json-fixtures.allow"
+mkdir -p "$c11/crates/auctioneer-provider/tests/conformance"
+mv "$c11/allow" "$c11/crates/auctioneer-provider/tests/conformance/raw-json-fixtures.allow"
 touch "$c11/allow"
 expect_pass "owner-local budget admits its exact fixture count" "$c11/crates" "$c11/allow"
 printf '%s\n' 'const EXTRA: &[u8] = br#"{"id":"extra"}"#;' >>"$c11/crates/demo/tests/budgeted.rs"
 expect_reject "owner-local budget rejects an extra raw fixture" \
   "OVER  crates/demo/tests/budgeted.rs: 2 raw JSON fixture(s), budget 1" \
   "$c11/crates" "$c11/allow"
-printf 'crates/demo/tests/budgeted.rs 3\n' >"$c11/crates/auctioneer-bidder/tests/conformance/raw-json-fixtures.allow"
+printf 'crates/demo/tests/budgeted.rs 3\n' >"$c11/crates/auctioneer-provider/tests/conformance/raw-json-fixtures.allow"
 expect_reject "owner-local budget rejects slack" \
   "STALE crates/demo/tests/budgeted.rs" "$c11/crates" "$c11/allow"
 

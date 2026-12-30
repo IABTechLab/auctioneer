@@ -8,10 +8,10 @@
 use crate::host_primitives::fanout::{ProxyClientApi, classify};
 use crate::host_primitives::race::BiasedRace3;
 use async_trait::async_trait;
-use auctioneer_bidder::{BidderHttpResponse, ProxyError};
 use auctioneer_exchange::{
     AuctionDeadline, BidderCall, BidderCallResult, FanoutError, TimeoutCause,
 };
+use auctioneer_provider::{BidderHttpResponse, ProxyError};
 use auctioneer_runtime::{Clock, Timer};
 use futures::FutureExt as _;
 use std::sync::Arc;
@@ -147,10 +147,10 @@ mod tests {
     use super::{DelegateToDevStrategy, FanoutStrategy as _, RaceTimersStrategy};
     use crate::host_primitives::fanout::ProxyClientApi;
     use async_trait::async_trait;
-    use auctioneer_bidder::{BidderHttpRequest, BidderHttpResponse, ProxyError};
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderCallResult, FanoutError, TimeoutCause, TmaxSource,
     };
+    use auctioneer_provider::{BidderHttpRequest, BidderHttpResponse, ProxyError};
     use auctioneer_runtime::{Clock, FakeClock, ImmediateResolveTimer, MonotonicInstant, Timer};
     use futures::executor::block_on;
     use std::future::{Future, pending};

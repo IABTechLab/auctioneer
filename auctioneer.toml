@@ -96,6 +96,7 @@ enforce = "enabled"
 vendor_exceptions = []
 
 # CCPA and LMT enforcement are independent of the GDPR master switch.
+# The bidder CCPA switch does not relax module US-opt-out data restrictions.
 [host.ccpa]
 enforce = true
 
@@ -183,7 +184,8 @@ vendor_exceptions = []
 enforce = "unset"
 vendor_exceptions = []
 
-# CCPA resolves the trusted inventory channel, then account, then host.
+# Bidder CCPA resolves the trusted inventory channel, then account, then host.
+# These overrides likewise cannot disable module US-opt-out data restrictions.
 [account_defaults.ccpa]
 enabled = "unset"
 
@@ -326,6 +328,32 @@ returnallbidstatus_default = false
 # region = "us-east"
 # endpoint = "https://mock-bidder.example.test/openrtb2/auction"
 # END BIDDER EXAMPLE
+
+# Module lists are invocation order, not registration or authorization. Empty
+# lists keep this reference inactive. Select only discovered, linked owners;
+# settings maps use their generated concrete fields beneath <owner>.settings.
+# Each list accepts at most 128 entries. Modules have no aliases or instances.
+# Request-stage activation requires modules.request_timing with positive
+# minimum_bidder_window_ms and construction_allowance_ms. Analytics activation
+# requires modules.analytics_timing with positive total_lifetime_ms. There are
+# no timing defaults: choose independently reviewed values for the actual host.
+# Configuration alone supplies neither host capabilities nor qualified funding.
+[modules]
+enrichment = []
+analytics = []
+
+[modules.general]
+processed_auction_request = []
+bidder_request = []
+raw_bidder_response = []
+all_processed_bid_responses = []
+auction_response = []
+
+[modules.enrichment_settings]
+
+[modules.analytics_settings]
+
+[modules.general_settings]
 
 # Optional floor-only currency conversion. Append this block to opt in; response
 # currency stays USD. expires_at is an exclusive Unix-second expiry, not a TTL.

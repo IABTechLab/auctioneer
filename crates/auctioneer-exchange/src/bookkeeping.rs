@@ -7,6 +7,7 @@ use auctioneer_runtime::bounded_json::NODE_RETAINED_BYTES;
 
 /// Charged separately from bidder response parsing. The byte and node
 /// caps are the same materialization caps the composing handler resolves.
+#[derive(Clone, Copy)]
 pub(crate) struct BookkeepingBudget {
     bytes: u64,
     nodes: u64,

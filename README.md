@@ -93,8 +93,8 @@ for focused commands, required-feature checks and isolation rules. Retain
 Cargo's incremental cache; do not routinely clean targets between edits.
 
 ```sh
-cargo check --locked -p auctioneer-bidder --lib
-cargo test --locked -p auctioneer-bidder --lib endpoint_builder::tests::
+cargo check --locked -p auctioneer-provider --lib
+cargo test --locked -p auctioneer-provider --lib endpoint_builder::tests::
 ```
 
 Broad native checks (not the complete CI/guest/qualification matrix):
@@ -117,16 +117,39 @@ handler-to-socket privacy test. Its test-only dependency permits loopback
 transport; the fixture explicitly enables and configures its bidder. The test sweeps
 CCPA and all three disclosure activities independently.
 
+## Adding bidders
+
+Bidder implementations live in `auctioneer-provider`, under one
+`src/bidders/<implementation_key>/` folder per implementation. Build-time
+discovery reads that folder's `bidder.toml`; adding a bidder does not require a
+central registration list, a new crate or a per-bidder CI job.
+
+Start with the [bidder authoring workflow](docs/bidders/README.md#adding-a-bidder)
+and the [implementation rules](crates/auctioneer-provider/src/bidders/README.md).
+Keep source provenance, parameter schemas, protocol captures and conformance
+tests with their owner. A discovered factory is not permission to publish or
+enable it: metadata, endpoint, privacy, resource and adapter acceptance still
+apply. The inert [template](docs/templates/bidder/README.md) is a starting point,
+not an implemented or qualified bidder.
+
 ## Auction privacy configuration
 
 [`auctioneer.toml`](auctioneer.toml) is the direct runtime policy: root
 `schema_version = 1`, `host`, `account_defaults`, `accounts`, `bidders`,
-`features` and `floor_currency`. Existing EdgeZero typed validate/diff/push
+`features`, `floor_currency` and `modules`. Existing EdgeZero typed validate/diff/push
 commands consume that payload without `baked`, `startup` or `runtime` wrappers.
 Neutral compiled defaults are product data, never operator input to a build.
 CCPA and LMT enforcement default off; activity
 controls default to allow. GDPR enablement does not bypass independent
 CCPA, LMT, COPPA, or activity decisions. COPPA has no disable override.
+The module contract separately requires General, enrichment and analytics to
+honor US opt-outs and malformed selected US Privacy input regardless of host,
+account or channel CCPA settings: withhold IDs/user FPD, coarsen geo/IP and
+preserve TID permission. Those bidder-policy switches cannot relax module
+data restrictions. Ordered module execution requires discovered owners,
+explicit applicable timing, accepted resource facts and host capabilities;
+the reference leaves every module list empty and supplies no timing defaults.
+Native acceptance does not certify a physical adapter.
 Activity configuration accepts at most 128 rules per activity, 128 combined
 name/type entries per rule, and 128 UTF-8 bytes per component name. Runtime
 rule arrays replace inherited arrays; `rules = []` clears them.
@@ -360,7 +383,7 @@ certification, affiliation or endorsement.
 
 The [NOTICE](NOTICE) records upstream credit and the retained Prebid Server
 copyright notice. The unchanged
-[shared reference license](crates/auctioneer-bidder/src/bidders/LICENSE.reference)
+[shared reference license](crates/auctioneer-provider/src/bidders/LICENSE.reference)
 remains with the bidder source witnesses. The patched schema compiler retains
 its [MIT license](vendor/jsonschema-macros-core/LICENSE). The patched
 `regex-automata` retains its [MIT](vendor/regex-automata/LICENSE-MIT) or

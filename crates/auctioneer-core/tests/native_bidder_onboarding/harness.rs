@@ -1,8 +1,4 @@
 use super::fixtures::{self, Flow};
-use auctioneer_bidder::{
-    BidderHttpRequest, BidderHttpResponse, ValidatedRegistryPlan, outbound_meta_bytes,
-    schema::controlled_native_costs,
-};
 use auctioneer_config_data::types::{Compression as CfgCompression, MediaType};
 use auctioneer_core::{
     App as CoreApp,
@@ -21,6 +17,10 @@ use auctioneer_core::{
 };
 use auctioneer_exchange::{
     AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
+};
+use auctioneer_provider::{
+    BidderHttpRequest, BidderHttpResponse, ValidatedRegistryPlan, outbound_meta_bytes,
+    schema::controlled_native_costs,
 };
 use auctioneer_runtime::{
     Clock as _, FakeClock, HeadroomClass, ImmediateResolveTimer, NoopDecodeCooperator,

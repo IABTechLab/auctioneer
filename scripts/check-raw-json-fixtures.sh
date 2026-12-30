@@ -70,7 +70,7 @@ awk -F: '{ c[$1]++ } END { for (f in c) printf "%s %d\n", f, c[f] }' "$work/hits
 # Bidder-specific exceptions stay with their owner. Resolve against the tested
 # tree, not this checkout, so disposable negative controls remain isolated.
 lists=("$allow")
-owner_allow="$root/auctioneer-bidder/tests/conformance/raw-json-fixtures.allow"
+owner_allow="$root/auctioneer-provider/tests/conformance/raw-json-fixtures.allow"
 if [ -r "$owner_allow" ]; then
   lists+=("$owner_allow")
 fi

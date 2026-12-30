@@ -8,7 +8,7 @@ mod config_funding_support;
 use config_funding_support as config_funding;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod fanout_limits;
@@ -19,7 +19,6 @@ mod tests {
     use crate::serving_catalog::{self, ServingBidder};
     use crate::support::ctx_with_config;
     use async_trait::async_trait;
-    use auctioneer_bidder::{BidderHttpRequest, BidderHttpResponse};
     use auctioneer_config_data::types::MediaType;
     use auctioneer_core::handlers::{TestFanoutHandle, auction};
     use auctioneer_core::host_primitives::{
@@ -30,6 +29,7 @@ mod tests {
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
     use auctioneer_openrtb::types::bid_request::BidRequest;
+    use auctioneer_provider::{BidderHttpRequest, BidderHttpResponse};
     use auctioneer_runtime::{Clock, FakeClock, Rng, SeededRng};
     use edgezero_core::body::Body;
     use edgezero_core::http::StatusCode;

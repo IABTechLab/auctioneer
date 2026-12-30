@@ -1,6 +1,6 @@
 # Bidder Owner Template
 
-This directory is outside `crates/auctioneer-bidder/src/bidders` discovery. Files
+This directory is outside `crates/auctioneer-provider/src/bidders` discovery. Files
 ending in `.template` are deliberately incomplete, not executable examples or
 approved metadata. The manifest defaults to `factory = false`, has no public
 definitions and contains invalid replacement markers. The Rust entrypoint
@@ -8,6 +8,10 @@ fails compilation until deliberately replaced. Do not remove these guards
 merely to make discovery or compilation pass.
 
 ## Copy And Review
+
+Follow the current [authoring workflow](../../bidders/README.md#adding-a-bidder)
+and [implementation rules](../../../crates/auctioneer-provider/src/bidders/README.md).
+This template adds no new registry, transport or qualification mechanism.
 
 1. Read `crates/AGENTS.md` and the bidder implementation README first. Copy only
    into a **new** owner directory, replacing the implementation-key markers and

@@ -1,17 +1,17 @@
 //! `validate_endpoint` SSRF-gate integration tests.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 mod tests {
     use crate::fake_bidder::FakeBidder;
-    use auctioneer_bidder::{
+    use auctioneer_config_data::types::BidderInfo;
+    use auctioneer_exchange::{ExchangeEndpointValidator, validate_endpoint};
+    use auctioneer_provider::{
         Bidder as _, BidderName, BidderRequestInfo, CallBudget, EndpointRejectReason, EntryPoint,
         OutboundBuildError, OutboundRequestSink, SinkLimits,
     };
-    use auctioneer_config_data::types::BidderInfo;
-    use auctioneer_exchange::{ExchangeEndpointValidator, validate_endpoint};
     use serde_json::json;
     use std::cell::Cell;
 

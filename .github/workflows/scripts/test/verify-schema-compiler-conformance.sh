@@ -40,21 +40,21 @@ run_check() {
 }
 
 if [[ "$lane" == all || "$lane" == settings ]]; then
-  cargo test --locked -p auctioneer-bidder --test generated_settings -- \
+  cargo test --locked -p auctioneer-provider --test generated_settings -- \
     --test-threads=1 2>&1 | tee "$RUNNER_TEMP/generated-settings.log"
   check_complete "$RUNNER_TEMP/generated-settings.log" 0 2
 fi
 
 if [[ "$lane" == all || "$lane" == exports ]]; then
-  cargo test --locked -p auctioneer-bidder --test insecure_bidders_snapshot -- \
+  cargo test --locked -p auctioneer-provider --test insecure_bidders_snapshot -- \
     --test-threads=1 2>&1 | tee "$RUNNER_TEMP/insecure-bidders-snapshot.log"
   check_complete "$RUNNER_TEMP/insecure-bidders-snapshot.log" 0
 
-  cargo test --locked -p auctioneer-bidder --test response_body_is_sealed -- \
+  cargo test --locked -p auctioneer-provider --test response_body_is_sealed -- \
     --test-threads=1 2>&1 | tee "$RUNNER_TEMP/response-body-is-sealed.log"
   check_complete "$RUNNER_TEMP/response-body-is-sealed.log" 0
 
-  cargo test --locked -p auctioneer-bidder --test feature_exports_source_conformance -- \
+  cargo test --locked -p auctioneer-provider --test feature_exports_source_conformance -- \
     --test-threads=1 2>&1 | tee "$RUNNER_TEMP/feature-exports-source-conformance.log"
   check_complete "$RUNNER_TEMP/feature-exports-source-conformance.log" 0
 fi
@@ -62,7 +62,7 @@ fi
 if [[ "$lane" == all || "$lane" == schema ]]; then
   # Preserve the source failure while still executing controls and strict lint.
   source_status=0
-  cargo test --locked -p auctioneer-bidder --test schema_source_conformance -- \
+  cargo test --locked -p auctioneer-provider --test schema_source_conformance -- \
     --test-threads=1 --show-output \
     --skip tests::actual_application_artifacts_axum_retain_every_selected_validator_in_both_feature_lanes \
     --skip tests::actual_application_artifacts_cloudflare_retain_every_selected_validator_in_both_feature_lanes \
@@ -75,18 +75,18 @@ if [[ "$lane" == all || "$lane" == schema ]]; then
   run_check schema-source-summary check_complete "$RUNNER_TEMP/schema-source-compiler.log" 6
 
   controls_status=0
-  cargo test --locked -p auctioneer-bidder --test schema_build_controls -- \
+  cargo test --locked -p auctioneer-provider --test schema_build_controls -- \
     --test-threads=1 2>&1 | tee "$RUNNER_TEMP/schema-controls.log" || controls_status=$?
   record_status schema-controls "$controls_status"
   run_check schema-controls-summary check_complete "$RUNNER_TEMP/schema-controls.log" 0
 fi
 
 if [[ "$lane" == all || "$lane" == discovery ]]; then
-  cargo test --locked -p auctioneer-bidder --test factory_binding_build -- \
+  cargo test --locked -p auctioneer-provider --test factory_binding_build -- \
     --test-threads=1 2>&1 | tee "$RUNNER_TEMP/factory-binding-build.log"
   check_complete "$RUNNER_TEMP/factory-binding-build.log" 0
 
-  cargo test --locked -p auctioneer-bidder --test registry_build -- \
+  cargo test --locked -p auctioneer-provider --test registry_build -- \
     --test-threads=1 2>&1 | tee "$RUNNER_TEMP/registry-build.log"
   check_complete "$RUNNER_TEMP/registry-build.log" 0
 fi
@@ -96,5 +96,5 @@ clippy_targets=()
 for target in "${targets[@]}"; do
   clippy_targets+=(--test "$target")
 done
-run_check conformance-clippy cargo clippy --locked -p auctioneer-bidder "${clippy_targets[@]}" -- -D warnings
+run_check conformance-clippy cargo clippy --locked -p auctioneer-provider "${clippy_targets[@]}" -- -D warnings
 exit "$failed"

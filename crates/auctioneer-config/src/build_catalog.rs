@@ -265,7 +265,7 @@ fn validate_aliases(manifests: &BTreeMap<String, Manifest>) -> Result<(), Refusa
     Ok(())
 }
 
-fn valid_key(key: &str) -> bool {
+pub(crate) fn valid_key(key: &str) -> bool {
     key != "gen"
         && key
             .bytes()
@@ -295,16 +295,30 @@ fn hex(value: &str, length: usize) -> bool {
 }
 
 fn validate_provenance(directory: &Path, manifest: &Manifest) -> Result<(), Refusal> {
+    validate_provenance_data(
+        directory,
+        &manifest.key,
+        "bidder.toml",
+        &manifest.provenance,
+    )
+}
+
+pub(crate) fn validate_provenance_data(
+    directory: &Path,
+    key: &str,
+    manifest_leaf: &str,
+    provenance: &Provenance,
+) -> Result<(), Refusal> {
     let Provenance::Reference {
         sources,
         trees,
         artifacts,
-    } = &manifest.provenance
+    } = provenance
     else {
         return Ok(());
     };
     let fail = |message: &'static str| Refusal::Contract {
-        key: manifest.key.clone(),
+        key: key.to_owned(),
         message: message.to_owned(),
     };
     if sources.is_empty() {
@@ -337,7 +351,7 @@ fn validate_provenance(directory: &Path, manifest: &Manifest) -> Result<(), Refu
     }
     let mut identities = BTreeSet::new();
     for tree in trees {
-        validate_source(&manifest.key, sources, &tree.source, &tree.source_path)?;
+        validate_source(key, sources, &tree.source, &tree.source_path)?;
         if !hex(&tree.tree, 40) {
             return Err(fail(
                 "provenance.tree must be a full immutable Git object ID",
@@ -348,12 +362,7 @@ fn validate_provenance(directory: &Path, manifest: &Manifest) -> Result<(), Refu
         }
     }
     for artifact in artifacts {
-        validate_source(
-            &manifest.key,
-            sources,
-            &artifact.source,
-            &artifact.source_path,
-        )?;
+        validate_source(key, sources, &artifact.source, &artifact.source_path)?;
         if !hex(&artifact.source_blob, 40) {
             return Err(fail(
                 "provenance.source_blob must be a full immutable Git object ID",
@@ -365,12 +374,17 @@ fn validate_provenance(directory: &Path, manifest: &Manifest) -> Result<(), Refu
         if !identities.insert((&artifact.source, &artifact.source_path)) {
             return Err(fail("duplicate source artifact"));
         }
-        validate_retained(directory, &manifest.key, artifact)?;
+        validate_retained(directory, key, manifest_leaf, artifact)?;
     }
     Ok(())
 }
 
-fn validate_retained(directory: &Path, key: &str, artifact: &Artifact) -> Result<(), Refusal> {
+fn validate_retained(
+    directory: &Path,
+    key: &str,
+    manifest_leaf: &str,
+    artifact: &Artifact,
+) -> Result<(), Refusal> {
     let fail = |message: &'static str| Refusal::Contract {
         key: key.to_owned(),
         message: message.to_owned(),
@@ -387,7 +401,7 @@ fn validate_retained(directory: &Path, key: &str, artifact: &Artifact) -> Result
             "provenance.retained.source_path must be a normal relative path",
         ));
     }
-    if retained.path == "bidder.toml" {
+    if retained.path == manifest_leaf {
         return Err(fail("manifest self-hash is forbidden"));
     }
     if !hex(&retained.sha256, 64) {
@@ -409,7 +423,7 @@ fn validate_retained(directory: &Path, key: &str, artifact: &Artifact) -> Result
         return Err(fail("changed retained output requires transformation"));
     }
     let path = directory.join(&retained.path);
-    let location = directory.join("bidder.toml");
+    let location = directory.join(manifest_leaf);
     let bytes = read_file(&path).map_err(|error| match error {
         Refusal::Input { message, .. } => Refusal::Input {
             path: location.clone(),
@@ -457,7 +471,7 @@ fn input(path: &Path, message: &str) -> Refusal {
     }
 }
 
-fn input_metadata(path: &Path) -> Result<Metadata, Refusal> {
+pub(crate) fn input_metadata(path: &Path) -> Result<Metadata, Refusal> {
     if !normal_path(path, true) {
         return Err(input(path, "non-normal absolute path"));
     }
@@ -484,7 +498,7 @@ fn input_metadata(path: &Path) -> Result<Metadata, Refusal> {
     fs::symlink_metadata(path).map_err(|_error| input(path, "cannot read input"))
 }
 
-fn require_directory(path: &Path) -> Result<(), Refusal> {
+pub(crate) fn require_directory(path: &Path) -> Result<(), Refusal> {
     if !input_metadata(path)?.is_dir() {
         return Err(input(path, "expected directory"));
     }
@@ -498,7 +512,7 @@ fn require_file(path: &Path) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn read_file(path: &Path) -> Result<Vec<u8>, Refusal> {
+pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, Refusal> {
     require_file(path)?;
     let mut bytes = Vec::new();
     File::open(path)
@@ -512,7 +526,7 @@ fn read_file(path: &Path) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
-fn children(path: &Path) -> Result<BTreeSet<PathBuf>, Refusal> {
+pub(crate) fn children(path: &Path) -> Result<BTreeSet<PathBuf>, Refusal> {
     fs::read_dir(path)
         .map_err(|_error| input(path, "cannot read directory"))?
         .map(|entry| {
@@ -523,7 +537,7 @@ fn children(path: &Path) -> Result<BTreeSet<PathBuf>, Refusal> {
         .collect()
 }
 
-fn track_tree(path: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<(), Refusal> {
+pub(crate) fn track_tree(path: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<(), Refusal> {
     for child in children(path)? {
         if input_metadata(&child)?.is_dir() {
             track_tree(&child, paths)?;
