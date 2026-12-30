@@ -3085,10 +3085,23 @@ mod tests {
                 let execution_peak = alloc_track::peak_since(execution_baseline);
                 assert_eq!(ledger.in_use(), total);
                 assert_eq!(gate.in_use(), 1);
-                (
-                    completed,
-                    preparation_peak.checked_add(execution_peak).unwrap(),
-                )
+                let growth = preparation_peak.checked_add(execution_peak).unwrap();
+                println!(
+                    "finite General allocation: growth={growth}; non_context={}; context={}",
+                    total
+                        .checked_sub(
+                            self.profile
+                                .inputs()
+                                .catalog_costs
+                                .context_per_auction_bytes
+                        )
+                        .unwrap(),
+                    self.profile
+                        .inputs()
+                        .catalog_costs
+                        .context_per_auction_bytes,
+                );
+                (completed, growth)
             }
         }
 

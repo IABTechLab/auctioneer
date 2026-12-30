@@ -872,6 +872,33 @@ mod tests {
         Box::new(IgnoreFailure(mismatched(settings)))
     }
 
+    struct MixedConstruction<'a>(Option<&'a SettingsMap>);
+
+    impl EnrichmentProvider for MixedConstruction<'_> {
+        fn make_requests(
+            &self,
+            facts: &ContextualFacts<'_>,
+            remaining: Duration,
+            sink: &mut ModuleRequestSink<'_, '_>,
+        ) -> Result<(), ModuleError> {
+            canonical(self.0).make_requests(facts, remaining, sink)?;
+            let _rejected = mismatched(self.0).make_requests(facts, remaining, sink);
+            Ok(())
+        }
+
+        fn make_patch(
+            &self,
+            _response: &BidderHttpResponse,
+            _remaining: Duration,
+        ) -> Result<ContextualPatch, ModuleError> {
+            panic!("refused construction cannot reach response handling");
+        }
+    }
+
+    fn mixed_construction(settings: Option<&SettingsMap>) -> Box<dyn EnrichmentProvider + '_> {
+        Box::new(MixedConstruction(settings))
+    }
+
     const fn declaration(
         key: &'static str,
         factory: for<'cfg> fn(Option<&'cfg SettingsMap>) -> Box<dyn EnrichmentProvider + 'cfg>,
@@ -901,6 +928,7 @@ mod tests {
     static DOUBLE: EnrichmentRegistration = declaration("fake_double", twice);
     static MISMATCHED: EnrichmentRegistration = declaration("fake_mismatched", mismatched);
     static IGNORED: EnrichmentRegistration = declaration("fake_ignored", ignored_failure);
+    static MIXED: EnrichmentRegistration = declaration("fake_mixed", mixed_construction);
     static FORBIDDEN: EnrichmentRegistration = declaration("fake_forbidden", forbidden);
     static HOST_GATED: EnrichmentRegistration = EnrichmentRegistration {
         endpoint: forbidden_endpoint,
@@ -1251,6 +1279,32 @@ mod tests {
         assert_eq!(fixture.budget.remaining(), 1);
         assert!(fixture.host.sent.lock().unwrap().is_empty());
         assert_eq!(to_value(&input_request).unwrap(), before);
+    }
+
+    #[test]
+    fn refused_construction_refunds_valid_siblings_and_unfinalized_calls() {
+        for owner in [&MIXED, &NORMAL] {
+            let fixture = Fixture::new(Vec::new(), 2);
+            let owners = [owner];
+            let mut input = fixture.input(&owners);
+            if owner.key == NORMAL.key {
+                input.max_outbound_request_bytes = 1;
+            }
+            let mut root = request();
+            let before = to_value(&root).unwrap();
+            let outcome = block_on(execute(&mut root, input)).unwrap();
+            assert!(outcome.invoked);
+            assert_eq!(
+                outcome.warnings,
+                [warning(
+                    owner.key,
+                    EnrichmentWarningKind::ConstructionFailed
+                )]
+            );
+            assert!(fixture.host.sent.lock().unwrap().is_empty());
+            assert_eq!(to_value(&root).unwrap(), before);
+            assert_eq!(fixture.budget.remaining(), 2, "{}", owner.key);
+        }
     }
 
     #[test]

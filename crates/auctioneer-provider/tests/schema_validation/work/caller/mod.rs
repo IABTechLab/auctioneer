@@ -13388,6 +13388,63 @@ pub(super) mod tests {
         );
     }
 
+    #[test]
+    fn complete_caller_derivation_refuses_rehashed_module_gate_drift() {
+        let context = context();
+        let rows = sources();
+        for attempts in [0, 1] {
+            assert_eq!(
+                derive_caller_sources(&context, &rows, attempts),
+                Ok(expected())
+            );
+        }
+        let controls = [
+            (
+                CallerUnit::ExchangeModuleTiming,
+                "EnrichedConstruction::at_entry",
+                syn::parse_quote!(
+                    bidder_window
+                        .as_millis()
+                        .min(u128::from(existing_bidder_visible_tmax_ms))
+                ),
+                syn::parse_quote!(bidder_window.as_millis()),
+            ),
+            (
+                CallerUnit::ExchangeGeneralBlocking,
+                "RequestTransaction::finish",
+                syn::parse_quote!(
+                    self.limits
+                        .ensure(&self.prospective)
+                        .map_err(|_error| GeneralError::InvalidAction)?
+                ),
+                syn::parse_quote!(()),
+            ),
+        ];
+        for (unit, item, original, replacement) in controls {
+            let mut changed = rows.clone();
+            let row = changed.iter_mut().find(|row| row.unit == unit).unwrap();
+            let before = row.bytes.clone();
+            let file = module_expression_control(&syntax(&before), item, original, replacement);
+            row.bytes = file.to_token_stream().to_string().into_bytes();
+            row.sha256 = digest(&row.bytes);
+            assert_ne!(row.bytes, before, "the control changes {item}");
+            assert_eq!(
+                row.sha256,
+                digest(&row.bytes),
+                "fresh digest, not identity refusal"
+            );
+            for attempts in [0, 1] {
+                assert_eq!(
+                    derive_caller_sources(&context, &changed, attempts),
+                    Err(Refusal::Context(ContextRefusal::SourceShape(
+                        SourceRole::ExchangeRun
+                    ))),
+                    "complete derivation must consume {item}; attempts={attempts}",
+                );
+            }
+        }
+    }
+
     fn assert_shared_stamp_refusals(run: &syn::File, modules: &syn::File, timing: &syn::File) {
         let block = function(run, "run_auction");
         let finish = module_call_expression(

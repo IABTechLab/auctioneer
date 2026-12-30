@@ -774,6 +774,35 @@ mod tests {
     }
 
     #[test]
+    fn terminal_projection_unavailable_recipient_preserves_authorized_siblings() {
+        static UNAVAILABLE: AnalyticsRegistration = AnalyticsRegistration {
+            key: "fake_analytics_unavailable",
+            recipient: RecipientRequirements {
+                vendor_id: 0,
+                purposes: &[1],
+                legitimate_interests: &[],
+                special_features: &[],
+            },
+            ..REGISTRY[0]
+        };
+        let response = response(&[]);
+        let privacy = PrivacyContext::allow_all_no_scrub();
+        let host = host();
+        for selected in [[&UNAVAILABLE, &REGISTRY[0]], [&REGISTRY[0], &UNAVAILABLE]] {
+            let terminal = input(&response, &[], &privacy, &host, &selected);
+            let projection = project_terminal(&terminal).unwrap().unwrap();
+            assert_eq!(projection.recipients.len(), 1);
+            assert_eq!(projection.recipients[0].0.key, "fake_analytics_omit");
+        }
+        let selected = [&UNAVAILABLE];
+        assert!(
+            project_terminal(&input(&response, &[], &privacy, &host, &selected))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn terminal_projection_required_ufpd_and_identifier_union_are_independent() {
         let denied = Host {
             restrictions: HostRestrictions {

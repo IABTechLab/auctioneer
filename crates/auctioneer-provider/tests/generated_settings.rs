@@ -58,6 +58,7 @@ mod tests {
                 "generated_settings_contract",
                 "--",
                 "--test-threads=1",
+                "--show-output",
             ],
             true,
         );
