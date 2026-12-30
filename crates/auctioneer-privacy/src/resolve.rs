@@ -533,7 +533,7 @@ fn alias_gvl_ids(req: &BidRequest) -> BTreeMap<Box<str>, u32> {
     req.ext
         .as_ref()
         .and_then(|ext| ext.prebid.as_ref())
-        .map(|prebid| {
+        .map_or_default(|prebid| {
             prebid
                 .aliasgvlids
                 .iter()
@@ -543,7 +543,6 @@ fn alias_gvl_ids(req: &BidRequest) -> BTreeMap<Box<str>, u32> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

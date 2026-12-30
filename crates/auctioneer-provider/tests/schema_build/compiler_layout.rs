@@ -1,6 +1,7 @@
 //! Compiler-emitted static layout evidence, never execution or resource qualification.
 
 use super::native_dwarf::{Reader as NativeReader, Relocations};
+use auctioneer_config::schema_staging_build::cargo_build_profile;
 use flate2::read::GzDecoder;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -66,14 +67,18 @@ pub fn inspect(
     let object = temporary.path().join("layout.fresh.o");
     let prepared = prepare_graph(request, &compiler, target, &metadata, package)?;
     let externs_before = extern_inputs(&prepared.externs)?;
+    let dependencies_before = extern_inputs(&prepared.dependencies)?;
     let mut command = direct_command(
         request,
         &compiler,
         target,
         cargo_target,
         &object,
-        &prepared.deps_dir,
-        &prepared.externs,
+        &ReplayInputs {
+            profile_dir: &prepared.profile_dir,
+            externs: &prepared.externs,
+            dependencies: &prepared.dependencies,
+        },
     )?;
     verify_command(&command, &compiler, target, &object)?;
     if fs::symlink_metadata(&object).is_ok() {
@@ -81,7 +86,6 @@ pub fn inspect(
     }
     let argv = command_args(&command)?;
     let direct_output = super::successful(&mut command, TIMEOUT)?;
-    let profile = profile(target);
     check_outputs(temporary.path())?;
     let object_bytes = read_file(&object, MAX_BYTES)?;
     let object_hash = digest(&object_bytes);
@@ -104,7 +108,8 @@ pub fn inspect(
     }
     // The parser owns only DWARF facts; the driver owns their build correspondence.
     let layouts = parse(&payload, request.qualified_types)?;
-    unchanged(&externs_before, &extern_inputs(&prepared.externs)?)?;
+    recheck_externs(&externs_before, &prepared.externs)?;
+    recheck_externs(&dependencies_before, &prepared.dependencies)?;
     unchanged(&workspace_before, &workspace_inputs(&workspace)?)?;
     Ok(static_report(
         request,
@@ -115,11 +120,11 @@ pub fn inspect(
             "syntax_dependency":syntax_before.as_ref().map(|(identity, _)| identity),
             "compiler":compiler, "compiler_verbose":compiler_version, "compiler_sha256":compiler_hash,
             "repository_rust_pin":compiler_pin,
-            "target":target, "profile":profile, "features":request.features,
+            "target":target, "profile":profile(target), "features":request.features,
             "argv":argv, "cargo_receipt":prepared.receipt, "preparation_argv":prepared.argv,
             "cargo_stdout_sha256":digest(&prepared.output.stdout),
             "cargo_stderr_sha256":digest(&prepared.output.stderr), "object_sha256":object_hash,
-            "externs":prepared.externs, "extern_inputs":externs_before,
+            "externs":prepared.externs, "extern_inputs":externs_before, "dependency_inputs":dependencies_before,
             "direct_stdout_sha256":digest(&direct_output.stdout),
             "direct_stderr_sha256":digest(&direct_output.stderr),
             "payload_sha256":digest(&payload), "payload_bytes":payload.len(),
@@ -143,7 +148,10 @@ fn request_at<'a>(requested: &Request<'a>, workspace: &'a Path) -> Request<'a> {
     }
 }
 
-fn build_target<'a>(requested: &'a str, compiler: &'a str) -> Result<(&'a str, &'a str), String> {
+pub(super) fn build_target<'a>(
+    requested: &'a str,
+    compiler: &'a str,
+) -> Result<(&'a str, &'a str), String> {
     let mut hosts = compiler
         .lines()
         .filter_map(|line| line.strip_prefix("host: "));
@@ -232,12 +240,13 @@ fn recheck_source(
 
 struct ExpectedProduct<'a> {
     package_id: &'a str,
+    package_name: &'a str,
     target: &'a Value,
     features: &'a [&'a str],
     profile: &'a str,
     debuginfo: u64,
     require_fresh: bool,
-    deps_dir: Option<&'a Path>,
+    profile_dir: Option<&'a Path>,
 }
 
 fn products(messages: &[u8], expected: &ExpectedProduct<'_>) -> Result<Value, String> {
@@ -252,9 +261,9 @@ fn products(messages: &[u8], expected: &ExpectedProduct<'_>) -> Result<Value, St
         match row["reason"].as_str() {
             Some("compiler-artifact")
                 if row["package_id"] == expected.package_id
-                    && expected
-                        .deps_dir
-                        .is_none_or(|directory| artifact_in(&row, directory)) =>
+                    && expected.profile_dir.is_none_or(|directory| {
+                        artifact_in(&row, directory, expected.package_name)
+                    }) =>
             {
                 if product.is_some() {
                     return Err("ambiguous compiler layout receipt".into());
@@ -366,23 +375,101 @@ struct PreparedGraph {
     receipt: Value,
     output: super::Output,
     argv: Vec<String>,
-    deps_dir: PathBuf,
+    profile_dir: PathBuf,
     externs: BTreeMap<String, PathBuf>,
+    dependencies: BTreeMap<String, PathBuf>,
 }
 
-fn artifact_in(row: &Value, directory: &Path) -> bool {
+fn library_artifact(path: &Path, profile_dir: &Path, package: &str, crate_name: &str) -> bool {
+    let Some(out_dir) = path.parent() else {
+        return false;
+    };
+    let Some(hash_dir) = out_dir.parent() else {
+        return false;
+    };
+    let Some(hash) = hash_dir.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let expected_package = profile_dir.join("build").join(package);
+    cargo_build_profile(out_dir, package).is_ok()
+        && hash_dir.parent() == Some(expected_package.as_path())
+        && path.file_name().and_then(|name| name.to_str())
+            == Some(format!("lib{crate_name}-{hash}.rlib").as_str())
+}
+
+fn artifact_in(row: &Value, directory: &Path, package: &str) -> bool {
+    let Some(crate_name) = row["target"]["name"].as_str() else {
+        return false;
+    };
     row["filenames"].as_array().is_some_and(|names| {
         names
             .iter()
             .filter_map(Value::as_str)
             .map(Path::new)
-            .any(|path| {
-                path.parent() == Some(directory)
+            .any(|path| library_artifact(path, directory, package, crate_name))
+    })
+}
+
+fn package_by_id<'a>(metadata: &'a Value, requested_id: &Value) -> Result<&'a Value, String> {
+    let id = requested_id
+        .as_str()
+        .ok_or("compiler layout receipt package ID missing")?;
+    let mut matches = metadata["packages"]
+        .as_array()
+        .ok_or("compiler layout metadata packages missing")?
+        .iter()
+        .filter(|package| package["id"] == id);
+    let package = matches
+        .next()
+        .ok_or("compiler layout receipt package missing from metadata")?;
+    if matches.next().is_some() {
+        return Err("ambiguous compiler layout receipt package".into());
+    }
+    Ok(package)
+}
+
+fn preparation_receipts(
+    messages: &[u8],
+    metadata: &Value,
+    profile_dir: &Path,
+) -> Result<Vec<Value>, String> {
+    let mut receipts = Vec::new();
+    for line in from_utf8(messages)
+        .map_err(|error| error.to_string())?
+        .lines()
+    {
+        let row: Value = serde_json::from_str(line).map_err(|error| error.to_string())?;
+        if row["reason"] == "compiler-artifact" {
+            let filenames = row["filenames"]
+                .as_array()
+                .filter(|names| !names.is_empty())
+                .ok_or("compiler layout preparation filenames missing")?;
+            let mut candidate = false;
+            for filename in filenames {
+                let path = Path::new(
+                    filename
+                        .as_str()
+                        .ok_or("compiler layout preparation filename missing")?,
+                );
+                candidate |= path.starts_with(profile_dir.join("build"))
                     && path
                         .extension()
-                        .is_some_and(|extension| extension == "rlib")
-            })
-    })
+                        .is_some_and(|extension| extension == "rlib");
+            }
+            if !candidate {
+                continue;
+            }
+            let owner = package_by_id(metadata, &row["package_id"])?;
+            let name = owner["name"]
+                .as_str()
+                .ok_or("compiler layout package name missing")?;
+            if !artifact_in(&row, profile_dir, name) {
+                return Err("invalid compiler layout preparation artifact".into());
+            }
+            receipts.push(row);
+        }
+    }
+    Ok(receipts)
 }
 
 fn prepare_graph(
@@ -392,18 +479,20 @@ fn prepare_graph(
     metadata: &Value,
     package: &Value,
 ) -> Result<PreparedGraph, String> {
-    let deps_dir = fs::canonicalize(request.workspace)
+    let profile_dir = fs::canonicalize(request.workspace)
         .map_err(|error| error.to_string())?
         .join("target")
         .join(target)
-        .join(profile(target))
-        .join("deps");
+        .join(profile(target));
     let mut command = prepare_command(request, compiler, target)?;
     let argv = command_args(&command)?;
     let output = super::successful(&mut command, TIMEOUT)?;
     let receipt = products(
         &output.stdout,
         &ExpectedProduct {
+            package_name: package["name"]
+                .as_str()
+                .ok_or("compiler layout package name missing")?,
             package_id: package["id"]
                 .as_str()
                 .ok_or("compiler layout package ID missing")?,
@@ -412,19 +501,10 @@ fn prepare_graph(
             profile: profile(target),
             debuginfo: profile_debug(request.workspace, metadata, package, profile(target))?,
             require_fresh: false,
-            deps_dir: Some(&deps_dir),
+            profile_dir: Some(&profile_dir),
         },
     )?;
-    let mut receipts = Vec::new();
-    for line in from_utf8(&output.stdout)
-        .map_err(|error| error.to_string())?
-        .lines()
-    {
-        let row: Value = serde_json::from_str(line).map_err(|error| error.to_string())?;
-        if row["reason"] == "compiler-artifact" && artifact_in(&row, &deps_dir) {
-            receipts.push(row);
-        }
-    }
+    let receipts = preparation_receipts(&output.stdout, metadata, &profile_dir)?;
     let nodes = metadata["resolve"]["nodes"]
         .as_array()
         .ok_or("compiler layout resolve nodes missing")?;
@@ -435,14 +515,106 @@ fn prepare_graph(
     if matches.next().is_some() {
         return Err("ambiguous compiler layout resolve node".into());
     }
-    let externs = prepared_externs(package, request.features, node, &receipts, &deps_dir)?;
+    let externs = prepared_externs(
+        package,
+        request.features,
+        node,
+        &receipts,
+        &profile_dir,
+        metadata,
+    )?;
+    let dependencies = replay_dependencies(&externs, &receipts, &profile_dir, metadata)?;
     Ok(PreparedGraph {
         receipt,
         output,
         argv,
-        deps_dir,
+        profile_dir,
         externs,
+        dependencies,
     })
+}
+
+/// Direct externs stay distinct from their transitive search operands.
+struct ReplayInputs<'a> {
+    profile_dir: &'a Path,
+    externs: &'a BTreeMap<String, PathBuf>,
+    dependencies: &'a BTreeMap<String, PathBuf>,
+}
+
+fn replay_dependencies(
+    externs: &BTreeMap<String, PathBuf>,
+    receipts: &[Value],
+    profile_dir: &Path,
+    metadata: &Value,
+) -> Result<BTreeMap<String, PathBuf>, String> {
+    let mut pending: Vec<_> = externs.values().cloned().collect();
+    let mut selected = BTreeMap::new();
+    while let Some(path) = pending.pop() {
+        let key = path
+            .to_str()
+            .ok_or("non UTF-8 compiler layout dependency")?
+            .to_owned();
+        if selected.contains_key(&key) {
+            continue;
+        }
+        let mut matches = receipts.iter().filter(|row| {
+            row["filenames"].as_array().is_some_and(|names| {
+                names
+                    .iter()
+                    .any(|name| name.as_str().map(Path::new) == Some(path.as_path()))
+            })
+        });
+        let receipt = matches
+            .next()
+            .ok_or("compiler layout transitive receipt missing")?;
+        if matches.next().is_some() {
+            return Err("ambiguous compiler layout transitive receipt".into());
+        }
+        let owner = package_by_id(metadata, &receipt["package_id"])?;
+        let features: Vec<_> = receipt["features"]
+            .as_array()
+            .and_then(|values| values.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+            .ok_or("compiler layout transitive features missing")?;
+        let mut nodes = metadata["resolve"]["nodes"]
+            .as_array()
+            .ok_or("compiler layout resolve nodes missing")?
+            .iter()
+            .filter(|node| node["id"] == owner["id"]);
+        let node = nodes
+            .next()
+            .ok_or("compiler layout transitive resolve node missing")?;
+        if nodes.next().is_some() {
+            return Err("ambiguous compiler layout transitive resolve node".into());
+        }
+        let dependencies =
+            prepared_externs(owner, &features, node, receipts, profile_dir, metadata)?;
+        pending.extend(dependencies.into_values());
+        selected.insert(key, path);
+    }
+    Ok(selected)
+}
+
+fn replay_artifact_directory<'a>(path: &'a Path, profile_dir: &Path) -> Result<&'a Path, String> {
+    let out_dir = path
+        .parent()
+        .ok_or("compiler layout dependency output missing")?;
+    let package = out_dir
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .ok_or("compiler layout extern package missing")?;
+    let crate_name = path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("lib"))
+        .and_then(|name| name.rsplit_once('-'))
+        .map(|(name, _)| name)
+        .ok_or("compiler layout extern crate name missing")?;
+    if !library_artifact(path, profile_dir, package, crate_name) {
+        return Err("compiler layout extern artifact escapes target deps".into());
+    }
+    Ok(out_dir)
 }
 
 fn direct_command(
@@ -451,13 +623,14 @@ fn direct_command(
     target: &str,
     library: &Value,
     object: &Path,
-    deps_dir: &Path,
-    externs: &BTreeMap<String, PathBuf>,
+    inputs: &ReplayInputs<'_>,
 ) -> Result<Command, String> {
+    let profile_dir = inputs.profile_dir;
+    let externs = inputs.externs;
     validate_request(request)?;
     if !compiler.is_absolute()
         || !object.is_absolute()
-        || !deps_dir.is_absolute()
+        || !profile_dir.is_absolute()
         || object
             .components()
             .any(|part| matches!(part, Component::CurDir | Component::ParentDir))
@@ -500,21 +673,25 @@ fn direct_command(
             "-Cdebug-assertions=no",
             "-Coverflow-checks=no",
         ])
-        .arg(source)
-        .arg("-L")
-        .arg(format!("dependency={}", deps_dir.display()));
+        .arg(source);
     for feature in request.features.iter().copied().collect::<BTreeSet<_>>() {
         command.arg("--cfg").arg(format!("feature=\"{feature}\""));
     }
+    let mut directories = BTreeSet::new();
     for (alias, path) in externs {
-        if path.parent() != Some(deps_dir)
-            || path.extension().is_none_or(|extension| extension != "rlib")
-        {
-            return Err("compiler layout extern artifact escapes target deps".into());
-        }
+        directories.insert(replay_artifact_directory(path, profile_dir)?);
         command
             .arg("--extern")
             .arg(format!("{alias}={}", path.display()));
+    }
+    // Only the leaf's normal active dependency closure supplies search operands.
+    for path in inputs.dependencies.values() {
+        directories.insert(replay_artifact_directory(path, profile_dir)?);
+    }
+    for directory in directories {
+        command
+            .arg("-L")
+            .arg(format!("dependency={}", directory.display()));
     }
     command
         .args(["-Cdebuginfo=2", "-Clinker-plugin-lto=no"])
@@ -601,7 +778,8 @@ fn prepared_externs(
     features: &[&str],
     node: &Value,
     receipts: &[Value],
-    deps_dir: &Path,
+    profile_dir: &Path,
+    metadata: &Value,
 ) -> Result<BTreeMap<String, PathBuf>, String> {
     if node["id"] != package["id"] {
         return Err("compiler layout resolve package mismatch".into());
@@ -656,17 +834,29 @@ fn prepared_externs(
         if artifacts.next().is_some() {
             return Err("ambiguous compiler layout active extern rlib".into());
         }
-        if !artifact.is_absolute()
-            || artifact.parent() != Some(deps_dir)
-            || artifact
-                .components()
-                .any(|part| matches!(part, Component::CurDir | Component::ParentDir))
+        let owner = package_by_id(metadata, &edge["pkg"])?;
+        let package_name = owner["name"]
+            .as_str()
+            .ok_or("compiler layout extern package name missing")?;
+        let target = library_target(owner)?;
+        let crate_name = target["name"]
+            .as_str()
+            .ok_or("compiler layout extern crate name missing")?;
+        if receipt["target"] != *target
+            || !library_artifact(artifact, profile_dir, package_name, crate_name)
         {
             return Err("compiler layout extern artifact escapes target deps".into());
         }
         selected.insert(alias, artifact.to_owned());
     }
     Ok(selected)
+}
+
+fn recheck_externs(
+    before: &BTreeMap<PathBuf, String>,
+    externs: &BTreeMap<String, PathBuf>,
+) -> Result<(), String> {
+    unchanged(before, &extern_inputs(externs)?)
 }
 
 fn extern_inputs(externs: &BTreeMap<String, PathBuf>) -> Result<BTreeMap<PathBuf, String>, String> {
@@ -753,7 +943,7 @@ fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-fn verify_compiler_pin(tool_versions: &str, compiler: &str) -> Result<String, String> {
+pub(super) fn verify_compiler_pin(tool_versions: &str, compiler: &str) -> Result<String, String> {
     let mut pin = None;
     for line in tool_versions.lines() {
         let mut words = line.split_whitespace();
@@ -817,7 +1007,7 @@ fn validate_request(request: &Request<'_>) -> Result<(), String> {
     Ok(())
 }
 
-fn sanitize(command: &mut Command, compiler: &Path, target_dir: &Path) {
+pub(super) fn sanitize(command: &mut Command, compiler: &Path, target_dir: &Path) {
     command
         .env("RUSTC", compiler)
         .env("CARGO_TARGET_DIR", target_dir)
@@ -997,7 +1187,7 @@ fn source_tree(root: &Path) -> Result<BTreeMap<PathBuf, String>, String> {
     Ok(files)
 }
 
-fn source_inputs(
+pub(crate) fn source_inputs(
     workspace: &Path,
     package: &Value,
 ) -> Result<(Value, BTreeMap<PathBuf, String>), String> {
@@ -1399,6 +1589,23 @@ fn debug_producers(
     Ok(producers)
 }
 
+/// Disposable archive construction shared by source-authentication controls.
+#[cfg(test)]
+pub(crate) fn fixture_archive(prefix: &str, members: &BTreeMap<PathBuf, Vec<u8>>) -> Vec<u8> {
+    use flate2::{Compression, write::GzEncoder};
+    let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+    for (path, source) in members {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(u64::try_from(source.len()).unwrap());
+        header.set_mode(0o644);
+        header.set_cksum();
+        archive
+            .append_data(&mut header, Path::new(prefix).join(path), source.as_slice())
+            .unwrap();
+    }
+    archive.into_inner().unwrap().finish().unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1406,6 +1613,7 @@ mod tests {
     use gimli::write::{EndianVec, RelocateWriter, Relocation as DebugRelocation};
     use object::write::{Object as WriteObject, Relocation as ObjectRelocation};
     use std::os::unix::fs::symlink;
+    use std::slice::from_ref;
 
     const FEATURES: &[&str] = &["std", "unicode"];
 
@@ -1457,8 +1665,11 @@ mod tests {
                 "wasm32-wasip1",
                 &target(),
                 &object,
-                &deps,
-                &BTreeMap::new(),
+                &ReplayInputs {
+                    profile_dir: &deps,
+                    externs: &BTreeMap::new(),
+                    dependencies: &BTreeMap::new(),
+                },
             )
             .unwrap(),
         ];
@@ -1498,12 +1709,13 @@ mod tests {
             &bytes,
             &ExpectedProduct {
                 package_id: "fake_exact_package",
+                package_name: "regex-syntax",
                 target: &target(),
                 features: FEATURES,
                 profile: if guest { "wasm-release" } else { "release" },
                 debuginfo: u64::from(!guest),
                 require_fresh: true,
-                deps_dir: None,
+                profile_dir: None,
             },
         )
     }
@@ -1620,8 +1832,11 @@ mod tests {
                 triple,
                 &library,
                 Path::new("/fake_temp/layout.fresh.o"),
-                Path::new("/fake_target/deps"),
-                &BTreeMap::new(),
+                &ReplayInputs {
+                    profile_dir: Path::new("/fake_target/deps"),
+                    externs: &BTreeMap::new(),
+                    dependencies: &BTreeMap::new(),
+                },
             )
             .unwrap();
             let args: Vec<_> = command
@@ -1660,8 +1875,11 @@ mod tests {
             "wasm32-wasip1",
             &target(),
             Path::new("relative.o"),
-            Path::new("/fake_target/deps"),
-            &BTreeMap::new(),
+            &ReplayInputs {
+                profile_dir: Path::new("/fake_target/deps"),
+                externs: &BTreeMap::new(),
+                dependencies: &BTreeMap::new(),
+            },
         )
         .unwrap_err();
     }
@@ -1677,8 +1895,11 @@ mod tests {
                 "wasm32-wasip1",
                 &target(),
                 object,
-                Path::new("/fake_target/deps"),
-                &BTreeMap::new(),
+                &ReplayInputs {
+                    profile_dir: Path::new("/fake_target/deps"),
+                    externs: &BTreeMap::new(),
+                    dependencies: &BTreeMap::new(),
+                },
             )
             .unwrap()
         };
@@ -1706,8 +1927,11 @@ mod tests {
                 "wasm32-wasip2",
                 &target(),
                 object,
-                Path::new("/fake_target/deps"),
-                &BTreeMap::new(),
+                &ReplayInputs {
+                    profile_dir: Path::new("/fake_target/deps"),
+                    externs: &BTreeMap::new(),
+                    dependencies: &BTreeMap::new(),
+                },
             )
             .unwrap(),
         )
@@ -1773,64 +1997,87 @@ mod tests {
         assert_eq!(report["qualified_types"], json!(["regex_syntax::hir::Hir"]));
     }
 
+    fn fictional_archive(source: &[u8]) -> Vec<u8> {
+        fixture_archive(
+            "fake_crate-0.0.0",
+            &BTreeMap::from([(PathBuf::from("src/lib.rs"), source.to_vec())]),
+        )
+    }
+
     #[test]
     fn compiler_layout_archive_verification_refuses_corrupt_archive_and_source() {
-        use flate2::{Compression, write::GzEncoder};
         let temporary = tempfile::tempdir().unwrap();
-        let root = temporary
-            .path()
-            .join("registry/src/fake_index/fake_crate-0.0.0");
-        let cache = temporary.path().join("registry/cache/fake_index");
+        let workspace = temporary.path().canonicalize().unwrap();
+        let root = workspace.join("registry/src/fake_index/fake_crate-0.0.0");
+        let cache = workspace.join("registry/cache/fake_index");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(&cache).unwrap();
         let source = b"fake archived source bytes";
         fs::write(root.join("src/lib.rs"), source).unwrap();
-        let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
-        let mut header = tar::Header::new_gnu();
-        header.set_size(u64::try_from(source.len()).unwrap());
-        header.set_mode(0o644);
-        header.set_cksum();
-        archive
-            .append_data(
-                &mut header,
-                "fake_crate-0.0.0/src/lib.rs",
-                source.as_slice(),
-            )
-            .unwrap();
-        let archive_bytes = archive.into_inner().unwrap().finish().unwrap();
+        let archive_bytes = fictional_archive(source);
         let path = cache.join("fake_crate-0.0.0.crate");
         fs::write(&path, &archive_bytes).unwrap();
         let package = json!({"name":"fake_crate", "version":"0.0.0",
+            "manifest_path":root.join("Cargo.toml"),
             "source":"registry+https://github.com/rust-lang/crates.io-index"});
         let lock = json!({"version":4_u8, "package":[{"name":"fake_crate", "version":"0.0.0",
             "source":package["source"], "checksum":digest(&archive_bytes)}]});
-        fs::write(
-            temporary.path().join("Cargo.lock"),
-            toml::to_string(&lock).unwrap(),
-        )
-        .unwrap();
-        let verify = || {
-            verify_registry(
-                temporary.path(),
-                &package,
-                &root,
-                &source_tree(&root).unwrap(),
-            )
-        };
-        verify().unwrap();
-        fs::write(root.join("src/lib.rs"), b"fake corrupt source").unwrap();
+        let lock_path = workspace.join("Cargo.lock");
+        fs::write(&lock_path, toml::to_string(&lock).unwrap()).unwrap();
+        let verify = || source_inputs(&workspace, &package);
+        let before = verify().unwrap();
+        assert_eq!(before.1.len(), 1);
         assert_eq!(
-            verify().unwrap_err(),
-            "compiler layout source differs from locked crate archive"
+            before.1[Path::new("src/lib.rs")],
+            "c22bbe39ff0eb5b452bcc9dafee2615644ba0c7049a80b3f5e25fbc07817fce0"
         );
-        fs::write(root.join("src/lib.rs"), source).unwrap();
+        for mutation in ["missing", "additional", "changed"] {
+            assert_eq!(verify().unwrap(), before);
+            match mutation {
+                "missing" => fs::remove_file(root.join("src/lib.rs")).unwrap(),
+                "additional" => fs::write(root.join("src/extra.rs"), b"fake extra").unwrap(),
+                _ => fs::write(root.join("src/lib.rs"), b"fake corrupt source").unwrap(),
+            }
+            assert_eq!(
+                verify().unwrap_err(),
+                if mutation == "missing" {
+                    "compiler layout empty source tree"
+                } else {
+                    "compiler layout source differs from locked crate archive"
+                }
+            );
+            if mutation == "additional" {
+                fs::remove_file(root.join("src/extra.rs")).unwrap();
+            }
+            fs::write(root.join("src/lib.rs"), source).unwrap();
+        }
+        assert_eq!(verify().unwrap(), before);
         fs::write(&path, b"fake corrupt archive").unwrap();
         assert_eq!(
             verify().unwrap_err(),
             "compiler layout archive checksum mismatch"
         );
+        fs::write(&path, &archive_bytes).unwrap();
+        assert_eq!(verify().unwrap(), before);
         fs::remove_file(&path).unwrap();
         verify().unwrap_err();
+        fs::write(&path, &archive_bytes).unwrap();
+        assert_eq!(verify().unwrap(), before);
+        // Coherent lock/archive/install drift passes authentication, but cannot
+        // replace an independently reviewed complete-member oracle.
+        let changed = b"fake coordinated source drift";
+        fs::write(root.join("src/lib.rs"), changed).unwrap();
+        let changed_archive = fictional_archive(changed);
+        fs::write(&path, &changed_archive).unwrap();
+        let mut changed_lock = lock;
+        changed_lock["package"][0]["checksum"] = json!(digest(&changed_archive));
+        fs::write(&lock_path, toml::to_string(&changed_lock).unwrap()).unwrap();
+        let after = verify().unwrap();
+        assert_ne!(before, after);
+        assert_ne!(
+            after.1[Path::new("src/lib.rs")],
+            "c22bbe39ff0eb5b452bcc9dafee2615644ba0c7049a80b3f5e25fbc07817fce0"
+        );
     }
 
     #[test]
@@ -2124,35 +2371,52 @@ mod tests {
         }
     }
 
+    fn replay_dependency_fixture(
+        deps: &Path,
+    ) -> (BTreeMap<String, PathBuf>, BTreeMap<String, PathBuf>, Value) {
+        let externs = BTreeMap::from([
+            (
+                "aho_corasick".into(),
+                deps.join("build/aho-corasick/a1/out/libaho_corasick-a1.rlib"),
+            ),
+            (
+                "memchr".into(),
+                deps.join("build/memchr/a1/out/libmemchr-a1.rlib"),
+            ),
+            (
+                "regex_syntax".into(),
+                deps.join("build/regex-syntax/a1/out/libregex_syntax-a1.rlib"),
+            ),
+        ]);
+        let transitive = BTreeMap::from([(
+            "fake_transitive".into(),
+            deps.join("build/fake-transitive/b2/out/libfake_transitive-b2.rlib"),
+        )]);
+        let library = json!({"name":"regex_automata", "edition":"2021", "kind":["lib"],
+            "crate_types":["lib"], "src_path":"/fake source/src/lib.rs"});
+        (externs, transitive, library)
+    }
+
     #[test]
     fn compiler_layout_replay_direct_rustc_has_only_verified_feature_cfgs_and_externs() {
         let compiler = Path::new("/fake sysroot/bin/rustc");
         let output = Path::new("/fake output/layout.fresh.o");
-        let deps = Path::new("/fake target/wasm32-wasip1/wasm-release/deps");
-        let externs = BTreeMap::from([
-            (
-                "aho_corasick".into(),
-                deps.join("libaho_corasick-fake.rlib"),
-            ),
-            ("memchr".into(), deps.join("libmemchr-fake.rlib")),
-            (
-                "regex_syntax".into(),
-                deps.join("libregex_syntax-fake.rlib"),
-            ),
-        ]);
+        let deps = Path::new("/fake target/wasm32-wasip1/wasm-release");
+        let (externs, transitive, library) = replay_dependency_fixture(deps);
         let mut request = request();
         request.package = "regex-automata";
         request.features = &super::super::schema_regex_vendor::FEATURES;
-        let library = json!({"name":"regex_automata", "edition":"2021", "kind":["lib"],
-            "crate_types":["lib"], "src_path":"/fake source/src/lib.rs"});
         let command = direct_command(
             &request,
             compiler,
             "wasm32-wasip1",
             &library,
             output,
-            deps,
-            &externs,
+            &ReplayInputs {
+                profile_dir: deps,
+                externs: &externs,
+                dependencies: &transitive,
+            },
         )
         .unwrap();
         assert_eq!(command.get_program(), compiler.as_os_str());
@@ -2164,7 +2428,19 @@ mod tests {
             ["--target", "wasm32-wasip1"],
             [
                 "-L",
-                "dependency=/fake target/wasm32-wasip1/wasm-release/deps",
+                "dependency=/fake target/wasm32-wasip1/wasm-release/build/fake-transitive/b2/out",
+            ],
+            [
+                "-L",
+                "dependency=/fake target/wasm32-wasip1/wasm-release/build/aho-corasick/a1/out",
+            ],
+            [
+                "-L",
+                "dependency=/fake target/wasm32-wasip1/wasm-release/build/memchr/a1/out",
+            ],
+            [
+                "-L",
+                "dependency=/fake target/wasm32-wasip1/wasm-release/build/regex-syntax/a1/out",
             ],
         ] {
             assert_eq!(
@@ -2295,45 +2571,300 @@ mod tests {
             nodes.push(json!({"name":name, "pkg":id, "dep_kinds":[{"kind":null,"target":null}]}));
             receipts.push(json!({"reason":"compiler-artifact", "package_id":id,
                 "target":{"name":name, "kind":["lib"]},
-                "filenames":[deps.join(format!("lib{name}-fake.rlib"))]}));
+                "filenames":[deps.join(format!("build/{}/a1/out/lib{name}-a1.rlib", name.replace('_', "-")))]}));
         }
         (json!({"id":"fake_engine_id", "deps":nodes}), receipts)
     }
 
+    fn preparation_fixture() -> (PathBuf, Value, Value) {
+        let profile = PathBuf::from("/fixture/target/wasm32-unknown-unknown/wasm-release");
+        let metadata = json!({"packages":[{"id":"fixture-selected","name":"fake-selected"}]});
+        let row = json!({"reason":"compiler-artifact","package_id":"fixture-selected",
+            "manifest_path":"/fixture/crates/fake-selected/Cargo.toml",
+            "target":{"name":"fake_selected","kind":["lib"]},
+            "filenames":["/fixture/target/wasm32-unknown-unknown/wasm-release/build/fake-selected/a1/out/libfake_selected-a1.rlib"]});
+        (profile, metadata, row)
+    }
+
+    fn preparation_messages(rows: &[Value]) -> Vec<u8> {
+        rows.iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into_bytes()
+    }
+
+    #[test]
+    fn compiler_layout_preparation_receipts_ignore_unknown_outside_guest_profile() {
+        let (profile, metadata, selected) = preparation_fixture();
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(from_ref(&selected)),
+                &metadata,
+                &profile
+            )
+            .unwrap(),
+            from_ref(&selected)
+        );
+        let top_level = json!({"reason":"compiler-artifact","package_id":"fixture-selected",
+            "target":{"name":"fake_selected","kind":["lib"]},
+            "filenames":["/fixture/target/wasm32-unknown-unknown/wasm-release/libfake_selected.rlib",
+                "/fixture/target/wasm32-unknown-unknown/wasm-release/build/fake-selected/a1/out/libfake_selected-a1.rmeta"]});
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(&[selected.clone(), top_level]),
+                &metadata,
+                &profile
+            )
+            .unwrap(),
+            from_ref(&selected)
+        );
+        let outside = json!({"reason":"compiler-artifact","package_id":"fixture-unknown-host",
+            "manifest_path":"/fixture/registry/fake-host/Cargo.toml",
+            "target":{"name":"build-script-build","kind":["custom-build"]},
+            "filenames":["/fixture/target/wasm-release/build/fake-host/b2/out/build_script_build"]});
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(&[selected.clone(), outside]),
+                &metadata,
+                &profile
+            )
+            .unwrap(),
+            from_ref(&selected)
+        );
+        for path in [
+            "/fixture/target/wasm-release/build/fake-host/b2/out/libfake_host-b2.rlib",
+            "/fixture/target/wasm32-wasip1/wasm-release/build/fake-host/b2/out/libfake_host-b2.rlib",
+            "/fixture/target/wasm32-unknown-unknown/release/build/fake-host/b2/out/libfake_host-b2.rlib",
+        ] {
+            let library = json!({"reason":"compiler-artifact","package_id":"fixture-unknown-host",
+                "target":{"name":"fake_host","kind":["lib"]},"filenames":[path]});
+            assert_eq!(
+                preparation_receipts(
+                    &preparation_messages(&[selected.clone(), library]),
+                    &metadata,
+                    &profile
+                )
+                .unwrap(),
+                from_ref(&selected),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn compiler_layout_preparation_receipts_refuse_unknown_guest_candidate() {
+        let (profile, metadata, selected) = preparation_fixture();
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(from_ref(&selected)),
+                &metadata,
+                &profile
+            )
+            .unwrap(),
+            from_ref(&selected)
+        );
+        let unknown = json!({"reason":"compiler-artifact","package_id":"fixture-unknown-guest",
+            "target":{"name":"fake_guest","kind":["lib"]},
+            "filenames":["/fixture/target/wasm32-unknown-unknown/wasm-release/build/fake-guest/b2/out/libfake_guest-b2.rlib"]});
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(&[selected, unknown]),
+                &metadata,
+                &profile
+            )
+            .unwrap_err(),
+            "compiler layout receipt package missing from metadata"
+        );
+    }
+
+    #[test]
+    fn compiler_layout_preparation_receipts_refuse_malformed_guest_candidates() {
+        let (profile, metadata, selected) = preparation_fixture();
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(from_ref(&selected)),
+                &metadata,
+                &profile
+            )
+            .unwrap(),
+            from_ref(&selected)
+        );
+        let mut bad_name = selected.clone();
+        bad_name["target"]["name"] = Value::Null;
+        let mut bad_hash = selected.clone();
+        bad_hash["filenames"] = json!([
+            "/fixture/target/wasm32-unknown-unknown/wasm-release/build/fake-selected/a1/out/libfake_selected-b2.rlib"
+        ]);
+        for malformed in [bad_name, bad_hash] {
+            assert_eq!(
+                preparation_receipts(&preparation_messages(&[malformed]), &metadata, &profile)
+                    .unwrap_err(),
+                "invalid compiler layout preparation artifact"
+            );
+        }
+    }
+
+    #[test]
+    fn compiler_layout_transitive_search_uses_only_active_metadata_closure() {
+        let profile = Path::new("/fixture/target/native/release");
+        let a = profile.join("build/fake-a/a1/out/libfake_a-a1.rlib");
+        let b = profile.join("build/fake-b/b2/out/libfake_b-b2.rlib");
+        let receipts = vec![
+            json!({"reason":"compiler-artifact","package_id":"a","target":{"name":"fake_a","kind":["lib"]},
+                "features":[],"filenames":[a]}),
+            json!({"reason":"compiler-artifact","package_id":"b","target":{"name":"fake_b","kind":["lib"]},
+                "features":[],"filenames":[b]}),
+            json!({"reason":"compiler-artifact","package_id":"unrelated","features":["unrecognized"],
+                "filenames":["/foreign/unrelated.rlib"]}),
+        ];
+        let metadata = json!({"packages":[
+            {"id":"a","name":"fake-a","targets":[receipts[0]["target"]],"features":{},
+                "dependencies":[{"name":"fake-b","kind":null,"target":null,"optional":false}]},
+            {"id":"b","name":"fake-b","targets":[receipts[1]["target"]],"features":{},"dependencies":[]}],
+            "resolve":{"nodes":[{"id":"a","deps":[{"name":"fake_b","pkg":"b","dep_kinds":[{"kind":null,"target":null}]}]},
+                {"id":"b","deps":[]}]}});
+        let direct = BTreeMap::from([("fake_a".into(), a.clone())]);
+        let selected = replay_dependencies(&direct, &receipts, profile, &metadata).unwrap();
+        assert_eq!(
+            selected.values().cloned().collect::<BTreeSet<_>>(),
+            BTreeSet::from([a, b])
+        );
+        let mut missing = receipts.clone();
+        assert_eq!(missing[1]["package_id"], "b");
+        missing.remove(1);
+        assert_eq!(
+            replay_dependencies(&direct, &missing, profile, &metadata).unwrap_err(),
+            "compiler layout active extern receipt missing"
+        );
+        let mut foreign_source = receipts.clone();
+        foreign_source[1]["target"]["src_path"] = json!("/foreign/lib.rs");
+        assert_eq!(
+            replay_dependencies(&direct, &foreign_source, profile, &metadata).unwrap_err(),
+            "compiler layout extern artifact escapes target deps"
+        );
+    }
+
+    #[test]
+    fn compiler_layout_package_artifact_paths_have_exact_independent_bindings() {
+        package_by_id(&json!({"packages":[{"id":null}]}), &Value::Null).unwrap_err();
+        package_by_id(
+            &json!({"packages":[{"id":"duplicate"},{"id":"duplicate"}]}),
+            &json!("duplicate"),
+        )
+        .unwrap_err();
+        let profile = Path::new("/fixture/target/wasm32-wasip1/wasm-release");
+        let good = profile.join("build/regex-syntax/a1/out/libregex_syntax-a1.rlib");
+        assert!(library_artifact(
+            &good,
+            profile,
+            "regex-syntax",
+            "regex_syntax"
+        ));
+        for relative in [
+            "build/foreign/a1/out/libregex_syntax-a1.rlib",
+            "build/regex-syntax/nothex/out/libregex_syntax-nothex.rlib",
+            "build/regex-syntax/a1/out/libregex_syntax-b2.rlib",
+            "build/regex-syntax/a1/out/libforeign-a1.rlib",
+            "build/regex-syntax/a1/out/libregex_syntax-a1.rmeta",
+            "build/regex-syntax/a1/extra/out/libregex_syntax-a1.rlib",
+            "build/regex-syntax/../a1/out/libregex_syntax-a1.rlib",
+            "deps/libregex_syntax-a1.rlib",
+        ] {
+            assert!(
+                !library_artifact(
+                    &profile.join(relative),
+                    profile,
+                    "regex-syntax",
+                    "regex_syntax"
+                ),
+                "{relative}"
+            );
+        }
+        assert!(!library_artifact(
+            &good,
+            Path::new("/fixture/target/other/wasm-release"),
+            "regex-syntax",
+            "regex_syntax"
+        ));
+        assert!(!library_artifact(
+            &good,
+            Path::new("/fixture/target/wasm32-wasip1/release"),
+            "regex-syntax",
+            "regex_syntax"
+        ));
+    }
+
     #[test]
     fn compiler_layout_replay_externs_are_exact_active_package_receipts() {
-        let deps = Path::new("/fake target/wasm32-wasip1/wasm-release/deps");
+        let deps = Path::new("/fake target/wasm32-wasip1/wasm-release");
         let (node, receipts) = extern_receipts(deps);
         let features = &super::super::schema_regex_vendor::FEATURES;
-        let selected =
-            prepared_externs(&engine_package(), features, &node, &receipts, deps).unwrap();
+        let metadata = json!({"packages": receipts.iter().map(|row| json!({
+            "id": row["package_id"], "name":row["target"]["name"].as_str().unwrap().replace('_', "-"),
+            "targets":[row["target"].clone()]})).collect::<Vec<_>>()});
+        let selected = prepared_externs(
+            &engine_package(),
+            features,
+            &node,
+            &receipts,
+            deps,
+            &metadata,
+        )
+        .unwrap();
         assert_eq!(
             selected.keys().map(String::as_str).collect::<Vec<_>>(),
             ["aho_corasick", "memchr", "regex_syntax"]
         );
         assert!(!selected.contains_key("log"));
         let mut missing = receipts.clone();
+        assert_eq!(missing[1]["package_id"], "fake_memchr_id");
         missing.remove(1);
         assert_eq!(
-            prepared_externs(&engine_package(), features, &node, &missing, deps).unwrap_err(),
+            prepared_externs(
+                &engine_package(),
+                features,
+                &node,
+                &missing,
+                deps,
+                &metadata
+            )
+            .unwrap_err(),
             "compiler layout active extern receipt missing"
         );
         let mut duplicate = receipts.clone();
         duplicate.push(receipts[0].clone());
         assert_eq!(
-            prepared_externs(&engine_package(), features, &node, &duplicate, deps).unwrap_err(),
+            prepared_externs(
+                &engine_package(),
+                features,
+                &node,
+                &duplicate,
+                deps,
+                &metadata
+            )
+            .unwrap_err(),
             "ambiguous compiler layout active extern receipt"
         );
         let mut foreign = receipts.clone();
         foreign[0]["filenames"] = json!(["/fake_other/libaho_corasick-fake.rlib"]);
         assert_eq!(
-            prepared_externs(&engine_package(), features, &node, &foreign, deps).unwrap_err(),
+            prepared_externs(
+                &engine_package(),
+                features,
+                &node,
+                &foreign,
+                deps,
+                &metadata
+            )
+            .unwrap_err(),
             "compiler layout extern artifact escapes target deps"
         );
         let mut rmeta = receipts.clone();
         rmeta[0]["filenames"] = json!([deps.join("libaho_corasick-fake.rmeta")]);
         assert_eq!(
-            prepared_externs(&engine_package(), features, &node, &rmeta, deps).unwrap_err(),
+            prepared_externs(&engine_package(), features, &node, &rmeta, deps, &metadata)
+                .unwrap_err(),
             "compiler layout active extern rlib missing"
         );
     }

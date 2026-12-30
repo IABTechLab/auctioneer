@@ -26,7 +26,6 @@ use auctioneer_gvl_schema::{
     recover_gvl_archive, select_retained_versions, validate_gcl_json, validate_gvl_json,
     validate_manifest,
 };
-use chrono::DateTime;
 use fs2::FileExt as _;
 use reqwest::blocking::Client;
 use reqwest::header::HeaderMap;
@@ -36,12 +35,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::io::{self, Read};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::str;
 use std::time::{Duration as StdDuration, SystemTime, UNIX_EPOCH};
-use time::format_description::well_known::Rfc3339;
-use time::{Duration, OffsetDateTime};
+use time::format_description::well_known::{Rfc2822, Rfc3339};
+use time::{Duration, OffsetDateTime, Weekday};
 
 const SPEC2_CURRENT_URL: &str = "https://vendor-list.consensu.org/v2/vendor-list.json";
 const SPEC3_CURRENT_URL: &str = "https://vendor-list.consensu.org/v3/vendor-list.json";
@@ -188,10 +188,6 @@ struct TxDirGuard {
     path: PathBuf,
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for TxDirGuard {
     fn drop(&mut self) {
         // After a successful swap the dir was renamed away; ENOENT here
@@ -243,6 +239,7 @@ fn run(cli: &RefreshArgs) -> anyhow::Result<()> {
     let live_dir = data_dir.join("gvl_archive");
     let live = read_live_manifest(&live_dir);
     let client = Client::builder()
+        .tls_backend_rustls()
         .timeout(StdDuration::from_mins(2))
         .build()
         .context("build HTTP client")?;
@@ -525,11 +522,186 @@ fn fetch_bounded(client: &Client, url: &str, cap: usize) -> anyhow::Result<Fetch
     })
 }
 
-/// Parse an HTTP-date header (IMF-fixdate) to epoch seconds.
+/// Preserve the characterized RFC-2822 HTTP-date instants and original range.
 fn http_date_epoch_secs(raw: &str) -> anyhow::Result<i64> {
-    let parsed = DateTime::parse_from_rfc2822(raw)
-        .with_context(|| format!("HTTP date {raw:?} is not RFC 2822/IMF-fixdate"))?;
-    Ok(parsed.timestamp())
+    http_date_compatible_epoch(raw)
+        .with_context(|| format!("HTTP date {raw:?} is not RFC 2822/IMF-fixdate"))
+}
+
+fn http_date_compatible_epoch(raw: &str) -> Option<i64> {
+    // Original chrono calendar limits and their first/last UTC seconds.
+    #[expect(
+        clippy::decimal_literal_representation,
+        reason = "Gregorian calendar limits are decimal years, matching the original parser contract"
+    )]
+    const YEARS: RangeInclusive<i64> = -262_143..=262_142;
+    const UTC_SECONDS: RangeInclusive<i64> = -8_334_601_228_800..=8_210_266_876_799;
+    if !raw.is_ascii() {
+        return None;
+    }
+    let mut input = raw.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let weekday = if input
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphabetic)
+    {
+        let name = http_date_letters(&mut input)?;
+        let weekday = [
+            ("Mon", Weekday::Monday),
+            ("Tue", Weekday::Tuesday),
+            ("Wed", Weekday::Wednesday),
+            ("Thu", Weekday::Thursday),
+            ("Fri", Weekday::Friday),
+            ("Sat", Weekday::Saturday),
+            ("Sun", Weekday::Sunday),
+        ]
+        .into_iter()
+        .find_map(|(expected, value)| name.eq_ignore_ascii_case(expected).then_some(value))?;
+        input = input.strip_prefix(',')?;
+        http_date_space(&mut input);
+        Some(weekday)
+    } else {
+        None
+    };
+    let day = http_date_digits(&mut input, 1, 2)?;
+    if !http_date_space(&mut input) {
+        return None;
+    }
+    let month = http_date_letters(&mut input)?;
+    if month.len() != 3 || !http_date_space(&mut input) {
+        return None;
+    }
+    let year_text = http_date_digits(&mut input, 2, usize::MAX)?;
+    let original_year = year_text.parse::<i64>().ok()?;
+    let year = match year_text.len() {
+        2 if original_year < 50 => original_year.checked_add(2000)?,
+        2 | 3 => original_year.checked_add(1900)?,
+        _ => original_year,
+    };
+    if !YEARS.contains(&year) || !http_date_space(&mut input) {
+        return None;
+    }
+    let hour = http_date_digits(&mut input, 2, 2)?;
+    http_date_space(&mut input);
+    input = input.strip_prefix(':')?;
+    http_date_space(&mut input);
+    let minute = http_date_digits(&mut input, 2, 2)?;
+    let separated = http_date_space(&mut input);
+    let second = if let Some(rest) = input.strip_prefix(':') {
+        input = rest;
+        // The old parser allows spacing before this colon, never after it.
+        let second = http_date_digits(&mut input, 2, 2)?.parse::<u8>().ok()?;
+        if second > 60 || !http_date_space(&mut input) {
+            return None;
+        }
+        second.min(59)
+    } else {
+        if !separated {
+            return None;
+        }
+        0
+    };
+    let zone = http_date_zone(&mut input)?;
+    http_date_comments(input)?;
+    // Gregorian calendars repeat every 400 years, including the local weekday.
+    // Only the mapped date is represented by time; extended instants stay i64.
+    let mapped = year.rem_euclid(400).checked_add(2000)?;
+    let normalized = format!("{day} {month} {mapped} {hour}:{minute}:{second:02} {zone}");
+    let parsed = OffsetDateTime::parse(&normalized, &Rfc2822).ok()?;
+    if weekday.is_some_and(|expected| parsed.weekday() != expected) {
+        return None;
+    }
+    let shift = year
+        .checked_sub(mapped)?
+        .checked_div(400)?
+        .checked_mul(146_097)?
+        .checked_mul(86_400)?;
+    let timestamp = parsed.unix_timestamp().checked_add(shift)?;
+    UTC_SECONDS.contains(&timestamp).then_some(timestamp)
+}
+
+fn http_date_zone<'a>(input: &mut &'a str) -> Option<&'a str> {
+    let zone_start = *input;
+    if input.starts_with(['+', '-']) {
+        *input = input.get(1..)?;
+        let digits = http_date_digits(input, 4, 4)?;
+        let hours = digits.get(..2)?.parse::<u8>().ok()?;
+        let minutes = digits.get(2..)?.parse::<u8>().ok()?;
+        if hours >= 24 || minutes >= 60 {
+            return None;
+        }
+        zone_start.get(..zone_start.len().checked_sub(input.len())?)
+    } else {
+        let zone = http_date_letters(input)?;
+        if zone.eq_ignore_ascii_case("UT") || (zone.len() == 1 && !zone.eq_ignore_ascii_case("J")) {
+            Some("GMT")
+        } else if [
+            "GMT", "EST", "EDT", "CST", "CDT", "MST", "MDT", "PST", "PDT",
+        ]
+        .into_iter()
+        .any(|name| zone.eq_ignore_ascii_case(name))
+        {
+            Some(zone)
+        } else {
+            None
+        }
+    }
+}
+
+fn http_date_digits<'a>(input: &mut &'a str, minimum: usize, maximum: usize) -> Option<&'a str> {
+    let length = input.bytes().take_while(u8::is_ascii_digit).count();
+    if !(minimum..=maximum).contains(&length) {
+        return None;
+    }
+    let token = input.get(..length)?;
+    *input = input.get(length..)?;
+    Some(token)
+}
+
+fn http_date_letters<'a>(input: &mut &'a str) -> Option<&'a str> {
+    let length = input.bytes().take_while(u8::is_ascii_alphabetic).count();
+    if length == 0 {
+        return None;
+    }
+    let token = input.get(..length)?;
+    *input = input.get(length..)?;
+    Some(token)
+}
+
+fn http_date_space(input: &mut &str) -> bool {
+    let rest = input.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let separated = rest.len() != input.len();
+    *input = rest;
+    separated
+}
+
+/// Scan the complete suffix once without recursion or a nesting ceiling.
+fn http_date_comments(suffix: &str) -> Option<()> {
+    let mut depth = 0_usize;
+    let mut escaped = false;
+    let mut trailing_space = false;
+    for byte in suffix.bytes() {
+        if depth == 0 {
+            match byte {
+                b' ' | b'\t' => trailing_space = true,
+                b'(' => {
+                    depth = 1;
+                    trailing_space = false;
+                }
+                _ => return None,
+            }
+        } else if escaped {
+            escaped = false;
+        } else {
+            match byte {
+                b'\\' => escaped = true,
+                b'(' => depth = depth.checked_add(1)?,
+                b')' => depth = depth.checked_sub(1)?,
+                _ => {}
+            }
+        }
+    }
+    (depth == 0 && !escaped && !trailing_space).then_some(())
 }
 
 /// Extract a cache-control directive's occurrences (name match is
@@ -790,16 +962,14 @@ fn fetch_spec3_candidates(
     current_version: u32,
     retain_from: OffsetDateTime,
 ) -> anyhow::Result<Vec<ArchiveBlob>> {
-    let live_by_version: BTreeMap<u32, &LiveEntry> = live
-        .map(|manifest| {
-            manifest
-                .entries
-                .iter()
-                .filter(|entry| entry.spec == 3)
-                .map(|entry| (entry.vendor_list_version, entry))
-                .collect()
-        })
-        .unwrap_or_default();
+    let live_by_version: BTreeMap<u32, &LiveEntry> = live.map_or_default(|manifest| {
+        manifest
+            .entries
+            .iter()
+            .filter(|entry| entry.spec == 3)
+            .map(|entry| (entry.vendor_list_version, entry))
+            .collect()
+    });
     let mut candidates = Vec::new();
     let mut version = current_version.saturating_sub(1);
     while version >= 1 {
@@ -1134,10 +1304,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for ScratchDir {
         fn drop(&mut self) {
             let _cleanup = fs::remove_dir_all(&self.path);
@@ -1161,6 +1327,202 @@ mod tests {
     // Received instant used by the cache-parser tests:
     // Thu, 27 Aug 2026 16:20:00 GMT.
     const RECEIVED: OffsetDateTime = datetime!(2026-08-27 16:20:00 UTC);
+
+    #[test]
+    fn http_date_fixed_compatibility_rows() {
+        // Independent fixed Unix seconds from the reviewed compatibility table;
+        // neither the old parser nor its replacement supplies the oracle.
+        let cases = [
+            ("Thu, 27 Aug 2026 16:20:00 GMT", Some(1_787_847_600)),
+            ("thu, 27 aug 2026 16:20:00 gmt", Some(1_787_847_600)),
+            ("27 Aug 2026 16:20:00 GMT", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 11:20:00 -0500", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 22:20:00 -0500", Some(1_787_887_200)),
+            ("Fri, 27 Aug 2026 22:20:00 -0500", None),
+            ("Thu, 27 Aug 2026 16:20:00 +2400", None),
+            ("Thu, 27 Aug 2026 16:20:00 +2500", None),
+            ("(c) Thu, 27 Aug 2026 16:20:00 GMT", None),
+            ("Thu, (c) 27 Aug 2026 16:20:00 GMT", None),
+            ("Thu, 27 (c) Aug 2026 16:20:00 GMT", None),
+            ("Thu, 27 Aug (c) 2026 16:20:00 GMT", None),
+            ("Thu, 27 Aug 2026 (c) 16:20:00 GMT", None),
+            ("Thu, 27 Aug 26 (c) 16:20:00 GMT", None),
+            ("Thu, 27 Aug 2026 16(c):20:00 GMT", None),
+            ("Thu, 27 Aug 2026 16:(c)20:00 GMT", None),
+            ("Thu, 27 Aug 2026 16:20(c):00 GMT", None),
+            ("Thu, 27 Aug 2026 16:20:(c)00 GMT", None),
+            ("Thu, 27 Aug 2026 16:20:00 (c) GMT", None),
+            ("Thu, 27 Aug 126 16:20:00 GMT", Some(1_787_847_600)),
+            ("27 Aug 1899 16:20:00 GMT", Some(-2_219_902_800)),
+            ("Thu, 27 Aug 2026 16:20:60 GMT", Some(1_787_847_659)),
+            ("Thu, 27 Aug 2026 16:20:00 UT (c)", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 Z (c)", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 A (c)", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 a (c)", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 ut (c)", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 Y (c)", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 Z(c)", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 Z  (c)", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 Z (c) (d)", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 Z (c(d))", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 J (c)", None),
+            ("27 Aug 12026 16:20:00 GMT", Some(317_357_367_600)),
+            ("Thu, 27 Aug 12026 16:20:00 GMT", Some(317_357_367_600)),
+            ("Fri, 27 Aug 12026 16:20:00 GMT", None),
+            ("Tue, 29 Feb 12000 00:00:00 GMT", Some(316_521_302_400)),
+            ("29 Feb 12100 00:00:00 GMT", None),
+            ("27 Aug 02026 16:20:00 GMT", Some(1_787_847_600)),
+            ("Thu, 31 Dec 2026 23:59:60 GMT", Some(1_798_761_599)),
+            ("Fri, 27 Aug 2026 16:20:00 GMT", None),
+            ("Thu, 27 Aug 2026 16:20:00 GMT ", None),
+            ("Thu, 27 Aug 2026 16:20:00 UTC", None),
+            ("Thursday, 27-Aug-26 16:20:00 GMT", None),
+            ("Thu Aug 27 16:20:00 2026", None),
+            ("Thu, 27 Aug 2026 16:20: 00 GMT", None),
+            ("Thu, 27 Aug 2026 16:20:00 GMT\t", None),
+            ("Thu, 27 Aug 2026 16:20:00 GMT (c) ", None),
+            ("27 Aug 0126 16:20:00 GMT", Some(-58_170_382_800)),
+            ("Thu, 27 Aug 2026 23:59:60 -0500", Some(1_787_893_199)),
+            ("31 Dec 262142 23:59:59 GMT", Some(8_210_266_876_799)),
+            ("31 Dec 262142 23:30:00 +0100", Some(8_210_266_871_400)),
+            ("31 Dec 262142 23:30:00 -0100", None),
+            ("01 Jan 262143 00:00:00 GMT", None),
+            ("01 Jan 0000 00:30:00 +0100", Some(-62_167_221_000)),
+            ("Fri, 27 Aug 49 16:20:00 GMT", Some(2_513_694_000)),
+            ("Sun, 27 Aug 50 16:20:00 GMT", Some(-610_530_000)),
+            ("Sat, 27 Aug 50 16:20:00 GMT", None),
+            ("Thu, 27 Aug 2026 16 : 20 :60 GMT", Some(1_787_847_659)),
+            ("Thu, 27 Aug 2026 16:20 UT (c)", Some(1_787_847_600)),
+            (r"Thu, 27 Aug 2026 16:20:00 GMT \ (c)", None),
+            ("Thu, 27 Aug 2026 16:20:00 GMT (c))", None),
+            (r"Thu, 27 Aug 2026 16:20:00 GMT (a\)b)", Some(1_787_847_600)),
+            ("Thu, 27 Aug 2026 16:20:00 GMT (c\\", None),
+            ("Thu, 27 Aug 2026 16:20:00 GMT (c", None),
+            ("Thu, 27 Aug 2026 16:20 (c) UT", None),
+            ("", None),
+        ];
+        assert_eq!(cases.len(), 67);
+        let mismatches: Vec<_> = cases
+            .into_iter()
+            .filter_map(|(raw, expected)| {
+                let actual = http_date_epoch_secs(raw).ok();
+                (actual != expected).then_some((raw, expected, actual))
+            })
+            .collect();
+        assert!(
+            mismatches.is_empty(),
+            "HTTP-date divergences: {mismatches:?}"
+        );
+    }
+
+    #[test]
+    fn http_date_generated_comment_depth_rows() {
+        let cases = [
+            ("Thu, 27 Aug 2026 16:20:00 GMT ", 31, 1_787_847_600),
+            ("Thu, 27 Aug 2026 16:20:00 GMT ", 32, 1_787_847_600),
+            ("Thu, 27 Aug 2026 16:20:00 GMT ", 33, 1_787_847_600),
+            ("Thu, 27 Aug 2026 11:20:00 -0500 ", 32, 1_787_847_600),
+            ("Thu, 27 Aug 2026 12:20:00 EST ", 32, 1_787_851_200),
+        ];
+        assert_eq!(cases.len(), 5);
+        for (prefix, depth, expected) in cases {
+            let raw = format!("{prefix}{}{}", "(".repeat(depth), ")".repeat(depth));
+            assert_eq!(
+                http_date_epoch_secs(&raw).expect("nested trailing comment"),
+                expected,
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn http_date_adjacent_malformed_boundaries() {
+        let refused = [
+            "27 Aug 1202x 16:20:00 GMT",
+            "27 Aug 262143 16:20:00 GMT",
+            "30 Feb 12000 00:00:00 GMT",
+            "Thu, 27 Aug 2026 16:20:61 GMT",
+            "Thu, 27 Aug 2026 16:20:-1 GMT",
+            "Thu, 27 Aug 2026 16:20:00 +2360",
+            "Thu, 27 Aug 2026 16:20:00 -2400",
+            "Thu, 27 Aug 2026 16:20:00 +050",
+            "Thu, 27 Aug 2026 16:20:00 j (c)",
+            "Thu, 27 Aug 2026 16:20:00 GMT (c)\t",
+            "Thu, 27 Aug 2026 16:20:00 GMT (c) x",
+            "Thu, 27 Aug 2026 16:20:00 GMT )(",
+            "Thu, 27 Aug 2026 16:20:00 GMT (a\\)",
+            "Thu, 27 Aug 2026 16:20:00 GMT ((a)",
+            "Thu, 27 Aug 2026 16:20:00 GMT (c) \\(d)",
+            "Thu, 27 Aug 2026 16:20:00 GMT (c)\t ",
+        ];
+        assert_eq!(refused.len(), 16);
+        for raw in refused {
+            assert!(http_date_epoch_secs(raw).is_err(), "{raw:?} must refuse");
+        }
+    }
+
+    #[test]
+    fn freshness_expires_ordinary_lifetime() {
+        let lifetime = freshness_lifetime_secs(
+            &meta(
+                &[],
+                None,
+                Some("Thu, 27 Aug 2026 16:20:00 GMT"),
+                Some("Thu, 27 Aug 2026 17:20:00 GMT"),
+            ),
+            0,
+            RECEIVED,
+        )
+        .expect("ordinary Expires lifetime");
+        assert_eq!(lifetime, 3600);
+    }
+
+    #[test]
+    fn freshness_wide_expires_with_date_refuses_at_consumer_guard() {
+        let err = freshness_lifetime_secs(
+            &meta(
+                &[],
+                None,
+                Some("Thu, 27 Aug 2026 16:20:00 GMT"),
+                Some("27 Aug 12026 16:20:00 GMT"),
+            ),
+            0,
+            RECEIVED,
+        )
+        .expect_err("wide Expires cannot become an installed lifetime");
+        assert_eq!(
+            err.to_string(),
+            "fetched_at + cache lifetime overflows the timestamp range"
+        );
+    }
+
+    #[test]
+    fn freshness_wide_expires_without_date_refuses_at_consumer_guard() {
+        let err = freshness_lifetime_secs(
+            &meta(&[], None, None, Some("27 Aug 12026 16:20:00 GMT")),
+            0,
+            RECEIVED,
+        )
+        .expect_err("receipt date still enforces the normal timestamp range");
+        assert_eq!(
+            err.to_string(),
+            "fetched_at + cache lifetime overflows the timestamp range"
+        );
+    }
+
+    #[test]
+    fn freshness_malformed_present_date_refuses_despite_max_age() {
+        let err = freshness_lifetime_secs(
+            &meta(&["max-age=3600"], None, Some("malformed date"), None),
+            0,
+            RECEIVED,
+        )
+        .expect_err("present Date cannot be ignored");
+        assert_eq!(
+            err.to_string(),
+            "HTTP date \"malformed date\" is not RFC 2822/IMF-fixdate"
+        );
+    }
 
     #[test]
     fn lifetime_age_date_corrected() {

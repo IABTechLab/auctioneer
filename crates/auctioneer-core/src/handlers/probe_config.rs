@@ -69,10 +69,6 @@ pub(super) enum ConfigClaim<Cached> {
 /// A resolution owns a real slot; cancellation releases it and wakes waiters.
 pub(super) struct ConfigWorkPermit(Option<AuxPermit>);
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for ConfigWorkPermit {
     fn drop(&mut self) {
         let waiters = {
@@ -154,10 +150,6 @@ impl<Cached> Future for ClaimConfigWork<Cached> {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl<Cached> Drop for ClaimConfigWork<Cached> {
     fn drop(&mut self) {
         self.unregister(&mut state());

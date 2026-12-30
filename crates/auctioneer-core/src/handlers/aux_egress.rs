@@ -214,10 +214,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for TrackedStream {
         fn drop(&mut self) {
             self.drops.fetch_add(1, Ordering::Relaxed);
@@ -242,10 +238,6 @@ mod tests {
     fn unpolled_wrappers_release_the_request_and_borrowed_handler_without_running_them() {
         struct CapturedOwner<'a>(&'a Cell<usize>);
 
-        #[expect(
-            clippy::missing_trait_methods,
-            reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-        )]
         impl Drop for CapturedOwner<'_> {
             fn drop(&mut self) {
                 self.0.set(self.0.get().saturating_add(1));

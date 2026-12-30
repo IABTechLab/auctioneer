@@ -218,13 +218,12 @@ mod tests {
         ext.get("errors")
             .and_then(|errs| errs.get("prebid"))
             .and_then(serde_json::Value::as_array)
-            .map(|entries| {
+            .map_or_default(|entries| {
                 entries
                     .iter()
                     .filter_map(|entry| entry.get("code").and_then(serde_json::Value::as_i64))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// Every `ext.errors.<bidder>` code for one bidder, in order.
@@ -232,20 +231,19 @@ mod tests {
         ext.get("errors")
             .and_then(|errs| errs.get(bidder))
             .and_then(serde_json::Value::as_array)
-            .map(|entries| {
+            .map_or_default(|entries| {
                 entries
                     .iter()
                     .filter_map(|entry| entry.get("code").and_then(serde_json::Value::as_i64))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// Every `seatnonbid` statuscode reported for one bidder.
     fn seatnonbid_statuscodes(ext: &serde_json::Value, bidder: &str) -> Vec<i64> {
         ext.pointer("/prebid/seatnonbid")
             .and_then(serde_json::Value::as_array)
-            .map(|seats| {
+            .map_or_default(|seats| {
                 seats
                     .iter()
                     .filter(|seat| {
@@ -256,7 +254,6 @@ mod tests {
                     .filter_map(|row| row.get("statuscode").and_then(serde_json::Value::as_i64))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// The auction-wide code-12 entry follows the auction clock and

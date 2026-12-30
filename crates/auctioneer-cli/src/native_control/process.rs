@@ -108,10 +108,6 @@ struct TaskState {
     failed: AtomicBool,
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for TaskState {
     fn drop(&mut self) {
         self.abort.abort();
@@ -438,10 +434,6 @@ impl fmt::Debug for ManagedProcess {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for ProcessState {
     fn drop(&mut self) {
         if !self.cleaned.load(Ordering::Acquire) {
@@ -1163,10 +1155,6 @@ mod tests {
     #[tokio::test]
     async fn supervisor_owns_abandoned_async_work_until_its_abort_and_join_fence() {
         struct Witness(Arc<AtomicBool>);
-        #[expect(
-            clippy::missing_trait_methods,
-            reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-        )]
         impl Drop for Witness {
             fn drop(&mut self) {
                 self.0.store(true, Ordering::Release);

@@ -1543,10 +1543,6 @@ UserExt.eids ObjectArray Id 3 - Eid
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _cleanup = fs::remove_dir_all(&self.dir);

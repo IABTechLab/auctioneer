@@ -585,7 +585,7 @@ mod tests {
             .lines()
             .filter(|line| line.split_whitespace().next() == Some("rust"))
             .collect();
-        assert_eq!(rust_entries, ["rust 1.98.1"], "reviewed Rust pin required");
+        assert_eq!(rust_entries, ["rust 1.100.1"], "reviewed Rust pin required");
         let mut command = Command::new("rustc");
         command.env_clear().current_dir(workspace.root()).arg("-vV");
         for name in [
@@ -604,8 +604,8 @@ mod tests {
         require_success(&output, "finite fixture compiler identity");
         let identity = from_utf8(&output.stdout).unwrap();
         for (field, expected) in [
-            ("release", "1.98.1"),
-            ("commit-hash", "48a229ceaefd4985c50990b14116b6d856af0985"),
+            ("release", "1.100.1"),
+            ("commit-hash", "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"),
         ] {
             let values: Vec<_> = identity
                 .lines()
@@ -675,7 +675,7 @@ mod tests {
         let context_storage = identity_digest(b"finite context and setup storage", &[&fixture]);
         let root_lock: [u8; 32] = sha2::Sha256::digest(&reviewed_lock).into();
         let root_lock_matches = hex::encode(root_lock)
-            == "0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad";
+            == "5eebc5c11f84b0885f83e222956d084930f6c442c532dc1c3545edf00b5634c2";
         let [
             metadata_source,
             validator_source,

@@ -40,10 +40,6 @@ mod alloc_track {
 
     struct Reset;
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Reset {
         fn drop(&mut self) {
             ACTIVE.with(|cell| cell.set(None));

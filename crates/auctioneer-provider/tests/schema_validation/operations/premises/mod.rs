@@ -1081,7 +1081,7 @@ pub(in crate::schema_validation) fn check_current_build(
 }
 
 fn check_reviewed_rust_release(release: &str) -> Result<(), Refusal> {
-    if release == "1.98.1" {
+    if release == "1.100.1" {
         Ok(())
     } else {
         Err(Refusal::Identity)
@@ -1099,21 +1099,21 @@ pub(in crate::schema_validation) fn validate_dependencies(
     let reviewed = [
         (
             "serde",
-            "1.0.229",
-            "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+            "1.0.230",
+            "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
             &["alloc", "default", "derive", "rc", "serde_derive", "std"][..],
         ),
         (
             "serde_core",
-            "1.0.229",
-            "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+            "1.0.230",
+            "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
             // Workspace metadata includes Axum's default serde_core dependency.
             &["alloc", "default", "rc", "result", "std"][..],
         ),
         (
             "serde_json",
-            "1.0.150",
-            "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
+            "1.0.157",
+            "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
             &["default", "float_roundtrip", "raw_value", "std"][..],
         ),
         (
@@ -1170,7 +1170,7 @@ pub(in crate::schema_validation) fn validate_helper_runtime_dependencies(
     runtime: &RegistryProjection,
     scalar_and_uuid: &RegistryProjection,
 ) -> Result<Qualification, Refusal> {
-    if runtime.packages.len() != 7 {
+    if runtime.packages.len() != 6 {
         return Err(Refusal::RegistryCoverage);
     }
     if runtime.lock_sha256 != scalar_and_uuid.lock_sha256 {
@@ -1192,21 +1192,15 @@ pub(in crate::schema_validation) fn validate_helper_runtime_dependencies(
     for (name, version, checksum, features) in [
         (
             "jsonschema",
-            "0.62.0",
-            "4c5400a8dc340fa3ed743068cf8f3c1719f4f71e1260115dffc64da6bf339135",
+            "0.66.1",
+            "4c61a58bdc092eb91bc2b8753f82109b0a317b892cc74da6e56141375da9326b",
             &["macros"][..],
         ),
         (
             "jsonschema-value",
-            "0.62.0",
-            "fcb55c1402635417a02ce0a53e890ce191cf5b276fc1ec92284fc544d257d127",
+            "0.66.1",
+            "2a339befdd8d68a7f4c4d0a68cd31daf31808a292395a9a48d193c7cd02fa066",
             &["default", "macros", "serde_json"][..],
-        ),
-        (
-            "num-cmp",
-            "0.1.0",
-            "63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa",
-            &[][..],
         ),
         (
             "num-traits",
@@ -1497,6 +1491,8 @@ pub(in crate::schema_validation) mod tests {
         DeclarationHistory, ScalarContract, SearchHistory, SourceHistories,
     };
     use crate::schema_validation::work::{ScalarSourceDisposition, scalar_source_dispositions};
+    use jsonschema::__private::types::is_integer_draft4;
+    use serde_json::json;
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::PathBuf;
 
@@ -1850,7 +1846,6 @@ pub(in crate::schema_validation) mod tests {
         for name in [
             "jsonschema",
             "jsonschema-value",
-            "num-cmp",
             "num-traits",
             "outref",
             "serde_json",
@@ -1879,6 +1874,41 @@ pub(in crate::schema_validation) mod tests {
                 expected: Err(Refusal::RegistryCoverage),
             });
         }
+        let extra_comparator =
+            context
+                .dependencies
+                .helper_runtime_registry(context.manifest)
+                .map_err(|_error| Refusal::CurrentContext)
+                .and_then(|mut extra| {
+                    if extra.packages.contains_key("num-cmp") {
+                        return Err(Refusal::CurrentContext);
+                    }
+                    if extra.packages.insert(
+                    "num-cmp".to_owned(),
+                    RegistryPackage {
+                        package_id: "fake_old_num_cmp_id".to_owned(),
+                        version: "0.1.0".to_owned(),
+                        source: "registry+https://github.com/rust-lang/crates.io-index".to_owned(),
+                        checksum: "63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa"
+                            .to_owned(),
+                        features: BTreeSet::new(),
+                    },
+                ).is_some() {
+                    return Err(Refusal::CurrentContext);
+                }
+                    current_probe(
+                        Binding {
+                            helper_runtime: &extra,
+                            ..context
+                        },
+                        |_packet| Ok(()),
+                    )
+                });
+        controls.push(CurrentPremiseControl {
+            name: "actual typed binding refuses extra old helper runtime: num-cmp".into(),
+            actual: extra_comparator,
+            expected: Err(Refusal::RegistryCoverage),
+        });
         let changed_lock = context
             .dependencies
             .helper_runtime_registry(context.manifest)
@@ -3170,20 +3200,20 @@ pub(in crate::schema_validation) mod tests {
         let rows = [
             (
                 "serde",
-                "1.0.229",
-                "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+                "1.0.230",
+                "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
                 &["alloc", "default", "derive", "rc", "serde_derive", "std"][..],
             ),
             (
                 "serde_core",
-                "1.0.229",
-                "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+                "1.0.230",
+                "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
                 &["alloc", "default", "rc", "result", "std"][..],
             ),
             (
                 "serde_json",
-                "1.0.150",
-                "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
+                "1.0.157",
+                "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
                 &["default", "float_roundtrip", "raw_value", "std"][..],
             ),
             (
@@ -3242,21 +3272,15 @@ pub(in crate::schema_validation) mod tests {
         for (name, version, checksum, features) in [
             (
                 "jsonschema",
-                "0.62.0",
-                "4c5400a8dc340fa3ed743068cf8f3c1719f4f71e1260115dffc64da6bf339135",
+                "0.66.1",
+                "4c61a58bdc092eb91bc2b8753f82109b0a317b892cc74da6e56141375da9326b",
                 &["macros"][..],
             ),
             (
                 "jsonschema-value",
-                "0.62.0",
-                "fcb55c1402635417a02ce0a53e890ce191cf5b276fc1ec92284fc544d257d127",
+                "0.66.1",
+                "2a339befdd8d68a7f4c4d0a68cd31daf31808a292395a9a48d193c7cd02fa066",
                 &["default", "macros", "serde_json"][..],
-            ),
-            (
-                "num-cmp",
-                "0.1.0",
-                "63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa",
-                &[][..],
             ),
             (
                 "num-traits",
@@ -3295,19 +3319,13 @@ pub(in crate::schema_validation) mod tests {
     fn helper_runtime_identity_covers_numeric_and_uuid_transitive_packages() {
         let runtime = helper_runtime_fixture();
         let scalar = registry_fixture();
-        assert_eq!(runtime.packages.len(), 7);
+        assert_eq!(runtime.packages.len(), 6);
         assert_eq!(
             super::validate_helper_runtime_dependencies(&runtime, &scalar),
             Ok(Qualification::Unqualified)
         );
         let mut feature_removals = 0_usize;
-        for name in [
-            "jsonschema",
-            "jsonschema-value",
-            "num-cmp",
-            "num-traits",
-            "outref",
-        ] {
+        for name in ["jsonschema", "jsonschema-value", "num-traits", "outref"] {
             let mut missing = helper_runtime_fixture();
             assert!(missing.packages.remove(name).is_some());
             assert_eq!(
@@ -3372,6 +3390,38 @@ pub(in crate::schema_validation) mod tests {
     }
 
     #[test]
+    fn helper_runtime_identity_refuses_previous_comparator_as_extra_package() {
+        let scalar = registry_fixture();
+        let mut runtime = helper_runtime_fixture();
+        assert_eq!(
+            super::validate_helper_runtime_dependencies(&runtime, &scalar),
+            Ok(Qualification::Unqualified)
+        );
+        assert!(!runtime.packages.contains_key("num-cmp"));
+        assert!(
+            runtime
+                .packages
+                .insert(
+                    "num-cmp".to_owned(),
+                    RegistryPackage {
+                        package_id: "old_comparator_id".to_owned(),
+                        version: "0.1.0".to_owned(),
+                        source: "registry+https://github.com/rust-lang/crates.io-index".to_owned(),
+                        checksum:
+                            "63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa"
+                                .to_owned(),
+                        features: BTreeSet::new(),
+                    },
+                )
+                .is_none()
+        );
+        assert_eq!(
+            super::validate_helper_runtime_dependencies(&runtime, &scalar),
+            Err(Refusal::RegistryCoverage)
+        );
+    }
+
+    #[test]
     fn helper_runtime_identity_joins_the_same_lock_and_shared_packages() {
         let scalar = registry_fixture();
         let mut lock = helper_runtime_fixture();
@@ -3392,6 +3442,295 @@ pub(in crate::schema_validation) mod tests {
                 super::validate_helper_runtime_dependencies(&changed, &scalar),
                 Err(Refusal::Identity)
             );
+        }
+    }
+
+    fn numeric_literal_verdicts(number: &serde_json::Number) -> [[bool; 5]; 2] {
+        use jsonschema::__private::numeric;
+        [
+            [
+                numeric::ge(number, 0_u64),
+                numeric::gt(number, 0_u64),
+                numeric::le(number, 0_u64),
+                numeric::lt(number, 0_u64),
+                numeric::eq(number, 0_u64),
+            ],
+            [
+                numeric::ge(number, 1_u64),
+                numeric::gt(number, 1_u64),
+                numeric::le(number, 1_u64),
+                numeric::lt(number, 1_u64),
+                numeric::eq(number, 1_u64),
+            ],
+        ]
+    }
+
+    #[test]
+    fn numeric_runtime_unsigned_zero_one_and_exact_integer_boundaries() {
+        for (value, expected) in [
+            (
+                json!(0_u64),
+                [
+                    [true, false, true, false, true],
+                    [false, false, true, true, false],
+                ],
+            ),
+            (
+                json!(1_u64),
+                [
+                    [true, true, false, false, false],
+                    [true, false, true, false, true],
+                ],
+            ),
+            (
+                json!(2_u64),
+                [
+                    [true, true, false, false, false],
+                    [true, true, false, false, false],
+                ],
+            ),
+            (
+                json!(0x0020_0000_0000_0001_u64),
+                [
+                    [true, true, false, false, false],
+                    [true, true, false, false, false],
+                ],
+            ),
+            (
+                json!(u64::MAX),
+                [
+                    [true, true, false, false, false],
+                    [true, true, false, false, false],
+                ],
+            ),
+        ] {
+            let number = value.as_number().unwrap();
+            assert!(number.as_u64().is_some());
+            assert!(!number.is_f64());
+            assert_eq!(numeric_literal_verdicts(number), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn numeric_runtime_negative_integers_use_signed_widening() {
+        for value in [
+            json!(-1_i64),
+            json!(i64::MIN),
+            json!(-0x0020_0000_0000_0001_i64),
+        ] {
+            let number = value.as_number().unwrap();
+            assert!(number.as_u64().is_none());
+            assert!(number.as_i64().is_some());
+            assert!(!number.is_f64());
+            assert_eq!(
+                numeric_literal_verdicts(number),
+                [
+                    [false, false, true, true, false],
+                    [false, false, true, true, false]
+                ],
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn numeric_runtime_float_zero_fraction_and_adjacent_one_reversal() {
+        for (value, expected) in [
+            (
+                json!(-0.0_f64),
+                [
+                    [true, false, true, false, true],
+                    [false, false, true, true, false],
+                ],
+            ),
+            (
+                json!(-0.5_f64),
+                [
+                    [false, false, true, true, false],
+                    [false, false, true, true, false],
+                ],
+            ),
+            (
+                json!(f64::from_bits(1)),
+                [
+                    [true, true, false, false, false],
+                    [false, false, true, true, false],
+                ],
+            ),
+            (
+                json!(-f64::from_bits(1)),
+                [
+                    [false, false, true, true, false],
+                    [false, false, true, true, false],
+                ],
+            ),
+            (
+                json!(0.5_f64),
+                [
+                    [true, true, false, false, false],
+                    [false, false, true, true, false],
+                ],
+            ),
+            (
+                json!(1.0_f64),
+                [
+                    [true, true, false, false, false],
+                    [true, false, true, false, true],
+                ],
+            ),
+            (
+                json!(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+                [
+                    [true, true, false, false, false],
+                    [false, false, true, true, false],
+                ],
+            ),
+            (
+                json!(f64::from_bits(0x3ff0_0000_0000_0001)),
+                [
+                    [true, true, false, false, false],
+                    [true, true, false, false, false],
+                ],
+            ),
+            (
+                json!(1.5_f64),
+                [
+                    [true, true, false, false, false],
+                    [true, true, false, false, false],
+                ],
+            ),
+        ] {
+            let number = value.as_number().unwrap();
+            assert!(number.is_f64());
+            assert!(number.as_u64().is_none());
+            assert!(number.as_i64().is_none());
+            assert_eq!(numeric_literal_verdicts(number), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn numeric_runtime_large_floats_keep_the_literal_on_the_exact_side() {
+        for (value, expected) in [
+            (
+                json!(f64::from_bits(0x4340_0000_0000_0000)),
+                [
+                    [true, true, false, false, false],
+                    [true, true, false, false, false],
+                ],
+            ),
+            (
+                json!(-f64::from_bits(0x4340_0000_0000_0000)),
+                [
+                    [false, false, true, true, false],
+                    [false, false, true, true, false],
+                ],
+            ),
+            (
+                json!(f64::from_bits(0x43e0_0000_0000_0000)),
+                [
+                    [true, true, false, false, false],
+                    [true, true, false, false, false],
+                ],
+            ),
+            (
+                json!(-f64::from_bits(0x43e0_0000_0000_0000)),
+                [
+                    [false, false, true, true, false],
+                    [false, false, true, true, false],
+                ],
+            ),
+            (
+                json!(f64::from_bits(0x43f0_0000_0000_0000)),
+                [
+                    [true, true, false, false, false],
+                    [true, true, false, false, false],
+                ],
+            ),
+            (
+                json!(-f64::from_bits(0x43f0_0000_0000_0000)),
+                [
+                    [false, false, true, true, false],
+                    [false, false, true, true, false],
+                ],
+            ),
+            (
+                json!(f64::MAX),
+                [
+                    [true, true, false, false, false],
+                    [true, true, false, false, false],
+                ],
+            ),
+            (
+                json!(-f64::MAX),
+                [
+                    [false, false, true, true, false],
+                    [false, false, true, true, false],
+                ],
+            ),
+        ] {
+            let number = value.as_number().unwrap();
+            assert!(number.is_f64());
+            assert!(number.as_u64().is_none());
+            assert!(number.as_i64().is_none());
+            assert_eq!(numeric_literal_verdicts(number), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn numeric_runtime_draft4_integer_early_return_keeps_the_borrowed_number() {
+        for (value, text) in [
+            (json!(0_u64), "0"),
+            (json!(1_u64), "1"),
+            (json!(u64::MAX), "18446744073709551615"),
+            (json!(i64::MIN), "-9223372036854775808"),
+        ] {
+            let number = value.as_number().unwrap();
+            assert!(!number.is_f64());
+            assert_eq!(number.to_string(), text);
+            assert!(is_integer_draft4(number));
+            assert_eq!(number.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn numeric_runtime_draft4_non_exponent_owned_formatting_returns_false() {
+        for (value, text) in [
+            (json!(0.0_f64), "0.0"),
+            (json!(-0.0_f64), "-0.0"),
+            (json!(1.0_f64), "1.0"),
+            (json!(1.5_f64), "1.5"),
+        ] {
+            let number = value.as_number().unwrap();
+            assert!(number.is_f64());
+            assert_eq!(number.to_string(), text);
+            assert!(!is_integer_draft4(number));
+            assert_eq!(number.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn numeric_runtime_draft4_exponent_formatting_keeps_both_return_routes() {
+        for (value, text, expected) in [
+            (json!(1e30_f64), "1e+30", true),
+            (json!(-1e30_f64), "-1e+30", true),
+            (json!(1e-30_f64), "1e-30", false),
+            (json!(-1e-30_f64), "-1e-30", false),
+            (
+                json!(f64::from_bits(0x43df_ffff_ffff_ffff)),
+                "9.223372036854775e+18",
+                false,
+            ),
+            (
+                json!(f64::from_bits(0x43e0_0000_0000_0000)),
+                "9.223372036854776e+18",
+                true,
+            ),
+        ] {
+            let number = value.as_number().unwrap();
+            assert!(number.is_f64());
+            assert_eq!(number.to_string(), text);
+            assert_eq!(is_integer_draft4(number), expected);
+            assert_eq!(number.to_string(), text);
         }
     }
 
@@ -3774,8 +4113,18 @@ pub(in crate::schema_validation) mod tests {
 
     #[test]
     fn reviewed_std_premises_reject_a_different_compiler_release() {
-        assert_eq!(super::check_reviewed_rust_release("1.98.1"), Ok(()));
-        for release in ["", "1.98.0", "1.98.2", "1.99.0", "1.98.1-nightly"] {
+        assert_eq!(super::check_reviewed_rust_release("1.100.1"), Ok(()));
+        for release in [
+            "",
+            "1.98.0",
+            "1.98.1",
+            "1.98.2",
+            "1.99.0",
+            "1.98.1-nightly",
+            "1.100.0",
+            "1.100.2",
+            "1.100.1-nightly",
+        ] {
             assert_eq!(
                 super::check_reviewed_rust_release(release),
                 Err(Refusal::Identity)

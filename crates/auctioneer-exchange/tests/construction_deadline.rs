@@ -36,10 +36,6 @@ mod body_allocations {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Tracking {
         fn drop(&mut self) {
             ACTIVE.with(|active| active.set(false));

@@ -1,5 +1,7 @@
 # compiled output
 bin/
+# The CLI private build binary is Rust source.
+!/crates/auctioneer-cli/src/bin/
 pkg/
 target/
 # Cloudflare's local packager outputs, not application source.
@@ -21,6 +23,7 @@ crates/auctioneer-config-data/data/.gvl_refresh.*/
 
 # Fastly's local CLI synchronization lock, not deployment configuration.
 /.fastly.toml.edgezero-lock
+/crates/auctioneer-adapter-fastly/.fastly.toml.edgezero-lock
 
 # env
 .env

@@ -246,7 +246,7 @@ where
     let mut rows = Vec::new();
     while Instant::now() < end {
         supervisor.check_active().await?;
-        let next = counter.fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+        let next = counter.try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
             value
                 .checked_add(1)
                 .filter(|next| *next <= options.max_requests)

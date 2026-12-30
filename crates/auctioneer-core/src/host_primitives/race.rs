@@ -72,10 +72,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for PendingWithDropFlag {
         fn drop(&mut self) {
             *self.0.lock().expect("uncontended") = true;

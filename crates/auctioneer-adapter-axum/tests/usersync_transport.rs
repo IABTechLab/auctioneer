@@ -294,10 +294,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Server {
         fn drop(&mut self) {
             let mut cleanup_errors = Vec::new();

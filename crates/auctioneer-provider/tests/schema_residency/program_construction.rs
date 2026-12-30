@@ -356,7 +356,7 @@ fn require_selection(pattern: &str, config: &Config, sources: &Sources<'_>) -> R
     if sources.features != &expected {
         return Err(Refusal::Features);
     }
-    if sources.rust_release != "1.98.1" {
+    if sources.rust_release != "1.100.1" {
         return Err(Refusal::Source("Rust collection paths"));
     }
     Ok(())
@@ -1336,7 +1336,7 @@ mod tests {
             let sources = Sources {
                 workspace: unread,
                 syntax: unread,
-                rust_release: "1.98.1",
+                rust_release: "1.100.1",
                 features: &missing,
             };
             assert_eq!(
@@ -1361,7 +1361,7 @@ mod tests {
             let sources = Sources {
                 workspace: unread,
                 syntax: unread,
-                rust_release: "1.98.1",
+                rust_release: "1.100.1",
                 features: &changed,
             };
             assert_eq!(
@@ -1403,7 +1403,7 @@ mod tests {
         let sources = || Sources {
             workspace: unread,
             syntax: unread,
-            rust_release: "1.98.1",
+            rust_release: "1.100.1",
             features: &enabled,
         };
         for changed in [
@@ -1468,7 +1468,7 @@ mod tests {
         let sources = || Sources {
             workspace: unread,
             syntax: unread,
-            rust_release: "1.98.1",
+            rust_release: "1.100.1",
             features: &enabled,
         };
         let mut changed = original.clone();
@@ -1634,7 +1634,7 @@ mod tests {
                 sources: Sources {
                     workspace: &workspace,
                     syntax: &syntax,
-                    rust_release: "1.98.1",
+                    rust_release: "1.100.1",
                     features: &enabled,
                 },
             })
@@ -1719,7 +1719,7 @@ mod tests {
                     sources: Sources {
                         workspace: path,
                         syntax: path,
-                        rust_release: "1.98.1",
+                        rust_release: "1.100.1",
                         features: &enabled
                     },
                 })
@@ -1738,7 +1738,7 @@ mod tests {
                 sources: Sources {
                     workspace: path,
                     syntax: path,
-                    rust_release: "1.98.1",
+                    rust_release: "1.100.1",
                     features: &enabled
                 },
             })
@@ -1806,7 +1806,7 @@ mod tests {
             sources: Sources {
                 workspace: path,
                 syntax: path,
-                rust_release: "1.98.1",
+                rust_release: "1.100.1",
                 features: &enabled,
             },
         };
@@ -1832,7 +1832,7 @@ mod tests {
             sources: Sources {
                 workspace: path,
                 syntax: path,
-                rust_release: "1.98.1",
+                rust_release: "1.100.1",
                 features: &missing_feature,
             },
         };
@@ -1865,7 +1865,7 @@ mod tests {
             Sources {
                 workspace: &workspace,
                 syntax: &syntax,
-                rust_release: "1.98.1",
+                rust_release: "1.100.1",
                 features: &enabled,
             },
         )
@@ -1882,6 +1882,38 @@ mod tests {
     }
 
     #[test]
+    fn reviewed_rust_release_boundaries_refuse_before_source_io() {
+        let config = config();
+        let enabled = features();
+        let unread = Path::new("/fake-unread-source");
+        let sources = Sources {
+            workspace: unread,
+            syntax: unread,
+            rust_release: "1.100.1",
+            features: &enabled,
+        };
+        assert_eq!(require_selection("^[0-9]+$", &config, &sources), Ok(()));
+        for release in [
+            "",
+            "unqualified",
+            "1.98.1",
+            "1.100.0",
+            "1.100.2",
+            "1.100.1-nightly",
+        ] {
+            let changed = Sources {
+                rust_release: release,
+                ..sources
+            };
+            assert_eq!(
+                require_selection("^[0-9]+$", &config, &changed),
+                Err(Refusal::Source("Rust collection paths")),
+                "{release:?}",
+            );
+        }
+    }
+
+    #[test]
     fn source_recipe_rejects_unknown_scope_features_release_and_unverified_source() {
         let config = config();
         let enabled = features();
@@ -1889,7 +1921,7 @@ mod tests {
         let sources = || Sources {
             workspace: path,
             syntax: path,
-            rust_release: "1.98.1",
+            rust_release: "1.100.1",
             features: &enabled,
         };
         assert_eq!(
@@ -1920,7 +1952,7 @@ mod tests {
         let unverified_sources = Sources {
             workspace: path,
             syntax: path,
-            rust_release: "1.98.1",
+            rust_release: "1.100.1",
             features: &enabled,
         };
         assert_eq!(

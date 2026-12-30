@@ -5,6 +5,7 @@ use super::validation::{
     BidderConfigurationError, CompiledPolicyError, PolicyValidationError, validate_compiled_policy,
 };
 use edgezero_core::app_config::{AppConfigMeta, AppConfigRoot, SecretField};
+use edgezero_core::config_diagnostics::ApprovedDiagnostic;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::borrow::Cow;
 use std::ops::{Deref, DerefMut};
@@ -52,8 +53,8 @@ impl Validate for SdkAuctioneerAppConfig {
         )
         .map_err(|error| {
             let errors = validation_error(&error, &self.0);
-            // The SDK extractor retains only the field path. Report the safe
-            // application-owned reason here, before that redaction, for operators.
+            // The SDK extractor redacts unregistered validation diagnostics.
+            // Report the safe application-owned reason here for operators.
             log::error!("operator configuration validation failed: {errors}");
             errors
         })
@@ -118,6 +119,10 @@ impl ValidateArgs<'_> for SdkAuctioneerAppConfig {
 }
 
 impl AppConfigMeta for SdkAuctioneerAppConfig {
+    fn validation_diagnostics() -> &'static [ApprovedDiagnostic] {
+        &[]
+    }
+
     fn secret_fields() -> Vec<SecretField> {
         // The original root's derive had neither secret annotations nor nested
         // metadata. Credentials retain bidder-owned reference binding instead.
@@ -269,6 +274,7 @@ mod tests {
             align_of::<AuctioneerAppConfig>()
         );
         assert!(SdkAuctioneerAppConfig::secret_fields().is_empty());
+        assert!(SdkAuctioneerAppConfig::validation_diagnostics().is_empty());
     }
 
     #[test]

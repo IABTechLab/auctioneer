@@ -2645,8 +2645,8 @@ mod tests {
                             alignment: 1,
                         })
                     || self.ip_archive_sha256
-                        != "289bb7ff13dd10460bfe67b27bd888ed3b4b36da3f8f4793d449c56a708d32c5"
-                    || self.ip_capture_tree != "64605fe852296f7443b8208e25e536d922aeb869"
+                        != "d43667fd561b124dc9ec6ae8f4a295e57720db909eaa09ecc0a3e53eeb45e9b2"
+                    || self.ip_capture_tree != "5470585deb7c5dfe9b5a062d8e07ad632e10e787"
                     || self.reviewed_root_lock == [0; 32]
                     || !self.root_lock_matches_capture
                 {
@@ -2717,8 +2717,8 @@ mod tests {
                     bytes: 18,
                     alignment: 1,
                 },
-                ip_archive_sha256: "289bb7ff13dd10460bfe67b27bd888ed3b4b36da3f8f4793d449c56a708d32c5",
-                ip_capture_tree: "64605fe852296f7443b8208e25e536d922aeb869",
+                ip_archive_sha256: "d43667fd561b124dc9ec6ae8f4a295e57720db909eaa09ecc0a3e53eeb45e9b2",
+                ip_capture_tree: "5470585deb7c5dfe9b5a062d8e07ad632e10e787",
                 reviewed_root_lock: id::ROOT_LOCK,
                 root_lock_matches_capture: id::ROOT_LOCK_MATCHES_CAPTURE,
                 execution: SimulatedExecutionFacts {

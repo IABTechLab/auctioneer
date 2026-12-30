@@ -75,7 +75,7 @@ exit 71
     }
 
     fn manifest() -> Value {
-        from_str(include_str!("../../../fastly.toml")).expect("local Fastly manifest parses")
+        from_str(include_str!("../fastly.toml")).expect("local Fastly manifest parses")
     }
 
     #[test]

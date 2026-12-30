@@ -349,12 +349,11 @@ mod tests {
         let codes: Vec<u64> = ext
             .pointer("/warnings/prebid")
             .and_then(serde_json::Value::as_array)
-            .map(|rows| {
+            .map_or_default(|rows| {
                 rows.iter()
                     .filter_map(|row| row.get("code").and_then(serde_json::Value::as_u64))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         assert!(
             codes.contains(&WARNING_GVL_VERSION_UNAVAILABLE),
             "the response must carry the 10018 warning; ext {ext}",

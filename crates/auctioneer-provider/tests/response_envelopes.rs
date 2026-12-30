@@ -9,7 +9,7 @@ mod tests {
         Bidder as _, BidderError, BidderErrorKind, BidderHttpResponse, DebugBodyEligibility,
         META_BYTES_CAPACITY, OutboundRequestMeta, OutboundRequestMetaBuilder,
     };
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     const FAKE_DECODE_EXHAUSTED: &str = "bidder response exceeded the decode budget";
 
@@ -213,6 +213,108 @@ mod tests {
             4,
             FAKE_DECODE_EXHAUSTED,
         );
+    }
+
+    #[test]
+    fn fake_all_four_source_captures_keep_reserved_key_refusals_and_marker_text_data() {
+        let marker = "$serde_json::private::RawValue";
+        for later in [false, true] {
+            for position in ["root extension", "root other", "seat other", "candidate"] {
+                let mut members = serde_json::Map::new();
+                if later {
+                    members.insert("!first".into(), json!(0_i32));
+                }
+                members.insert(marker.into(), json!("fictional data"));
+                let hidden = Value::Object(members);
+                let document = match position {
+                    "root extension" => json!({"id":"fake_response", "ext":hidden}),
+                    "root other" => json!({"id":"fake_response", "fake_other":hidden}),
+                    "seat other" => {
+                        json!({"id":"fake_response", "seatbid":[{"bid":[], "fake_other":hidden}]})
+                    }
+                    _ => json!({"id":"fake_response", "seatbid":[{"bid":[
+                        {"id":"fake_good", "impid":"fake_imp", "price":1_i32},
+                        {"id":"fake_bad", "impid":"fake_imp", "price":1_i32, "ext":{"fake_unknown":hidden}}
+                    ]}]}),
+                };
+                let plain = serde_json::to_string(&document).unwrap();
+                if later {
+                    assert!(plain.find("!first").unwrap() < plain.find(marker).unwrap());
+                }
+                // Exact escaped member spelling is a lexical control unavailable in Value.
+                let escaped = plain.replace(marker, "$serde_json::private::RawVal\\u0075e");
+                assert_ne!(plain, escaped);
+                for body in [plain, escaped] {
+                    assert_fake_parse_error(
+                        &fake_response(body.as_bytes(), 512)
+                            .parse_bid_candidates()
+                            .unwrap_err(),
+                        4,
+                        FAKE_DECODE_EXHAUSTED,
+                    );
+                }
+                let ordinary = match position {
+                    "root extension" => json!({"id":"fake_response", "ext":{"fake_text":marker}}),
+                    "root other" => json!({"id":"fake_response", "fake_other":marker}),
+                    "seat other" => {
+                        json!({"id":"fake_response", "seatbid":[{"bid":[], "fake_other":marker}]})
+                    }
+                    _ => json!({"id":"fake_response", "seatbid":[{"bid":[
+                        {"id":marker, "impid":"fake_imp", "price":1_i32}
+                    ]}]}),
+                };
+                let bytes = serde_json::to_vec(&ordinary).unwrap();
+                let (parsed, errors) = fake_response(&bytes, 512).parse_bid_candidates().unwrap();
+                assert!(errors.is_empty());
+                assert_eq!(serde_json::to_value(parsed).unwrap()["id"], "fake_response");
+            }
+        }
+    }
+
+    #[test]
+    fn fake_direct_reserved_root_and_seat_names_are_structural() {
+        let marker = "$serde_json::private::RawValue";
+        for document in [
+            json!({"id":"fake_response", marker: "fictional data"}),
+            json!({"id":"fake_response", "seatbid":[{"bid":[], marker: "fictional data"}]}),
+        ] {
+            let plain = serde_json::to_string(&document).unwrap();
+            let escaped = plain.replace(marker, "$serde_json::private::RawVal\\u0075e");
+            assert_ne!(plain, escaped);
+            for body in [plain, escaped] {
+                assert_fake_parse_error(
+                    &fake_response(body.as_bytes(), 256)
+                        .parse_bid_candidates()
+                        .unwrap_err(),
+                    4,
+                    FAKE_DECODE_EXHAUSTED,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fake_source_captures_keep_malformed_utf8_and_trailing_input_syntax_fatal() {
+        let before =
+            serde_json::to_vec(&json!({"id":"fake_response", "ext":{"fake_text":"valid"}}))
+                .unwrap();
+        fake_response(&before, 256).parse_bid_candidates().unwrap();
+        let mut malformed = before.clone();
+        assert_eq!(malformed.pop(), Some(b'}'));
+        let mut utf8 = before.clone();
+        let offset = utf8.windows(5).position(|bytes| bytes == b"valid").unwrap();
+        utf8[offset] = 0xff;
+        let mut trailing = before;
+        trailing.extend_from_slice(b" false");
+        for bytes in [malformed, utf8, trailing] {
+            assert_fake_parse_error(
+                &fake_response(&bytes, 256)
+                    .parse_bid_candidates()
+                    .unwrap_err(),
+                14,
+                "invalid bidder response",
+            );
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

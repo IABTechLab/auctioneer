@@ -9,7 +9,7 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::format_ident;
 use referencing::{write_escaped_str, Draft, Registry, Uri, VocabularySet};
 
-use crate::codegen::emit::ValueEmitter;
+use crate::codegen::{emit::ValueEmitter, EvaluatedBound};
 
 /// `Deref`/`DerefMut` to `CompileContext` for a scope guard holding `ctx: &mut CompileContext`.
 macro_rules! impl_scope_guard {
@@ -218,6 +218,8 @@ pub(crate) struct CodegenConfig {
     pub(crate) runtime_crate_alias: Option<TokenStream>,
     pub(crate) validate_formats: Option<bool>,
     pub(crate) custom_formats: HashMap<String, TokenStream>,
+    /// Formats registered with `number(...)`, which read numbers.
+    pub(crate) custom_number_formats: HashMap<String, TokenStream>,
     pub(crate) custom_keywords: HashMap<String, TokenStream>,
     pub(crate) content_media_types: HashMap<String, TokenStream>,
     pub(crate) content_encodings: HashMap<String, (TokenStream, TokenStream)>,
@@ -257,6 +259,10 @@ pub(crate) struct CompileContext<'cfg, E: ValueEmitter> {
     pub(crate) key_eval_fns: FnTable,
     /// Per-subschema `unevaluatedItems` checks: is a given array index evaluated?
     pub(crate) item_eval_fns: FnTable,
+    /// What the `unevaluatedProperties` check of each `$ref` target can report as evaluated.
+    pub(crate) key_evaluated_bounds: HashMap<String, EvaluatedBound>,
+    /// What the `unevaluatedItems` check of each `$ref` target can report as evaluated.
+    pub(crate) item_evaluated_bounds: HashMap<String, EvaluatedBound>,
     /// Applicator branches emitted once as paired validity and error-collection helpers.
     pub(crate) branch_helpers: Vec<(TokenStream, TokenStream)>,
     /// Index into `branch_helpers`, keyed by the helper's code.
@@ -286,6 +292,8 @@ pub(crate) struct CompileContext<'cfg, E: ValueEmitter> {
     pub(crate) uses_recursive_ref: bool,
     pub(crate) uses_dynamic_ref: bool,
     pub(crate) uses_ref_cycle: bool,
+    /// How many `unevaluated*` calls to `$ref` targets keep their results.
+    pub(crate) kept_evaluation_calls: usize,
     /// `$ref` targets in cycles one validation can take through the same instance more than once.
     pub(crate) revisited_ref_targets: HashSet<String>,
     /// For each target location, the target whose code first compiled it; `None` when the root's
@@ -338,6 +346,11 @@ fn undeclared_vocabulary(config: &CodegenConfig, vocabularies: &VocabularySet) -
 }
 
 impl<'cfg, E: ValueEmitter> CompileContext<'cfg, E> {
+    /// Whether the generated code keeps any results for the run.
+    pub(crate) fn uses_ref_memo(&self) -> bool {
+        self.keeps_ref_results() || self.kept_evaluation_calls > 0
+    }
+
     /// Whether the generated code keeps the results of `$ref` cycles for the run.
     pub(crate) fn keeps_ref_results(&self) -> bool {
         match self.ref_results_key {
@@ -359,6 +372,8 @@ impl<'cfg, E: ValueEmitter> CompileContext<'cfg, E> {
             is_valid_fns: FnTable::new("validate_ref"),
             key_eval_fns: FnTable::new("eval_ref"),
             item_eval_fns: FnTable::new("eval_items_ref"),
+            key_evaluated_bounds: HashMap::new(),
+            item_evaluated_bounds: HashMap::new(),
             branch_helpers: Vec::new(),
             branch_helper_ids: HashMap::new(),
             array_errors_helpers: IndexMap::new(),
@@ -379,6 +394,7 @@ impl<'cfg, E: ValueEmitter> CompileContext<'cfg, E> {
             uses_recursive_ref: false,
             uses_dynamic_ref: false,
             uses_ref_cycle: false,
+            kept_evaluation_calls: 0,
             revisited_ref_targets: HashSet::new(),
             compiled_within: HashMap::new(),
             reentered_targets: HashSet::new(),

@@ -220,8 +220,7 @@ mod tests {
         let status = u16::try_from(mock["status"].as_u64().unwrap()).unwrap();
         let bytes = mock
             .get("body")
-            .map(|body| serde_json::to_vec(body).unwrap())
-            .unwrap_or_default();
+            .map_or_default(|body| serde_json::to_vec(body).unwrap());
         let decoded = TheTradeDeskBidder.make_bids(
             request,
             call.meta(),

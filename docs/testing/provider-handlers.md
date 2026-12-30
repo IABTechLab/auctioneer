@@ -40,11 +40,13 @@ The SDK archive tests are ordinary Rust unit tests, including in workspace
 explicit `EDGEZERO_SDK_ROOT`, or discover the dependency checkout through locked,
 offline Cargo metadata. A missing or invalid root fails rather than skips.
 The checkout must come from the official
-[IABTechLab/edgezero `v1.0.0` release](https://github.com/IABTechLab/edgezero/tree/cfcbfd2f41934176bef8f1c48b5a91a927a42e28)
-at exactly `cfcbfd2f41934176bef8f1c48b5a91a927a42e28`, with lock source
-`git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28`. Follow the
+[IABTechLab/edgezero `v1.1.0` release](https://github.com/IABTechLab/edgezero/tree/bdda74c12e2a17390cf5104536a5643d769d6bf9)
+at exactly `bdda74c12e2a17390cf5104536a5643d769d6bf9`, with lock source
+`git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#bdda74c12e2a17390cf5104536a5643d769d6bf9`. Follow the
 [fresh-checkout bootstrap](development.md#fresh-checkout) before offline runs;
 an empty cache cannot fetch a Git revision in offline mode.
+The [release target amendment](../superpowers/specs/2026-12-23-edgezero110-target-amendment.md)
+records this SDK selection and preserves the existing validation gates.
 Historical evidence retains the SDK revision it actually exercised; this
 dependency update does not requalify those captures for a new executable.
 CI restores the Cargo cache and toolchain, fetches with `--locked`, installs
@@ -249,6 +251,13 @@ feature and all fixture environment variables.
 
 ### Spin Handoff
 
+The current root application manifest explicitly sets
+`[adapters.spin.adapter].cloud = true`, preserving the hosted config target
+previously inferred from its deploy command. An isolated hosted manifest must
+retain that explicit selector. `--local` selects SQLite for local controls;
+its success does not establish hosted readback.
+
+
 The application `edgezero.toml` selects **release**, but committed `spin.toml`
 points to `../../target/wasm32-wasip2/wasm-release/...`. Setting
 `CARGO_TARGET_DIR` does not repair that path/profile mismatch.
@@ -273,6 +282,12 @@ committed Spin manifest is not evidence that a dedicated hosted KV binding exist
 Never change the committed manifest or silently use its repository-local WASM.
 
 ### Fastly Managed Release
+
+Direct vendor packaging uses the adapter's Other frontend with the native Rust
+Cargo helper in the existing CLI package. See [packaging and manual migration](development.md#fastly-packaging-and-manual-migration)
+for frontend checks, annotation differences, the nested package path and manual
+operator/file-backed secret migration. This direct build is separate from the
+managed precompiled path below; its annotated output cannot replace receipt WASM.
 
 A standalone WASM, `pkg/` file or successful `auctioneer-cli build` is insufficient.
 Use the pinned SDK's **existing** build-app-cli and
@@ -426,8 +441,9 @@ Spin's static manifest source. Cloudflare's build chain also needs its Worker
 shim/package tooling in the isolated adapter tree; a Rust WASM check alone is
 not a deployable Worker. Its committed commands are `wrangler build/deploy --cwd
 crates/auctioneer-adapter-cloudflare`; Spin's are `spin deploy --from
-crates/auctioneer-adapter-spin`; Fastly's root manifest has `fastly compute build/deploy`
-from the workspace root. These paths must resolve to the isolated
+crates/auctioneer-adapter-spin`; Fastly's canonical manifest is
+`crates/auctioneer-adapter-fastly/fastly.toml`, with direct vendor commands using
+`--dir crates/auctioneer-adapter-fastly` from the workspace root. These paths must resolve to the isolated
 staging tree through the selected manifest, never to committed runtime endpoints
 or a stale target. Managed SDK dispatch, not direct Fastly upload, owns deployment.
 

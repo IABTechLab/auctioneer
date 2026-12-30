@@ -63,7 +63,7 @@ impl AdmissionGate {
     #[must_use]
     pub fn try_acquire(self: &Arc<Self>) -> Option<AdmissionPermit> {
         self.in_use
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 // `current` never exceeds `capacity`, so the successor
                 // cannot overflow a `u32` — but stay saturating rather
                 // than trust that invariant with arithmetic.
@@ -93,10 +93,6 @@ pub struct AdmissionPermit {
     gate: Arc<AdmissionGate>,
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for AdmissionPermit {
     fn drop(&mut self) {
         // One permit == one successful increment, so this never
@@ -405,10 +401,6 @@ impl WavePermit {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for WavePermit {
     fn drop(&mut self) {
         self.gate.release_held(self.weight);
@@ -517,10 +509,6 @@ impl Future for StreamAcquire<'_> {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for StreamAcquire<'_> {
     fn drop(&mut self) {
         let Some(id) = self.id else {

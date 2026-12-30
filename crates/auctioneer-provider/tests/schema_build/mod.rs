@@ -315,7 +315,7 @@ pub enum RawVerdict {
     Schema { valid: bool },
 }
 
-pub fn manifest(root_manifest: &Value) -> Result<String, String> {
+fn verify_patch_declarations(root_manifest: &Value) -> Result<(), String> {
     let declared_patches = root_manifest
         .get("patch")
         .and_then(|patch| patch.get("crates-io"))
@@ -343,27 +343,45 @@ pub fn manifest(root_manifest: &Value) -> Result<String, String> {
     if declared_patches.len() != 2 {
         return Err("unreviewed compiler patch".into());
     }
+    Ok(())
+}
+
+pub fn manifest(root_manifest: &Value) -> Result<String, String> {
+    verify_patch_declarations(root_manifest)?;
     let vendor = schema_vendor::verify(&root())?;
     let engine = schema_regex_vendor::verify(&root()).map_err(|error| error.to_string())?;
-    let compiler_path = vendor
-        .canonical_root()
-        .to_str()
-        .ok_or("non UTF-8 compiler path")?;
+    manifest_at(
+        root_manifest,
+        vendor.canonical_root(),
+        &engine.canonical_root,
+    )
+}
+
+// Pure assembly only. Canonical callers supply verified roots; the functional
+// control below supplies the two fixed active workspace paths under test.
+fn manifest_at(
+    root_manifest: &Value,
+    compiler_path: &Path,
+    engine_path: &Path,
+) -> Result<String, String> {
+    verify_patch_declarations(root_manifest)?;
     let mut compiler = toml::Table::new();
-    compiler.insert("path".into(), Value::String(compiler_path.into()));
-    let mut patches = toml::Table::new();
-    patches.insert("jsonschema-macros-core".into(), Value::Table(compiler));
-    let mut declaration = toml::Table::new();
-    declaration.insert(
+    compiler.insert(
         "path".into(),
         Value::String(
-            engine
-                .canonical_root
+            compiler_path
                 .to_str()
-                .ok_or("non UTF-8 engine path")?
+                .ok_or("non UTF-8 compiler path")?
                 .into(),
         ),
     );
+    let mut declaration = toml::Table::new();
+    declaration.insert(
+        "path".into(),
+        Value::String(engine_path.to_str().ok_or("non UTF-8 engine path")?.into()),
+    );
+    let mut patches = toml::Table::new();
+    patches.insert("jsonschema-macros-core".into(), Value::Table(compiler));
     patches.insert("regex-automata".into(), Value::Table(declaration));
     let mut patch = toml::Table::new();
     patch.insert("crates-io".into(), Value::Table(patches));
@@ -464,7 +482,7 @@ pub fn verify_lock(child: &str, workspace: &str) -> Result<(), String> {
             own = own.checked_add(1).ok_or("package overflow")?;
             continue;
         }
-        if identity == ("jsonschema-macros-core".into(), "0.62.0".into(), None, None)
+        if identity == ("jsonschema-macros-core".into(), "0.66.1".into(), None, None)
             && reviewed.contains(&identity)
         {
             compiler = true;
@@ -515,7 +533,7 @@ pub fn verify_compiler_metadata(bytes: &[u8], vendor: &Path) -> Result<(), Strin
     });
     let package = matching.next().ok_or("missing patched compiler")?;
     if matching.next().is_some()
-        || package.get("version").and_then(Json::as_str) != Some("0.62.0")
+        || package.get("version").and_then(Json::as_str) != Some("0.66.1")
         || !package.get("source").is_some_and(Json::is_null)
         || package.get("manifest_path").and_then(Json::as_str) != vendor.join("Cargo.toml").to_str()
     {
@@ -1145,6 +1163,743 @@ pub fn workload_data_for(
     Ok(result)
 }
 
+fn control_cases(output: &[u8], expected: &[&str]) -> Result<Json, String> {
+    if expected.is_empty()
+        || expected.iter().any(|name| name.is_empty())
+        || expected.iter().collect::<BTreeSet<_>>().len() != expected.len()
+    {
+        return Err("invalid functional case roster".into());
+    }
+    let document: Json =
+        serde_json::from_slice(output).map_err(|error| format!("functional result: {error}"))?;
+    let object = document.as_object().ok_or("invalid functional result")?;
+    if object.len() != 1 {
+        return Err("unexpected functional result fields".into());
+    }
+    let cases = object
+        .get("cases")
+        .and_then(Json::as_array)
+        .ok_or("missing functional cases")?;
+    if cases.len() != expected.len()
+        || cases
+            .iter()
+            .zip(expected)
+            .any(|(actual, required)| actual.as_str() != Some(*required))
+    {
+        return Err("functional dispatch mismatch".into());
+    }
+    Ok(document)
+}
+
+fn control_features(node: &Json) -> Result<BTreeSet<String>, String> {
+    let rows = node
+        .get("features")
+        .and_then(Json::as_array)
+        .ok_or("missing functional features")?;
+    let features: BTreeSet<_> = rows
+        .iter()
+        .map(|row| {
+            row.as_str()
+                .map(str::to_owned)
+                .ok_or("invalid functional feature")
+        })
+        .collect::<Result<_, _>>()?;
+    if features.len() != rows.len() {
+        return Err("duplicate functional feature".into());
+    }
+    Ok(features)
+}
+
+fn verify_control_root(
+    package: &Json,
+    node: &Json,
+    parent_packages: &[Json],
+    child_packages: &[Json],
+) -> Result<(), String> {
+    let deps = package["dependencies"]
+        .as_array()
+        .ok_or("missing functional dependencies")?;
+    let names: BTreeSet<_> = deps.iter().filter_map(|dep| dep["name"].as_str()).collect();
+    if deps.len() != 5
+        || names
+            != BTreeSet::from([
+                "jsonschema",
+                "regex",
+                "regex-automata",
+                "serde_json",
+                "uuid-simd",
+            ])
+    {
+        return Err("unexpected functional root dependencies".into());
+    }
+    let owner = parent_packages
+        .iter()
+        .find(|row| row["name"] == env!("CARGO_PKG_NAME"))
+        .ok_or("missing functional source owner")?;
+    let owning = owner["dependencies"]
+        .as_array()
+        .ok_or("missing functional owning declarations")?;
+    let edges = node["deps"]
+        .as_array()
+        .ok_or("missing functional root edges")?;
+    if edges.len() != 5 {
+        return Err("unexpected functional root edges".into());
+    }
+    for declaration in deps {
+        if declaration["kind"] != Json::Null
+            || declaration["target"] != Json::Null
+            || declaration["rename"] != Json::Null
+            || declaration["optional"] != false
+        {
+            return Err("changed functional root declaration".into());
+        }
+        let matched = owning.iter().any(|original| {
+            ["name", "req", "source", "registry", "uses_default_features"].iter().all(|key| declaration[*key] == original[*key])
+            && matches!((control_features(declaration), control_features(original)), (Ok(actual), Ok(expected)) if actual == expected)
+        });
+        if !matched {
+            return Err("changed functional root requirement or features".into());
+        }
+        let name = declaration["name"]
+            .as_str()
+            .ok_or("missing functional declaration name")?;
+        let matching = edges
+            .iter()
+            .filter(|edge| edge["name"].as_str() == Some(name.replace('-', "_").as_str()))
+            .collect::<Vec<_>>();
+        if matching.len() != 1
+            || matching[0]["dep_kinds"] != serde_json::json!([{"kind":null,"target":null}])
+        {
+            return Err("changed functional root edge".into());
+        }
+        let selected = child_packages
+            .iter()
+            .filter(|candidate| candidate["id"] == matching[0]["pkg"] && candidate["name"] == name)
+            .count();
+        if selected != 1 {
+            return Err("functional root edge selects wrong package".into());
+        }
+    }
+    Ok(())
+}
+
+fn verify_control_graph(parent: &Json, child: &Json) -> Result<(), String> {
+    let parent_packages = parent["packages"]
+        .as_array()
+        .ok_or("missing parent packages")?;
+    let child_packages = child["packages"]
+        .as_array()
+        .ok_or("missing child packages")?;
+    let parent_nodes = parent["resolve"]["nodes"]
+        .as_array()
+        .ok_or("missing parent nodes")?;
+    let child_nodes = child["resolve"]["nodes"]
+        .as_array()
+        .ok_or("missing child nodes")?;
+    let mut seen = BTreeSet::new();
+    for package in child_packages {
+        let id = package["id"].as_str().ok_or("missing child package id")?;
+        if !seen.insert(id) {
+            return Err("duplicate child metadata package".into());
+        }
+        let node = child_nodes
+            .iter()
+            .filter(|node| node["id"] == id)
+            .collect::<Vec<_>>();
+        if node.len() != 1 {
+            return Err("missing or duplicate child feature node".into());
+        }
+        let features = control_features(node[0])?;
+        if package["name"] == PACKAGE {
+            if !features.is_empty() {
+                return Err("unexpected functional root features".into());
+            }
+            verify_control_root(package, node[0], parent_packages, child_packages)?;
+            continue;
+        }
+        let original_packages = parent_packages
+            .iter()
+            .filter(|row| row["id"] == id)
+            .collect::<Vec<_>>();
+        let original_nodes = parent_nodes
+            .iter()
+            .filter(|row| row["id"] == id)
+            .collect::<Vec<_>>();
+        if original_packages.len() != 1 || original_nodes.len() != 1 {
+            return Err("foreign functional package".into());
+        }
+        let original = original_packages[0];
+        for key in ["name", "version", "source", "manifest_path", "dependencies"] {
+            if package[key] != original[key] {
+                return Err(format!("changed functional package {key}"));
+            }
+        }
+        let root_features = control_features(original_nodes[0])?;
+        if !features.is_subset(&root_features)
+            || (package["name"] == "jsonschema-macros-core" && features != root_features)
+        {
+            return Err("unreviewed functional feature projection".into());
+        }
+        let edges = node[0]["deps"].as_array().ok_or("missing child edges")?;
+        let original_edges = original_nodes[0]["deps"]
+            .as_array()
+            .ok_or("missing parent edges")?;
+        for edge in edges {
+            let Some(original_edge) = original_edges
+                .iter()
+                .find(|row| row["name"] == edge["name"] && row["pkg"] == edge["pkg"])
+            else {
+                return Err("foreign functional dependency edge".into());
+            };
+            let kinds = edge["dep_kinds"]
+                .as_array()
+                .ok_or("missing child edge kinds")?;
+            let original_kinds = original_edge["dep_kinds"]
+                .as_array()
+                .ok_or("missing parent edge kinds")?;
+            if kinds.iter().any(|kind| !original_kinds.contains(kind)) {
+                return Err("changed functional edge kind".into());
+            }
+        }
+    }
+    if child_nodes.len() != child_packages.len() {
+        return Err("unexpected functional feature population".into());
+    }
+    Ok(())
+}
+
+fn read_control_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let info = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+    if info.file_type().is_symlink() {
+        return Err("symlinked functional source".into());
+    }
+    if !info.is_file() {
+        return Err("nonregular functional source".into());
+    }
+    if info.len() > limit {
+        return Err("functional file limit".into());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(|error| error.to_string())?
+        .take(
+            limit
+                .checked_add(1)
+                .ok_or("functional read limit overflow")?,
+        )
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if u64::try_from(bytes.len()).map_err(|error| error.to_string())? > limit {
+        return Err("functional file limit".into());
+    }
+    if u64::try_from(bytes.len()).map_err(|error| error.to_string())? != info.len() {
+        return Err("functional file changed while reading".into());
+    }
+    Ok(bytes)
+}
+
+#[expect(
+    clippy::filetype_is_file,
+    reason = "functional inputs admit regular files only; devices and other special files must be refused"
+)]
+fn control_input_files(
+    directory: &Path,
+    rows: &mut BTreeMap<PathBuf, Vec<u8>>,
+) -> Result<(), String> {
+    for found in fs::read_dir(directory).map_err(|error| error.to_string())? {
+        let entry = found.map_err(|error| error.to_string())?;
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_symlink() {
+            return Err("symlinked functional source".into());
+        }
+        if kind.is_dir() {
+            control_input_files(&entry.path(), rows)?;
+        } else if kind.is_file() {
+            let bytes = read_control_file(
+                &entry.path(),
+                u64::try_from(MAX_SOURCE_BYTES).map_err(|error| error.to_string())?,
+            )?;
+            let total = rows
+                .values()
+                .try_fold(bytes.len(), |total, member| total.checked_add(member.len()))
+                .ok_or("functional source size overflow")?;
+            if u64::try_from(total).map_err(|error| error.to_string())? > MAX_STREAM_LOG_BYTES {
+                return Err("functional source inventory limit".into());
+            }
+            rows.insert(entry.path(), bytes);
+        } else {
+            return Err("nonregular functional source".into());
+        }
+    }
+    Ok(())
+}
+
+fn control_inputs(workspace: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
+    let mut rows = BTreeMap::new();
+    for name in ["Cargo.toml", "Cargo.lock", ".tool-versions"] {
+        rows.insert(
+            workspace.join(name),
+            if name == ".tool-versions" {
+                read_control_file(&workspace.join(name), 16 << 10)?
+            } else {
+                read_control_file(
+                    &workspace.join(name),
+                    u64::try_from(MAX_SOURCE_BYTES).map_err(|error| error.to_string())?,
+                )?
+            },
+        );
+    }
+    control_input_files(&workspace.join("vendor/jsonschema-macros-core"), &mut rows)?;
+    Ok(rows)
+}
+
+fn control_compiler_identity(tools: &str, verbose: &str) -> Result<(String, String), String> {
+    let pin = compiler_layout::verify_compiler_pin(tools, verbose)?;
+    let (_, host) = compiler_layout::build_target("native", verbose)?;
+    Ok((pin, host.to_owned()))
+}
+
+fn control_cargo(directory: &Path, compiler: &Path, target_dir: &Path) -> Result<Command, String> {
+    let mut command = cargo(directory);
+    compiler_layout::sanitize(&mut command, compiler, target_dir);
+    // Empty wrapper variables override configured wrappers; removing inherited
+    // variables alone would allow config-file wrappers to remain active.
+    command.env("CARGO_BUILD_RUSTC", compiler);
+    for name in [
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "CARGO_BUILD_RUSTC_WRAPPER",
+        "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+    ] {
+        command.env(name, "");
+    }
+    verify_control_command(&command, compiler, target_dir)?;
+    Ok(command)
+}
+
+fn verify_control_command(
+    command: &Command,
+    compiler: &Path,
+    target_dir: &Path,
+) -> Result<(), String> {
+    use std::ffi::OsStr;
+    let environment: BTreeMap<_, _> = command.get_envs().collect();
+    if !compiler.is_absolute()
+        || !target_dir.is_absolute()
+        || command.get_program() != OsStr::new(env!("CARGO"))
+        || ["RUSTC", "CARGO_BUILD_RUSTC"]
+            .iter()
+            .any(|name| environment.get(OsStr::new(name)) != Some(&Some(compiler.as_os_str())))
+        || environment.get(OsStr::new("CARGO_TARGET_DIR")) != Some(&Some(target_dir.as_os_str()))
+        || [
+            "CARGO_ENCODED_RUSTFLAGS",
+            "RUSTC_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER",
+            "CARGO_BUILD_RUSTC_WRAPPER",
+            "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+        ]
+        .iter()
+        .any(|name| environment.get(OsStr::new(name)) != Some(&Some(OsStr::new(""))))
+        || ["RUSTFLAGS", "RUSTC_BOOTSTRAP"]
+            .iter()
+            .any(|name| environment.get(OsStr::new(name)) != Some(&None))
+    {
+        return Err("functional compiler command identity mismatch".into());
+    }
+    Ok(())
+}
+
+fn recheck_control_compiler(
+    compiler: &Path,
+    verbose: &str,
+    digest: &str,
+    target_dir: &Path,
+) -> Result<(), String> {
+    let bytes = read_control_file(compiler, MAX_ARTIFACT_BYTES)?;
+    let mut command = Command::new(compiler);
+    compiler_layout::sanitize(&mut command, compiler, target_dir);
+    let current = successful(command.arg("-vV"), Duration::from_secs(10))?;
+    if hex::encode(Sha256::digest(bytes)) != digest || current.stdout != verbose.as_bytes() {
+        return Err("functional Rust compiler changed".into());
+    }
+    Ok(())
+}
+
+fn bounded_control_text(text: &str) -> Result<(), String> {
+    if text.len() > MAX_SOURCE_BYTES {
+        return Err("generated source limit".into());
+    }
+    Ok(())
+}
+
+fn control_artifact(path: &Path, host: &str) -> Result<(Vec<u8>, String), String> {
+    use object::Object as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    let info = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+    if !info.is_file()
+        || info.permissions().mode() & 0o111 == 0
+        || path.canonicalize().map_err(|error| error.to_string())? != path
+    {
+        return Err("unexpected functional executable".into());
+    }
+    if info.len() == 0 || info.len() > MAX_ARTIFACT_BYTES {
+        return Err("artifact size limit".into());
+    }
+    let bytes = read_control_file(path, MAX_ARTIFACT_BYTES)?;
+    if u64::try_from(bytes.len()).map_err(|error| error.to_string())? != info.len() {
+        return Err("functional artifact changed while reading".into());
+    }
+    let file = object::File::parse(bytes.as_slice()).map_err(|error| error.to_string())?;
+    let architecture = if host.starts_with("aarch64-") {
+        object::Architecture::Aarch64
+    } else if host.starts_with("x86_64-") {
+        object::Architecture::X86_64
+    } else {
+        return Err("unsupported functional host".into());
+    };
+    let format = if host.contains("-apple-") {
+        object::BinaryFormat::MachO
+    } else if host.contains("-linux-") {
+        object::BinaryFormat::Elf
+    } else {
+        return Err("unsupported functional host format".into());
+    };
+    if file.architecture() != architecture
+        || file.format() != format
+        || !file.is_64()
+        || !file.is_little_endian()
+        || !matches!(
+            file.kind(),
+            object::ObjectKind::Executable | object::ObjectKind::Dynamic
+        )
+    {
+        return Err("functional artifact host mismatch".into());
+    }
+    let digest = hex::encode(Sha256::digest(&bytes));
+    Ok((bytes, digest))
+}
+
+fn control_source(mut expanded: syn::File, probe: syn::ItemFn) -> Result<String, String> {
+    use syn::visit_mut::{self, VisitMut as _};
+    struct Errors(bool);
+    impl visit_mut::VisitMut for Errors {
+        fn visit_macro_mut(&mut self, i: &mut syn::Macro) {
+            if i.path
+                .segments
+                .last()
+                .is_some_and(|part| part.ident == "compile_error")
+            {
+                self.0 = true;
+            }
+            visit_mut::visit_macro_mut(self, i);
+        }
+    }
+    let mut errors = Errors(false);
+    errors.visit_file_mut(&mut expanded);
+    if errors.0 {
+        return Err("functional expansion refused".into());
+    }
+    let mut modules = expanded.items.iter_mut().filter_map(|item| {
+        let syn::Item::Mod(module) = item else {
+            return None;
+        };
+        module
+            .content
+            .as_ref()
+            .is_some_and(|(_, items)| {
+                items.iter().any(
+                    |member| matches!(member, syn::Item::Struct(definition) if definition.ident == "__SearchCache"),
+                )
+            })
+            .then_some(module)
+    });
+    let module = modules.next().ok_or("missing generated cache module")?;
+    if modules.next().is_some() {
+        return Err("duplicate generated cache module".into());
+    }
+    let name = module.ident.clone();
+    if probe.sig.ident != "run_control" || !probe.sig.inputs.is_empty() {
+        return Err("unexpected functional probe".into());
+    }
+    module
+        .content
+        .as_mut()
+        .ok_or("missing inline cache module")?
+        .1
+        .push(syn::Item::Fn(probe));
+    let main: syn::Item = syn::parse_quote! {
+        fn main() {
+            let cases = #name::run_control();
+            println!("{}", serde_json::json!({"cases": cases}));
+        }
+    };
+    if expanded
+        .items
+        .iter()
+        .any(|item| matches!(item, syn::Item::Fn(function) if function.sig.ident == "main"))
+    {
+        return Err("duplicate functional main".into());
+    }
+    expanded.items.push(main);
+    let generated = quote!(#expanded).to_string();
+    bounded_control_text(&generated)?;
+    Ok(generated)
+}
+
+#[expect(
+    clippy::create_dir,
+    reason = "a newly owned temporary workspace requires exclusive src creation; an existing directory must fail"
+)]
+fn prepare_control_workspace(
+    inputs: &BTreeMap<PathBuf, Vec<u8>>,
+    workspace: &Path,
+    compiler: &Path,
+    engine: &Path,
+    generated: &str,
+    held_lock: &str,
+) -> Result<TempDir, String> {
+    let root_manifest = str::from_utf8(
+        inputs
+            .get(&workspace.join("Cargo.toml"))
+            .ok_or("missing functional root manifest")?,
+    )
+    .map_err(|error| error.to_string())?;
+    let original: Value = toml::from_str(root_manifest).map_err(|error| error.to_string())?;
+    let document = manifest_at(&original, compiler, engine)?;
+    bounded_control_text(&document)?;
+    let temporary_root = env::temp_dir()
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let directory = tempfile::tempdir_in(temporary_root).map_err(|error| error.to_string())?;
+    fs::create_dir(directory.path().join("src")).map_err(|error| error.to_string())?;
+    for (name, bytes) in [
+        ("Cargo.toml", document.as_bytes()),
+        ("src/main.rs", generated.as_bytes()),
+    ] {
+        use std::io::Write as _;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(directory.path().join(name))
+            .map_err(|error| error.to_string())?;
+        file.write_all(bytes).map_err(|error| error.to_string())?;
+    }
+    fs::write(directory.path().join("Cargo.lock"), held_lock.as_bytes())
+        .map_err(|error| error.to_string())?;
+    Ok(directory)
+}
+
+fn control_metadata(
+    directory: &Path,
+    workspace: &Path,
+    compiler: &Path,
+    engine: &Path,
+    rustc: &Path,
+    target_dir: &Path,
+    held_lock: &str,
+) -> Result<(Json, Vec<u8>), String> {
+    let parent_output = successful(
+        control_cargo(workspace, rustc, target_dir)?.args([
+            "metadata",
+            "--locked",
+            "--offline",
+            "--format-version",
+            "1",
+        ]),
+        Duration::from_secs(60),
+    )?;
+    let parent: Json =
+        serde_json::from_slice(&parent_output.stdout).map_err(|error| error.to_string())?;
+    verify_compiler_metadata(
+        &serde_json::to_vec(&parent).map_err(|error| error.to_string())?,
+        compiler,
+    )?;
+    successful(
+        control_cargo(directory, rustc, target_dir)?.args([
+            "metadata",
+            "--offline",
+            "--format-version",
+            "1",
+        ]),
+        Duration::from_secs(60),
+    )?;
+    let metadata = successful(
+        control_cargo(directory, rustc, target_dir)?.args([
+            "metadata",
+            "--locked",
+            "--offline",
+            "--format-version",
+            "1",
+        ]),
+        Duration::from_secs(60),
+    )?;
+    verify_compiler_metadata(&metadata.stdout, compiler)?;
+    schema_regex_vendor::verify_metadata(&metadata.stdout, engine)?;
+    let lock_limit = u64::try_from(MAX_SOURCE_BYTES).map_err(|error| error.to_string())?;
+    let child_lock_bytes = read_control_file(&directory.join("Cargo.lock"), lock_limit)?;
+    let child_lock = str::from_utf8(&child_lock_bytes).map_err(|error| error.to_string())?;
+    verify_lock(child_lock, held_lock)?;
+    let child: Json =
+        serde_json::from_slice(&metadata.stdout).map_err(|error| error.to_string())?;
+    verify_control_graph(&parent, &child)?;
+    Ok((child, child_lock_bytes))
+}
+
+fn build_control(directory: &Path, rustc: &Path, target_dir: &Path) -> Result<PathBuf, String> {
+    let build = run(
+        control_cargo(directory, rustc, target_dir)?
+            .args([
+                "build",
+                "--locked",
+                "--offline",
+                "-j",
+                "2",
+                "--release",
+                "--bin",
+                PACKAGE,
+                "--message-format=json",
+                "--target-dir",
+            ])
+            .arg(target_dir),
+        BUILD_TIMEOUT,
+    )
+    .map_err(|error| format!("functional build: {error:?}"))?;
+    if !build.status.success() {
+        let mut diagnostics = String::new();
+        for line in build
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            if let Ok(message) = serde_json::from_slice::<Json>(line)
+                && let Some(rendered) = message["message"]["rendered"].as_str()
+            {
+                diagnostics.push_str(rendered);
+            }
+        }
+        return Err(format!(
+            "functional build failed: {diagnostics}{}",
+            String::from_utf8_lossy(&build.stderr)
+        ));
+    }
+    let native = target_dir.join("release").join(PACKAGE);
+    let mut artifacts = 0_usize;
+    for line in build
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        let message: Json = serde_json::from_slice(line).map_err(|error| error.to_string())?;
+        if message["reason"] == "compiler-artifact" && message["target"]["name"] == PACKAGE {
+            if message["target"]["kind"] != serde_json::json!(["bin"])
+                || message["target"]["src_path"].as_str() != directory.join("src/main.rs").to_str()
+                || message["executable"].as_str() != native.to_str()
+                || message["profile"]["test"] != false
+            {
+                return Err(format!(
+                    "unexpected functional build artifact: {message}; expected source={:?}, executable={native:?}",
+                    directory.join("src/main.rs")
+                ));
+            }
+            artifacts = artifacts
+                .checked_add(1)
+                .ok_or("functional artifact count overflow")?;
+        }
+    }
+    if artifacts != 1 {
+        return Err("missing functional build artifact".into());
+    }
+    Ok(native)
+}
+
+/// Execute actual generated support as a bounded functional test. This does not
+/// construct a canonical source descriptor, Catalog or qualification receipt.
+pub(super) fn execute_generated_control(
+    expanded: syn::File,
+    probe: syn::ItemFn,
+    expected: &[&str],
+) -> Result<Json, String> {
+    let generated = control_source(expanded, probe)?;
+    // Validate the roster before any child/workspace mutation as well as after execution.
+    control_cases(
+        &serde_json::to_vec(&serde_json::json!({"cases": expected}))
+            .map_err(|error| error.to_string())?,
+        expected,
+    )?;
+    let workspace = root().canonicalize().map_err(|error| error.to_string())?;
+    let compiler = workspace.join("vendor/jsonschema-macros-core");
+    let engine = schema_regex_vendor::verify(&workspace).map_err(|error| error.to_string())?;
+    if compiler.canonicalize().map_err(|error| error.to_string())? != compiler {
+        return Err("unexpected active compiler path".into());
+    }
+    let inputs = control_inputs(&workspace)?;
+    let (rustc, compiler_verbose) = selected::probe_compiler()?;
+    let tool_versions = str::from_utf8(
+        inputs
+            .get(&workspace.join(".tool-versions"))
+            .ok_or("missing functional Rust pin")?,
+    )
+    .map_err(|error| error.to_string())?;
+    let (compiler_pin, host) = control_compiler_identity(tool_versions, &compiler_verbose)?;
+    let compiler_sha256 = hex::encode(Sha256::digest(read_control_file(
+        &rustc,
+        MAX_ARTIFACT_BYTES,
+    )?));
+    let target_dir = workspace.join("target/schema-compiler-probe/explicit");
+    let lease = acquire_lease(&target_dir)?;
+    let held_lock = str::from_utf8(
+        inputs
+            .get(&workspace.join("Cargo.lock"))
+            .ok_or("missing functional held lock")?,
+    )
+    .map_err(|error| error.to_string())?;
+    let directory = prepare_control_workspace(
+        &inputs,
+        &workspace,
+        &compiler,
+        &engine.canonical_root,
+        &generated,
+        held_lock,
+    )?;
+    let (child, child_lock_bytes) = control_metadata(
+        directory.path(),
+        &workspace,
+        &compiler,
+        &engine.canonical_root,
+        &rustc,
+        &target_dir,
+        held_lock,
+    )?;
+    let child_lock = str::from_utf8(&child_lock_bytes).map_err(|error| error.to_string())?;
+    let lock_limit = u64::try_from(MAX_SOURCE_BYTES).map_err(|error| error.to_string())?;
+    if control_inputs(&workspace)? != inputs {
+        return Err("functional inputs changed during setup".into());
+    }
+    recheck_control_compiler(&rustc, &compiler_verbose, &compiler_sha256, &target_dir)?;
+    let native = build_control(directory.path(), &rustc, &target_dir)?;
+    let (_, artifact_sha256) = control_artifact(&native, &host)?;
+    let output = successful(&mut Command::new(&native), Duration::from_secs(10))?;
+    let result = control_cases(&output.stdout, expected)?;
+    let final_engine =
+        schema_regex_vendor::verify(&workspace).map_err(|error| error.to_string())?;
+    if final_engine.canonical_root != engine.canonical_root {
+        return Err("functional regex source changed".into());
+    }
+    if control_inputs(&workspace)? != inputs
+        || read_control_file(&directory.path().join("Cargo.lock"), lock_limit)? != child_lock_bytes
+    {
+        return Err("functional inputs changed during execution".into());
+    }
+    recheck_control_compiler(&rustc, &compiler_verbose, &compiler_sha256, &target_dir)?;
+    let report = serde_json::json!({"result":result,"host":host,"artifact_sha256":artifact_sha256,
+        "rustc":rustc,"compiler_verbose":compiler_verbose,"compiler_sha256":compiler_sha256,"repository_rust_pin":compiler_pin,
+        "lock_packages":packages(child_lock)?,"features":child["resolve"]["nodes"],"compiler_manifest":compiler.join("Cargo.toml"),
+        "source_inputs":inputs.iter().map(|(path,bytes)| (path.to_string_lossy().into_owned(),hex::encode(Sha256::digest(bytes)))).collect::<BTreeMap<_,_>>()});
+    directory.close().map_err(|error| error.to_string())?;
+    drop(lease);
+    Ok(report)
+}
+
 fn verify_probe_workspace(directory: &Path) -> Result<(), String> {
     // Seed versions, then let Cargo materialize a valid standalone closure.
     // The copied workspace lock alone is never accepted as a child lockfile.
@@ -1634,11 +2389,297 @@ impl Catalog {
 mod tests {
     use super::{LinkTargets, RunError, SourceMode, fixture, run, source, source_for, verify_wasm};
     use crate::schema_vendor;
+    use std::env;
     use std::fs;
+    use std::fs::{OpenOptions, Permissions};
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::time::Duration;
     use syn::parse::ParseStream;
+
+    #[test]
+    fn functional_compiler_identity_refuses_same_host_wrong_pin_and_ambiguous_host() {
+        let tools = "rust 9.8.7\n";
+        let verbose = "rustc 9.8.7 (fictional-commit 2026-01-01)\nhost: aarch64-apple-darwin\nrelease: 9.8.7\n";
+        assert_eq!(
+            super::control_compiler_identity(tools, verbose).unwrap(),
+            ("9.8.7".to_owned(), "aarch64-apple-darwin".to_owned())
+        );
+        for changed in [
+            verbose.replace("9.8.7", "9.8.6"),
+            verbose.replacen("release: 9.8.7", "release: 9.8.6", 1),
+            verbose.replace("host: aarch64-apple-darwin\n", ""),
+            format!("{verbose}host: aarch64-apple-darwin\n"),
+        ] {
+            super::control_compiler_identity(tools, &changed).unwrap_err();
+        }
+        for changed in ["", "rust 9.8.6\n", "rust 9.8.7\nrust 9.8.7\n"] {
+            super::control_compiler_identity(changed, verbose).unwrap_err();
+        }
+    }
+
+    #[test]
+    fn functional_compiler_commands_bind_one_sanitized_absolute_compiler() {
+        let compiler = Path::new("/fictional sysroot/bin/rustc");
+        let target = Path::new("/fictional target");
+        let make =
+            || super::control_cargo(Path::new("/fictional workspace"), compiler, target).unwrap();
+        assert_eq!(
+            super::verify_control_command(&make(), compiler, target),
+            Ok(())
+        );
+        for (name, value) in [
+            ("RUSTC", "/different/bin/rustc"),
+            ("CARGO_BUILD_RUSTC", "/different/bin/rustc"),
+            ("RUSTC_WRAPPER", "/different/wrapper"),
+            ("RUSTC_WORKSPACE_WRAPPER", "/different/wrapper"),
+            ("CARGO_BUILD_RUSTC_WRAPPER", "/different/wrapper"),
+            ("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "/different/wrapper"),
+            ("CARGO_ENCODED_RUSTFLAGS", "-Copt-level=0"),
+            ("RUSTFLAGS", "-Copt-level=0"),
+            ("RUSTC_BOOTSTRAP", "1"),
+            ("CARGO_TARGET_DIR", "/different/target"),
+        ] {
+            let mut command = make();
+            command.env(name, value);
+            assert_eq!(
+                super::verify_control_command(&command, compiler, target).unwrap_err(),
+                "functional compiler command identity mismatch",
+                "{name}"
+            );
+        }
+        super::control_cargo(
+            Path::new("/fictional workspace"),
+            Path::new("rustc"),
+            target,
+        )
+        .unwrap_err();
+    }
+
+    #[test]
+    fn functional_compiler_snapshot_refuses_changed_digest_or_verbose_identity() {
+        use sha2::{Digest as _, Sha256};
+        let (compiler, verbose) = super::selected::probe_compiler().unwrap();
+        let target = Path::new("/fictional target");
+        let digest = hex::encode(Sha256::digest(
+            super::read_control_file(&compiler, super::MAX_ARTIFACT_BYTES).unwrap(),
+        ));
+        assert_eq!(
+            super::recheck_control_compiler(&compiler, &verbose, &digest, target),
+            Ok(())
+        );
+        assert_eq!(
+            super::recheck_control_compiler(&compiler, &verbose, &format!("{digest}0"), target)
+                .unwrap_err(),
+            "functional Rust compiler changed"
+        );
+        assert!(verbose.contains("commit-hash: "));
+        let changed = verbose.replacen("commit-hash: ", "commit-hash: changed-", 1);
+        assert_eq!(
+            super::recheck_control_compiler(&compiler, &changed, &digest, target).unwrap_err(),
+            "functional Rust compiler changed"
+        );
+    }
+
+    #[test]
+    fn functional_case_results_require_the_exact_nonempty_roster() {
+        use serde_json::json;
+        let expected = ["first", "second"];
+        let accepted = json!({"cases":expected});
+        super::control_cases(&serde_json::to_vec(&accepted).unwrap(), &expected).unwrap();
+        for bad in [
+            json!({"cases":[]}),
+            json!({"cases":["first"]}),
+            json!({"cases":["first","first"]}),
+            json!({"cases":["second","first"]}),
+            json!({"cases":["first","third"]}),
+            json!({"cases":expected,"ignored":true}),
+            json!([]),
+        ] {
+            assert!(
+                super::control_cases(&serde_json::to_vec(&bad).unwrap(), &expected).is_err(),
+                "{bad}"
+            );
+        }
+        super::control_cases(&[], &expected).unwrap_err();
+        super::control_cases(&serde_json::to_vec(&accepted).unwrap(), &[]).unwrap_err();
+        super::control_cases(&serde_json::to_vec(&accepted).unwrap(), &["first", "first"])
+            .unwrap_err();
+    }
+
+    fn functional_graph_fixture() -> (serde_json::Value, serde_json::Value) {
+        use serde_json::json;
+        let mut packages = Vec::new();
+        let mut nodes = Vec::new();
+        let mut declarations = Vec::new();
+        let mut edges = Vec::new();
+        for name in [
+            "jsonschema",
+            "regex",
+            "regex-automata",
+            "serde_json",
+            "uuid-simd",
+        ] {
+            let id = format!("fake:{name}");
+            let declaration = json!({"name":name,"req":"^1","source":"registry+https://github.com/rust-lang/crates.io-index",
+                "registry":null,"uses_default_features":false,"features":["owned"],"kind":null,"target":null,"rename":null,"optional":false});
+            declarations.push(declaration);
+            packages.push(json!({"id":id,"name":name,"version":"1.0.0","source":"fake-registry","manifest_path":format!("/fake/{name}/Cargo.toml"),"dependencies":[]}));
+            nodes.push(json!({"id":id,"features":["owned"],"deps":[]}));
+            edges.push(json!({"name":name.replace('-',"_"),"pkg":id,"dep_kinds":[{"kind":null,"target":null}]}));
+        }
+        let mut parent_packages = packages.clone();
+        parent_packages.push(
+            json!({"id":"fake:provider","name":env!("CARGO_PKG_NAME"),"dependencies":declarations}),
+        );
+        let parent = json!({"packages":parent_packages,"resolve":{"nodes":nodes}});
+        packages
+            .push(json!({"id":"fake:control","name":super::PACKAGE,"dependencies":declarations}));
+        nodes.push(json!({"id":"fake:control","features":[],"deps":edges}));
+        let child = json!({"packages":packages,"resolve":{"nodes":nodes}});
+        (parent, child)
+    }
+
+    #[test]
+    fn functional_graph_binds_actual_root_declarations_edges_and_features() {
+        use serde_json::json;
+        let (parent, child) = functional_graph_fixture();
+        super::verify_control_graph(&parent, &child).unwrap();
+        for (field, value) in [
+            ("req", json!("^9")),
+            ("uses_default_features", json!(true)),
+            ("features", json!(["foreign"])),
+            ("optional", json!(true)),
+            ("kind", json!("build")),
+            ("target", json!("cfg(windows)")),
+        ] {
+            let mut bad = child.clone();
+            bad["packages"][5]["dependencies"][0][field] = value;
+            assert!(
+                super::verify_control_graph(&parent, &bad).is_err(),
+                "{field}"
+            );
+        }
+        let mut missing = child.clone();
+        assert_eq!(
+            missing["resolve"]["nodes"][5]["deps"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        missing["resolve"]["nodes"][5]["deps"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert!(super::verify_control_graph(&parent, &missing).is_err());
+        let mut wrong = child.clone();
+        wrong["resolve"]["nodes"][5]["deps"][0]["pkg"] = json!("fake:regex");
+        assert!(super::verify_control_graph(&parent, &wrong).is_err());
+        let mut kind = child.clone();
+        kind["resolve"]["nodes"][5]["deps"][0]["dep_kinds"][0]["kind"] = json!("build");
+        assert!(super::verify_control_graph(&parent, &kind).is_err());
+        let mut features = child.clone();
+        features["resolve"]["nodes"][0]["features"] = json!(["owned", "foreign"]);
+        assert!(super::verify_control_graph(&parent, &features).is_err());
+        features["resolve"]["nodes"][0]["features"] = json!([]);
+        super::verify_control_graph(&parent, &features).unwrap();
+    }
+
+    #[test]
+    fn functional_source_and_artifact_limits_refuse_before_unbounded_reads() {
+        super::bounded_control_text(&"x".repeat(super::MAX_SOURCE_BYTES)).unwrap();
+        assert!(super::bounded_control_text(&"x".repeat(super::MAX_SOURCE_BYTES + 1)).is_err());
+        let directory = tempfile::tempdir_in(env::temp_dir().canonicalize().unwrap()).unwrap();
+        let path = directory.path().join("control");
+        fs::write(&path, vec![0_u8; 16]).unwrap();
+        super::read_control_file(&path, 8).unwrap_err();
+        assert_eq!(super::read_control_file(&path, 16).unwrap().len(), 16);
+        fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
+        super::control_artifact(&path, "x86_64-unknown-linux-gnu").unwrap_err();
+        fs::write(&path, []).unwrap();
+        assert_eq!(
+            super::control_artifact(&path, "x86_64-unknown-linux-gnu").unwrap_err(),
+            "artifact size limit"
+        );
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(super::MAX_ARTIFACT_BYTES + 1)
+            .unwrap();
+        assert_eq!(
+            super::control_artifact(&path, "x86_64-unknown-linux-gnu").unwrap_err(),
+            "artifact size limit"
+        );
+        let alias = directory.path().join("alias");
+        symlink(&path, &alias).unwrap();
+        assert_eq!(
+            super::control_artifact(&alias, "x86_64-unknown-linux-gnu").unwrap_err(),
+            "unexpected functional executable"
+        );
+    }
+
+    #[test]
+    fn functional_inputs_detect_independent_changes_and_source_symlinks() {
+        let directory = tempfile::tempdir_in(env::temp_dir().canonicalize().unwrap()).unwrap();
+        let compiler = directory.path().join("vendor/jsonschema-macros-core");
+        fs::create_dir_all(&compiler).unwrap();
+        for path in [
+            directory.path().join("Cargo.toml"),
+            directory.path().join("Cargo.lock"),
+            directory.path().join(".tool-versions"),
+            compiler.join("control.rs"),
+        ] {
+            fs::write(&path, []).unwrap();
+        }
+        let before = super::control_inputs(directory.path()).unwrap();
+        assert_eq!(before.len(), 4);
+        for path in before.keys() {
+            assert!(before.contains_key(path));
+            fs::write(path, [1_u8]).unwrap();
+            assert_ne!(super::control_inputs(directory.path()).unwrap(), before);
+            fs::write(path, &before[path]).unwrap();
+            assert_eq!(super::control_inputs(directory.path()).unwrap(), before);
+        }
+        for name in ["Cargo.toml", "Cargo.lock", ".tool-versions"] {
+            let path = directory.path().join(name);
+            assert_eq!(super::control_inputs(directory.path()).unwrap(), before);
+            fs::remove_file(&path).unwrap();
+            symlink(compiler.join("control.rs"), &path).unwrap();
+            assert_eq!(
+                super::control_inputs(directory.path()).unwrap_err(),
+                "symlinked functional source",
+                "{name}"
+            );
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, &before[&path]).unwrap();
+            let limit = if name == ".tool-versions" {
+                16_u64 << 10_u32
+            } else {
+                u64::try_from(super::MAX_SOURCE_BYTES).unwrap()
+            };
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(limit + 1)
+                .unwrap();
+            assert_eq!(
+                super::control_inputs(directory.path()).unwrap_err(),
+                "functional file limit",
+                "{name}"
+            );
+            fs::write(&path, &before[&path]).unwrap();
+            assert_eq!(super::control_inputs(directory.path()).unwrap(), before);
+        }
+        symlink(compiler.join("control.rs"), compiler.join("alias.rs")).unwrap();
+        assert_eq!(
+            super::control_inputs(directory.path()).unwrap_err(),
+            "symlinked functional source"
+        );
+    }
 
     #[test]
     fn catalog_native_target_scope_does_not_request_guest_builds() {

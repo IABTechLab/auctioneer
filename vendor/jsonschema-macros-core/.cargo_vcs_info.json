@@ -1,6 +1,6 @@
 {
   "git": {
-    "sha1": "24280ebc025661f9743d969c7ea51122e21f205a"
+    "sha1": "0399b89fe0145d6be90492f513d6319b44d479bf"
   },
   "path_in_vcs": "crates/jsonschema-macros-core"
 }

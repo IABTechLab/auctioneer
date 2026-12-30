@@ -104,8 +104,7 @@ mod tests {
                     .collect(),
                 body: body
                     .into_bytes()
-                    .map(|buffered| buffered.to_vec())
-                    .unwrap_or_default(),
+                    .map_or_default(|buffered| buffered.to_vec()),
             });
             let head = OutboundHead::new(
                 StatusCode::OK,

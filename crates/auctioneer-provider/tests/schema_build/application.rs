@@ -3,7 +3,9 @@
 use crate::schema_qualification::SchemaInventory;
 use auctioneer_config::bidder_discovery::{Discovery, scan};
 use auctioneer_config::schema_staging::BuildContext;
-use auctioneer_config::schema_staging_build::{BuildRequest, SchemaSnapshot, generate};
+use auctioneer_config::schema_staging_build::{
+    BuildRequest, SchemaSnapshot, cargo_build_profile, generate,
+};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1117,19 +1119,16 @@ fn check_product_paths(
     }
     contained(&prepared.target_dir, &products.artifact, false)?;
     contained(&prepared.target_dir, &products.bidder_output, true)?;
-    let output_parent = products
-        .bidder_output
-        .parent()
-        .ok_or("invalid application staging OUT_DIR")?;
-    if products
-        .bidder_output
-        .file_name()
-        .is_none_or(|name| name != "out")
-        || output_parent.parent() != Some(profile_dir.join("build").as_path())
-        || output_parent
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_none_or(|name| !name.starts_with("auctioneer-provider-"))
+    check_staging_output(&products.bidder_output, &profile_dir, application.profile)?;
+    Ok(())
+}
+
+fn check_staging_output(out_dir: &Path, profile_dir: &Path, profile: &str) -> Result<(), String> {
+    let actual_profile = cargo_build_profile(out_dir, "auctioneer-provider")
+        .map_err(|_error| "application staging OUT_DIR profile mismatch")?;
+    let expected_build = profile_dir.join("build").join("auctioneer-provider");
+    if actual_profile != profile
+        || out_dir.parent().and_then(Path::parent) != Some(expected_build.as_path())
     {
         return Err("application staging OUT_DIR profile mismatch".into());
     }
@@ -1359,6 +1358,24 @@ mod tests {
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn fake_application_staging_output_keeps_exact_target_profile_and_package() {
+        let profile = Path::new("/fixture/target/wasm32-wasip2/wasm-release");
+        let good = profile.join("build/auctioneer-provider/a1/out");
+        super::check_staging_output(&good, profile, "wasm-release").unwrap();
+        for path in [
+            "/fixture/target/other/wasm-release/build/auctioneer-provider/a1/out",
+            "/fixture/target/wasm32-wasip2/release/build/auctioneer-provider/a1/out",
+            "/fixture/target/wasm32-wasip2/wasm-release/build/foreign/a1/out",
+            "/fixture/target/wasm32-wasip2/wasm-release/build/auctioneer-provider/a1/extra/out",
+        ] {
+            assert!(
+                super::check_staging_output(Path::new(path), profile, "wasm-release").is_err(),
+                "{path}"
+            );
+        }
+    }
 
     fn messages(development: bool, guest: bool) -> Vec<Value> {
         let mut features = vec!["schema-artifact-staging"];

@@ -98,7 +98,6 @@ impl BidderRegistry {
     }
 
     /// Borrow the registered metadata in public-name order without copying names.
-    #[must_use]
     pub fn infos(&self) -> impl ExactSizeIterator<Item = &'static BidderInfo> {
         self.entries.values().map(|entry| entry.info)
     }

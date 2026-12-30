@@ -1,5 +1,6 @@
 [package]
 name = "auctioneer-cli"
+default-run = "auctioneer-cli"
 build = "src/build.rs"
 description = "Command-line interface for auctioneer."
 authors = { workspace = true }
@@ -13,6 +14,8 @@ workspace = true
 
 [features]
 default = ["application"]
+# Private native CI archive inspection; independent of the application graph.
+fastly-package-check = ["dep:tar", "dep:flate2"]
 # Weak forwarding keeps maintenance tests independent of embedded application data.
 test-support = ["auctioneer-core?/test-support"]
 # Repair/reference commands must build without the embedded config build script.
@@ -21,6 +24,7 @@ application = [
     "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:edgezero-cli",
     "dep:edgezero-core", "dep:edgezero-adapter-axum", "dep:log",
     "dep:auctioneer-privacy",
+    "dep:hex", "dep:serde", "dep:serde_json", "dep:sha2",
     "dep:auctioneer-core", "dep:tokio-rustls", "dep:rustls", "dep:url", "dep:validator", "dep:tar",
     "dep:auctioneer-config-data", "dep:auctioneer-adapter-axum", "dep:auctioneer-adapter-cloudflare",
     "dep:auctioneer-adapter-fastly", "dep:auctioneer-adapter-spin",
@@ -32,7 +36,6 @@ anyhow = { workspace = true }
 base64 = { workspace = true, optional = true }
 clap = { workspace = true }
 bytes = { workspace = true, optional = true }
-chrono = { workspace = true }
 flate2 = { workspace = true, optional = true }
 fs2 = { workspace = true }
 futures = { workspace = true }
@@ -86,6 +89,7 @@ toml = { workspace = true }
 validator = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
+getrandom = { workspace = true }
 rustix = { workspace = true }
 
 [dev-dependencies]
@@ -96,10 +100,10 @@ quote = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]
-hex = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
+hex = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 
 [[test]]
 name = "qualification_cli"
@@ -131,3 +135,7 @@ path = "tests/resource_boot_parity/main.rs"
 required-features = ["application"]
 # Builds its own closed child graph; the existing CLI CI lane owns execution.
 test = false
+
+[[bin]]
+name = "auctioneer-fastly-build"
+path = "src/bin/auctioneer-fastly-build/main.rs"

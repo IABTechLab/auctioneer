@@ -255,10 +255,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for ChildFixture {
         fn drop(&mut self) {
             let cleanup = self.cleanup();

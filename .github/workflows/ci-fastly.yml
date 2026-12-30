@@ -6,9 +6,8 @@
 # or that the package it emits fits the platform ceiling. This workflow
 # runs the vendor tool.
 #
-# Run from the workspace root to resolve inherited package metadata. The root
-# fastly.toml explicitly selects the adapter binary, so package metadata
-# stays inherited and unrelated workspace crates are not built for WASI.
+# The canonical adapter manifest uses Other with its native Rust Cargo helper.
+# Cargo resolves inherited workspace metadata; the helper selects the exact guest.
 # Keep the vendor packager here; a Cargo-only build is not equivalent.
 #
 # Local logging regressions run in fresh Viceroy processes using the
@@ -70,6 +69,9 @@ jobs:
           toolchain: ${{ steps.rust-version.outputs.rust-version }}
 
       # fastly.toml's build script targets wasm32-wasip1.
+      - name: Test the Cargo packaging helper
+        run: cargo test --locked --package auctioneer-cli --no-default-features --features fastly-package-check --bin auctioneer-fastly-build --target host-tuple
+
       - name: Add the wasm32-wasip1 target
         run: rustup target add wasm32-wasip1
 
@@ -100,7 +102,7 @@ jobs:
       # The vendor packager. No credentials needed: `compute build` is
       # entirely local, it neither authenticates nor deploys.
       - name: fastly compute build
-        run: fastly compute build --package-name auctioneer
+        run: fastly compute build --dir crates/auctioneer-adapter-fastly --package-name auctioneer
 
       - name: Measure the built package
         id: size
@@ -110,5 +112,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: fastly-package
-          path: pkg/auctioneer.tar.gz
+          path: crates/auctioneer-adapter-fastly/pkg/auctioneer.tar.gz
           if-no-files-found: error

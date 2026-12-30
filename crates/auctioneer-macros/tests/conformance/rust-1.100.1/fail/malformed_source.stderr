@@ -1,0 +1,25 @@
+error: expected one of `>`, a const expression, lifetime, or type, found `}`
+  --> tests/conformance/rust-1.100.1/fail/malformed_source.rs:8:9
+   |
+ 3 | macro_rules! malformed_model {
+...
+ 6 |         struct Root {
+   |                ---- while parsing this struct
+ 7 |             pub payload: Option<
+   |                                 - expected one of `>`, a const expression, lifetime, or type
+ 8 |         }
+   |         ^ unexpected token
+...
+12 | malformed_model!();
+   | ------------------ in this macro invocation
+
+error: unexpected end of input, expected one of: `for`, parentheses, `unsafe`, `fn`, `extern`, identifier, `::`, `<`, `dyn`, square brackets, `*`, `&`, `!`, `impl`, `_`, lifetime
+  --> tests/conformance/rust-1.100.1/fail/malformed_source.rs:8:9
+   |
+ 3 | macro_rules! malformed_model {
+...
+ 8 |         }
+   |         ^
+...
+12 | malformed_model!();
+   | ------------------ in this macro invocation

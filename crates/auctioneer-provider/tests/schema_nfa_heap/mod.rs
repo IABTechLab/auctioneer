@@ -1,5 +1,5 @@
 //! Source-derived retained native NFA trees, not compiler peak or full programs.
-//! Pinned Rust 1.98.1 std Global requested bytes, not allocator usable size/RSS.
+//! Pinned Rust 1.100.1 std Global requested bytes, not allocator usable size/RSS.
 
 pub(crate) mod target;
 

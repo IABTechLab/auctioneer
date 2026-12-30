@@ -405,12 +405,11 @@ mod tests {
         actual
             .pointer("/ext/errors/prebid")
             .and_then(serde_json::Value::as_array)
-            .map(|rows| {
+            .map_or_default(|rows| {
                 rows.iter()
                     .filter_map(|row| row.get("code").and_then(serde_json::Value::as_u64))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// The `seatnonbid` statuscodes recorded for `seat`, in order. An
@@ -433,12 +432,11 @@ mod tests {
         actual
             .pointer(&format!("/ext/errors/{bidder}"))
             .and_then(serde_json::Value::as_array)
-            .map(|rows| {
+            .map_or_default(|rows| {
                 rows.iter()
                     .filter_map(|row| row.get("code").and_then(serde_json::Value::as_u64))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     #[test]

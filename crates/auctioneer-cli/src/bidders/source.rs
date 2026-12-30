@@ -255,7 +255,7 @@ pub(super) async fn read_bounded<R: AsyncRead + Unpin>(
         }
         for remaining in [command_remaining, total_remaining] {
             remaining
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                     value.checked_sub(count)
                 })
                 .map_err(|_value| Error::SourceLimit)?;

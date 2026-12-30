@@ -465,9 +465,8 @@ mod tests {
             privacy,
         })
         .expect("privacy values are data, not template source");
-        let account_field = account
-            .map(|value| format!("&account={}", form_value(value)))
-            .unwrap_or_default();
+        let account_field =
+            account.map_or_default(|value| format!("&account={}", form_value(value)));
         let expected_callback = format!(
             "https://sync.example.com/setuid?bidder=fake_bbb&gdpr={}&gdpr_consent={}&us_privacy={}&gpp={}&gpp_sid={}&f=i{account_field}&uid=#PMUID",
             form_value(privacy.gdpr),

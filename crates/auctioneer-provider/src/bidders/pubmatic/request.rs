@@ -7,7 +7,7 @@ use auctioneer_openrtb::types::{
 };
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
-    de::{Error as _, MapAccess, Visitor},
+    de::{Error as _, IgnoredAny, MapAccess, Visitor},
     ser::SerializeMap as _,
 };
 use serde_json::{Value, value::RawValue};
@@ -122,7 +122,6 @@ impl<'de> Visitor<'de> for SdkFieldsVisitor {
         // Raw keys avoid decoding arbitrary escaped names. Keeping one Serde
         // decoder also reuses its structural scratch across all unknown values.
         while let Some(key) = map.next_key::<&RawValue>()? {
-            let value = map.next_value::<&RawValue>()?;
             let slot = if raw_sdk_key(key, "source") {
                 Some(&mut fields.source)
             } else if raw_sdk_key(key, "version") {
@@ -132,10 +131,13 @@ impl<'de> Visitor<'de> for SdkFieldsVisitor {
             } else {
                 None
             };
-            if let Some(target) = slot
-                && target.replace(value).is_some()
-            {
-                return Err(A::Error::custom("ambiguous SDK field"));
+            if let Some(target) = slot {
+                let value = map.next_value::<&RawValue>()?;
+                if target.replace(value).is_some() {
+                    return Err(A::Error::custom("ambiguous SDK field"));
+                }
+            } else {
+                map.next_value::<IgnoredAny>()?;
             }
         }
         Ok(fields)
@@ -506,7 +508,7 @@ mod tests {
     use super::super::tests::{banner, body, drive, info, input};
     use crate::ConstructionDiagnostic;
     use auctioneer_openrtb::types::bid_request::BidRequest;
-    use serde_json::{Value, json};
+    use serde_json::{Value, json, value::RawValue};
 
     #[test]
     fn request_aggregates_survivors_strips_audio_and_uses_source_headers() {
@@ -679,6 +681,163 @@ mod tests {
             assert_eq!(body["imp"][1]["displaymanagerver"], json!("9.0"));
             assert!(body["imp"][2].get("displaymanager").is_none());
             assert_eq!(body["imp"][2]["displaymanagerver"], json!("7.0"));
+        }
+    }
+
+    #[test]
+    fn request_sdk_recognizes_escaped_selected_keys() {
+        // Escaped keys must reach the visitor unchanged; json! normalizes them.
+        for (extension, source, version) in [
+            (
+                r#"{"\u0073ource":"flat","ver\u0073ion":"2.0"}"#,
+                "flat",
+                "2.0",
+            ),
+            (
+                r#"{"pre\u0062id":{"sour\u0063e":"nested","\u0076ersion":"1.0"},"source":"flat","version":"2.0"}"#,
+                "nested",
+                "1.0",
+            ),
+        ] {
+            let mut request: BidRequest = serde_json::from_value(json!({
+                "id":"r","app":{"ext":{}},"imp":[banner("i",&json!({}))],
+            }))
+            .unwrap();
+            request.app.as_mut().unwrap().ext =
+                Some(RawValue::from_string(extension.to_owned()).unwrap());
+            let body = body(&request);
+            assert_eq!(body["imp"][0]["displaymanager"], json!(source));
+            assert_eq!(body["imp"][0]["displaymanagerver"], json!(version));
+        }
+    }
+
+    #[test]
+    fn sdk_fields_reject_duplicate_selected_keys() {
+        // Value maps collapse duplicate and escaped-equivalent selected keys.
+        for extension in [
+            r#"{"source":null,"source":"sdk"}"#,
+            r#"{"version":null,"version":"1.0"}"#,
+            r#"{"prebid":null,"prebid":{}}"#,
+            r#"{"source":"sdk","\u0073ource":"sdk"}"#,
+            r#"{"version":"1.0","\u0076ersion":"1.0"}"#,
+            r#"{"prebid":{},"pre\u0062id":{}}"#,
+        ] {
+            let error = serde_json::from_str::<super::SdkFields<'_>>(extension)
+                .err()
+                .expect("duplicate SDK field must be refused");
+            assert!(error.to_string().contains("ambiguous SDK field"));
+        }
+    }
+
+    #[test]
+    fn request_sdk_duplicate_nested_keys_fall_back_to_the_flat_pair() {
+        // The duplicate nested key is lexical data that json! cannot retain.
+        let extension = r#"{"prebid":{"source":"nested","\u0073ource":"nested","version":"1.0"},"source":"flat","version":"2.0"}"#;
+        let mut request: BidRequest = serde_json::from_value(json!({
+            "id":"r","app":{"ext":{}},"imp":[banner("i",&json!({}))],
+        }))
+        .unwrap();
+        request.app.as_mut().unwrap().ext =
+            Some(RawValue::from_string(extension.to_owned()).unwrap());
+        let body = body(&request);
+        assert_eq!(body["imp"][0]["displaymanager"], json!("flat"));
+        assert_eq!(body["imp"][0]["displaymanagerver"], json!("2.0"));
+    }
+
+    #[test]
+    fn sdk_fields_reject_malformed_ignored_values() {
+        // Exercise the visitor directly: invalid syntax cannot be a RawValue.
+        for extension in [
+            r#"{"ignored":[true,]}"#,
+            r#"{"ignored":{"nested":}}"#,
+            r#"{"ignored":"unterminated}"#,
+        ] {
+            assert!(serde_json::from_str::<super::SdkFields<'_>>(extension).is_err());
+        }
+    }
+
+    #[test]
+    fn request_sdk_selected_shapes_require_a_complete_string_pair() {
+        for field in ["source", "version"] {
+            for shape in [
+                json!(null),
+                json!(false),
+                json!(1_i32),
+                json!([]),
+                json!({}),
+                json!(""),
+            ] {
+                let mut pair = json!({"source":"sdk","version":"1.0"});
+                pair[field] = shape;
+                for extension in [
+                    pair.clone(),
+                    json!({"prebid":pair,"source":"flat","version":"2.0"}),
+                ] {
+                    let has_flat_pair = extension.get("prebid").is_some();
+                    let request: BidRequest = serde_json::from_value(json!({
+                        "id":"r","app":{"ext":extension},"imp":[banner("i",&json!({}))],
+                    }))
+                    .unwrap();
+                    let body = body(&request);
+                    if has_flat_pair {
+                        assert_eq!(body["imp"][0]["displaymanager"], json!("flat"));
+                        assert_eq!(body["imp"][0]["displaymanagerver"], json!("2.0"));
+                    } else {
+                        assert!(body["imp"][0].get("displaymanager").is_none());
+                        assert!(body["imp"][0].get("displaymanagerver").is_none());
+                    }
+                }
+            }
+        }
+        for prebid in [
+            json!(null),
+            json!(false),
+            json!(1_i32),
+            json!([]),
+            json!("sdk"),
+        ] {
+            let request: BidRequest = serde_json::from_value(json!({
+                "id":"r","app":{"ext":{"prebid":prebid,"source":"flat","version":"2.0"}},
+                "imp":[banner("i",&json!({}))],
+            }))
+            .unwrap();
+            let body = body(&request);
+            assert_eq!(body["imp"][0]["displaymanager"], json!("flat"));
+            assert_eq!(body["imp"][0]["displaymanagerver"], json!("2.0"));
+        }
+    }
+
+    #[test]
+    fn request_sdk_ignored_value_shapes_preserve_selected_pairs() {
+        for ignored in [
+            json!(null),
+            json!(false),
+            json!(1_i32),
+            json!("escaped \"\\\n"),
+            json!([true, null, {"source":"ignored"}]),
+            json!({"prebid":{"source":"ignored","version":"9.0"}}),
+        ] {
+            for nested in [false, true] {
+                let pair = json!({
+                    "source":"sdk \"\\\n","version":"1.0\\",
+                    "ignored":ignored,"Source":{"source":"ignored","version":"9.0"},
+                });
+                let extension = if nested {
+                    json!({"prebid":pair,"source":"flat","version":"2.0"})
+                } else {
+                    pair
+                };
+                let request: BidRequest = serde_json::from_value(json!({
+                    "id":"r","app":{"ext":extension},"imp":[banner("i",&json!({}))],
+                }))
+                .unwrap();
+                let before = json!(&request);
+                let body = body(&request);
+                assert_eq!(body["imp"][0]["displaymanager"], json!("sdk \"\\\n"));
+                assert_eq!(body["imp"][0]["displaymanagerver"], json!("1.0\\"));
+                assert_eq!(body["app"]["ext"], before["app"]["ext"]);
+                assert_eq!(json!(&request), before);
+            }
         }
     }
 

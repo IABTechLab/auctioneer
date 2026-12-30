@@ -347,12 +347,11 @@ mod tests {
         let codes: Vec<u64> = ext
             .pointer("/warnings/prebid")
             .and_then(serde_json::Value::as_array)
-            .map(|rows| {
+            .map_or_default(|rows| {
                 rows.iter()
                     .filter_map(|row| row.get("code").and_then(serde_json::Value::as_u64))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         assert!(
             codes.contains(&WARNING_GCL_STALE),
             "the response must carry the 10019 warning; ext {ext}",

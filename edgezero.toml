@@ -200,7 +200,7 @@ level = "info"
 
 [adapters.fastly.adapter]
 crate = "crates/auctioneer-adapter-fastly"
-manifest = "fastly.toml"
+manifest = "crates/auctioneer-adapter-fastly/fastly.toml"
 
 [adapters.fastly.build]
 target = "wasm32-wasip1"
@@ -208,9 +208,9 @@ profile = "release"
 features = ["fastly"]
 
 [adapters.fastly.commands]
-build = "fastly compute build"
-deploy = "fastly compute deploy"
-serve = "fastly compute serve"
+build = "fastly compute build --dir crates/auctioneer-adapter-fastly --package-name auctioneer"
+deploy = "fastly compute deploy --dir crates/auctioneer-adapter-fastly"
+serve = "fastly compute serve --dir crates/auctioneer-adapter-fastly"
 
 
 [adapters.fastly.logging]
@@ -219,6 +219,8 @@ level = "info"
 echo_stdout = true
 
 [adapters.spin.adapter]
+# Preserve hosted config selection; --local explicitly selects SQLite.
+cloud = true
 crate = "crates/auctioneer-adapter-spin"
 manifest = "crates/auctioneer-adapter-spin/spin.toml"
 
