@@ -22,7 +22,7 @@ use crate::{
     budgets::resolve_budget,
     context::{AuctionContext, ExchangeFeatures, RequestConstructionLimits},
     debug::{
-        DebugPermission, account_denied_warning, bidder_denied_warning,
+        DebugPermission, bidder_denied_warning,
         capture::{Capture, TentativeRequest},
     },
     error::AuctionError,
@@ -240,10 +240,7 @@ pub async fn run_auction(
     if let Some(resolved) = request_modules.rejection(ctx.clock) {
         let mut warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
         warnings.append(&mut request_modules.warnings);
-        if debug_permission == DebugPermission::AccountDenied {
-            bookkeeping.warning("debug disabled for account")?;
-            warnings.push(account_denied_warning());
-        }
+        modules::account_debug_warning(debug_permission, &mut bookkeeping, &mut warnings)?;
         fold_prefanout_bookkeeping(
             BTreeMap::new(),
             disabled_bidder_warnings,
@@ -399,10 +396,7 @@ pub async fn run_auction(
     // value, or the normal path folds it into its own `ResponseInput`.
     let mut prebid_warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
     prebid_warnings.append(&mut module_warnings);
-    if debug_permission == DebugPermission::AccountDenied {
-        bookkeeping.warning("debug disabled for account")?;
-        prebid_warnings.push(account_denied_warning());
-    }
+    modules::account_debug_warning(debug_permission, &mut bookkeeping, &mut prebid_warnings)?;
     let mut bookkeeping_charge = bookkeeping.retained_peak()?;
     if let Some(receipt) = ctx.response_reservation {
         receipt.ensure_capacity(

@@ -1185,15 +1185,25 @@ fn record_drops(
     let mut start = 0;
     while let Some(entry) = entries.get(start) {
         let receiver = entry.receiver.original_index;
-        let count = entries[start..]
+        let count = entries
+            .get(start..)
+            .ok_or(GeneralError::InvalidAction)?
             .iter()
             .take_while(|row| row.receiver.original_index == receiver)
             .count();
         let end = start
             .checked_add(count)
             .ok_or(GeneralError::CapacityUnavailable)?;
-        let was_live = before[start..end].iter().any(|retained| *retained);
-        let remains = after[start..end].iter().any(|retained| *retained);
+        let was_live = before
+            .get(start..end)
+            .ok_or(GeneralError::InvalidAction)?
+            .iter()
+            .any(|retained| *retained);
+        let remains = after
+            .get(start..end)
+            .ok_or(GeneralError::InvalidAction)?
+            .iter()
+            .any(|retained| *retained);
         if was_live && !remains {
             add_warning(
                 warnings,
@@ -1340,9 +1350,9 @@ pub(crate) fn candidate_metadata_supported(bid: &TypedBid) -> bool {
     };
     ["adomain", "cat"].iter().all(|key| {
         candidate_array(fields, key)
-            .is_ok_and(|values| values.is_none_or(|values| values.iter().all(Value::is_string)))
-    }) && candidate_array(fields, "attr").is_ok_and(|values| {
-        values.is_none_or(|values| values.iter().all(|value| value.as_i64().is_some()))
+            .is_ok_and(|field| field.is_none_or(|values| values.iter().all(Value::is_string)))
+    }) && candidate_array(fields, "attr").is_ok_and(|field| {
+        field.is_none_or(|values| values.iter().all(|value| value.as_i64().is_some()))
     }) && taxonomy_supported
 }
 
@@ -1399,7 +1409,7 @@ fn candidates<'a>(
         if !*retained {
             continue;
         }
-        let Some(storage) = storage else {
+        let Some(valid_storage) = storage else {
             return Err(GeneralError::InvalidAction);
         };
         facts.push(CandidateFacts {
@@ -1407,10 +1417,10 @@ fn candidates<'a>(
             receiver: copy_receiver(&scoped.receiver),
             impression_index: scoped.impression_index,
             media: scoped.bid.media_type,
-            advertiser_domains: storage.domains.as_deref(),
-            categories: storage.categories.as_deref(),
-            taxonomy: storage.taxonomy,
-            attributes: storage.attributes.as_deref(),
+            advertiser_domains: valid_storage.domains.as_deref(),
+            categories: valid_storage.categories.as_deref(),
+            taxonomy: valid_storage.taxonomy,
+            attributes: valid_storage.attributes.as_deref(),
             deal_id: scoped.bid.bid.deal_id.as_deref(),
         });
     }
@@ -1493,7 +1503,7 @@ fn owned_codes(values: BlockingField<&[i64]>) -> Result<BlockingField<Vec<i64>>,
 
 fn field_slice<T>(values: &BlockingField<Vec<T>>) -> BlockingField<&[T]> {
     match values {
-        Ok(values) => Ok(values.as_deref()),
+        Ok(present) => Ok(present.as_deref()),
         Err(malformed) => Err(*malformed),
     }
 }

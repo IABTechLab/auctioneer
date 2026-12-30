@@ -150,6 +150,12 @@ data restrictions. Ordered module execution requires discovered owners,
 explicit applicable timing, accepted resource facts and host capabilities;
 the reference leaves every module list empty and supplies no timing defaults.
 Native acceptance does not certify a physical adapter.
+Typed validate/diff/push checks module declarations, not adapter execution
+qualification. Selecting linked modules without accepted target resource facts
+refuses serving before any module factory or network request, using the fixed
+unavailable HTTP 500 category and operator diagnostic
+`module_qualification_unavailable`. A successful policy push is not a readiness
+certificate; no shipped adapter is declared module-ready by the native fixture.
 Activity configuration accepts at most 128 rules per activity, 128 combined
 name/type entries per rule, and 128 UTF-8 bytes per component name. Runtime
 rule arrays replace inherited arrays; `rules = []` clears them.

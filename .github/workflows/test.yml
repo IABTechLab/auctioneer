@@ -225,7 +225,10 @@ jobs:
       - name: Run bidder, exchange and core tests (secure defaults)
         timeout-minutes: 25
         if: matrix.lane == 'secure'
-        run: cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets
+        run: |
+          cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets
+          # Reuse that binary once to expose the requested successful timing output.
+          cargo test --locked -p auctioneer-exchange --lib general::execution::tests::receiver_run_preparation_handles_the_parse_population_without_prefix_rescans -- --exact --show-output
 
       - name: Verify source selection (secure package graph)
         if: matrix.lane == 'secure'

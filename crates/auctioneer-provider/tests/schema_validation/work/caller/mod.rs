@@ -3088,7 +3088,7 @@ impl ModuleHostSnapshot {
                     let request_stage = [
                         GeneralStage::ProcessedAuctionRequest,
                         GeneralStage::BidderRequest,
-                    ].iter().any(|candidate| plan.for_stage(*candidate).iter().any(|candidate| candidate.key == owner.key));
+                    ].iter().any(|request_stage_kind| plan.for_stage(*request_stage_kind).iter().any(|candidate| candidate.key == owner.key));
                     let cutoff = if request_stage {
                         host_request_cutoff(&window, original_deadline, request_timing, false)
                     } else {
@@ -3119,8 +3119,8 @@ impl ModuleHostSnapshot {
         if self.entries.iter().any(|(earlier, _)| *earlier == component) {
             return Ok(());
         }
-        if let Some(cutoff) = cutoff {
-            window.cutoff = cutoff;
+        if let Some(active_cutoff) = cutoff {
+            window.cutoff = active_cutoff;
             match self.insert(component, source, window) {
                 Ok(()) => return Ok(()),
                 Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
@@ -3872,6 +3872,12 @@ fn request_helper_recipes(modules: &syn::File) -> Result<(), Refusal> {
     let unit = CallerUnit::ExchangeModules;
     module_handoff_enums(modules)?;
     module_free_recipe(modules, unit, "capture_host", &capture_host_recipe())?;
+    module_free_recipe(
+        modules,
+        unit,
+        "account_debug_warning",
+        &account_debug_warning_recipe(),
+    )?;
     module_impl_recipe(modules, unit, &host_window_recipe())?;
     module_impl_recipe(modules, unit, &snapshot_recipe())?;
     module_impl_recipe(modules, unit, &snapshot_reader_recipe())?;
@@ -3889,6 +3895,23 @@ fn request_helper_recipes(modules: &syn::File) -> Result<(), Refusal> {
         "finish_enrichment",
         &finish_enrichment_recipe(),
     )
+}
+
+#[rustfmt::skip]
+fn account_debug_warning_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+        pub(super) fn account_debug_warning(
+            permission: DebugPermission,
+            bookkeeping: &mut BookkeepingBudget,
+            warnings: &mut Vec<ErrorEntry>,
+        ) -> Result<(), AuctionError> {
+            if permission == DebugPermission::AccountDenied {
+                bookkeeping.warning("debug disabled for account")?;
+                warnings.push(account_denied_warning());
+            }
+            Ok(())
+        }
+    }
 }
 
 fn module_handoff_enums(modules: &syn::File) -> Result<(), Refusal> {
@@ -3926,9 +3949,9 @@ fn host_request_cutoff_recipe() -> syn::ItemFn {
     syn::parse_quote! {
         fn host_request_cutoff(
             window: &HostReadWindow<'_>, deadline: MonotonicInstant,
-            timing: Option<ModuleRequestTiming>, enrichment: bool,
+            request_timing: Option<ModuleRequestTiming>, enrichment: bool,
         ) -> Option<MonotonicInstant> {
-            let timing = timing?;
+            let timing = request_timing?;
             let allowance = Duration::from_millis(timing.construction_allowance_ms);
             let reserved = if enrichment { allowance.checked_mul(2)? } else { allowance };
             request_stage_cutoff(deadline, window.last,
@@ -4556,10 +4579,7 @@ fn module_rejection_recipe() -> syn::Block {
         if let Some(resolved) = request_modules.rejection(ctx.clock) {
             let mut warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
             warnings.append(&mut request_modules.warnings);
-            if debug_permission == DebugPermission::AccountDenied {
-                bookkeeping.warning("debug disabled for account")?;
-                warnings.push(account_denied_warning());
-            }
+            modules::account_debug_warning(debug_permission, &mut bookkeeping, &mut warnings)?;
             fold_prefanout_bookkeeping(
                 BTreeMap::new(), disabled_bidder_warnings, Vec::new(), Vec::new(), &mut bundles,
             );
@@ -4651,10 +4671,7 @@ fn materialization_identity_gate() -> syn::Block {
         drop(grouped);
         let mut prebid_warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
         prebid_warnings.append(&mut module_warnings);
-        if debug_permission == DebugPermission::AccountDenied {
-            bookkeeping.warning("debug disabled for account")?;
-            prebid_warnings.push(account_denied_warning());
-        }
+        modules::account_debug_warning(debug_permission, &mut bookkeeping, &mut prebid_warnings)?;
         let mut bookkeeping_charge = bookkeeping.retained_peak()?;
         if let Some(receipt) = ctx.response_reservation {
             receipt.ensure_capacity(ChargeKind::Response,

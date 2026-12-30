@@ -818,6 +818,8 @@ mod tests {
         use auctioneer_privacy::ResolveOptions;
         use auctioneer_privacy::gcl::{CmpRecord, Gcl};
         use auctioneer_privacy::gvl::{Gvl, GvlStore};
+        use auctioneer_privacy::module_decision::RecipientUnavailable;
+        use auctioneer_privacy::tcf::parse_tcf_v2;
         use auctioneer_privacy::test_support::tc_encode::{
             VendorSectionSpec, encode_core, valid_core_spec, with_minimal_dv,
         };
@@ -890,6 +892,17 @@ mod tests {
             None,
         )
         .unwrap();
+        assert!(
+            gvl.vendor(9)
+                .unwrap()
+                .is_deleted_at(datetime!(2026-08-29 12:00 UTC))
+        );
+        assert!(
+            parse_tcf_v2(request.user.as_ref().unwrap().consent.as_deref().unwrap())
+                .unwrap()
+                .vendor_consent
+                .contains(9)
+        );
         let store = GvlStore::for_test(vec![(3, u32::from(core.vendor_list_version), gvl)]);
         let gcl = Gcl::for_test(
             vec![CmpRecord {
@@ -909,14 +922,23 @@ mod tests {
         )
         .unwrap()
         .context;
-        assert!(privacy.consent_usable);
-        assert!(privacy.tcf.as_deref().unwrap().vendor_consent.contains(9));
+        assert_eq!(
+            privacy.recipient_decision(
+                Component::Analytics(DELETED.key),
+                &DELETED.recipient,
+                Some(PERMITTED)
+            ),
+            Err(RecipientUnavailable::Regulatory)
+        );
         assert!(
             privacy
-                .gvl
-                .vendor(9)
+                .recipient_decision(
+                    Component::Analytics(REGISTRY[0].key),
+                    &REGISTRY[0].recipient,
+                    Some(PERMITTED)
+                )
                 .unwrap()
-                .is_deleted_at(privacy.authorization_now)
+                .allow_fetch()
         );
         let response = response(&[]);
         let host = host();

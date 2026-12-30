@@ -4,6 +4,7 @@ use super::{PreparedSlot, analytics::AnalyticsReceivers, receiver_scrub_decision
 use crate::alias::AliasMap;
 use crate::bookkeeping::BookkeepingBudget;
 use crate::context::AuctionContext;
+use crate::debug::{DebugPermission, account_denied_warning};
 use crate::enrichment::execution::{
     EnrichmentExecutionError, EnrichmentExecutionInput, EnrichmentOutcome,
     execute as execute_enrichment,
@@ -11,6 +12,7 @@ use crate::enrichment::execution::{
 use crate::general::execution::{
     FinalOutcome, GeneralExecution, GeneralExecutionError, GeneralExecutionInput, GeneralWarning,
     GeneralWarningKind, ProcessedDecision, ReceiverOutcome, ScopedBid,
+    candidate_metadata_supported,
 };
 use crate::module_timing::{EnrichedConstruction, ModuleTimingError, request_stage_cutoff};
 use crate::response::{BidderResultBundle, ErrorEntry};
@@ -570,8 +572,8 @@ impl ModuleHostSnapshot {
                         GeneralStage::BidderRequest,
                     ]
                     .iter()
-                    .any(|candidate| {
-                        plan.for_stage(*candidate)
+                    .any(|request_stage_kind| {
+                        plan.for_stage(*request_stage_kind)
                             .iter()
                             .any(|candidate| candidate.key == owner.key)
                     });
@@ -621,8 +623,8 @@ impl ModuleHostSnapshot {
         }
         // A failed or slow role-local read is an unavailable answer for this
         // owner, never a permissive ceiling or a loss of other roles' answers.
-        if let Some(cutoff) = cutoff {
-            window.cutoff = cutoff;
+        if let Some(active_cutoff) = cutoff {
+            window.cutoff = active_cutoff;
             match self.insert(component, source, window) {
                 Ok(()) => return Ok(()),
                 Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
@@ -672,10 +674,10 @@ impl ModuleHostSnapshot {
 fn host_request_cutoff(
     window: &HostReadWindow<'_>,
     deadline: MonotonicInstant,
-    timing: Option<ModuleRequestTiming>,
+    request_timing: Option<ModuleRequestTiming>,
     enrichment: bool,
 ) -> Option<MonotonicInstant> {
-    let timing = timing?;
+    let timing = request_timing?;
     let allowance = Duration::from_millis(timing.construction_allowance_ms);
     let reserved = if enrichment {
         allowance.checked_mul(2)?
@@ -1121,6 +1123,18 @@ fn response_engine_warning(
     }
 }
 
+pub(super) fn account_debug_warning(
+    permission: DebugPermission,
+    bookkeeping: &mut BookkeepingBudget,
+    warnings: &mut Vec<ErrorEntry>,
+) -> Result<(), AuctionError> {
+    if permission == DebugPermission::AccountDenied {
+        bookkeeping.warning("debug disabled for account")?;
+        warnings.push(account_denied_warning());
+    }
+    Ok(())
+}
+
 pub(super) struct ResponseStageInput<'a> {
     pub original: Option<&'a OriginalModuleScope>,
     pub plan: &'a AuctionPlan,
@@ -1211,6 +1225,24 @@ pub(super) struct ResponseScope<'a> {
     pub request: &'a BidRequest,
 }
 
+fn discard_unsupported_metadata(
+    driver: &GeneralExecution<'_, '_>,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+) {
+    if !driver.response_reader_active() {
+        return;
+    }
+    for bundle in bundles.values_mut() {
+        bundle.bids.retain(|bid| {
+            let supported = candidate_metadata_supported(bid);
+            if !supported {
+                log::warn!(target: "auctioneer::modules", "general_bid_metadata_invalid");
+            }
+            supported
+        });
+    }
+}
+
 pub(super) fn response_stages(
     driver: &mut GeneralExecution<'_, '_>,
     input: &ResponseScope<'_>,
@@ -1222,17 +1254,7 @@ pub(super) fn response_stages(
     let plan = input.plan;
     let aliases = input.aliases;
     let request = input.request;
-    if driver.response_reader_active() {
-        for bundle in bundles.values_mut() {
-            bundle.bids.retain(|bid| {
-                let supported = crate::general::execution::candidate_metadata_supported(bid);
-                if !supported {
-                    log::warn!(target: "auctioneer::modules", "general_bid_metadata_invalid");
-                }
-                supported
-            });
-        }
-    }
+    discard_unsupported_metadata(driver, bundles);
     let mut identities = candidate_ids(bundles)?;
     let Some(general) = plan.general_plan() else {
         return Err(unavailable());
