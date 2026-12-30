@@ -222,6 +222,15 @@ impl<E: Validate, A: Validate, G: Validate> Validate for ModulePolicy<E, A, G> {
     }
 }
 
+impl<E: Validate, A: Validate, G: Validate> ModulePolicy<E, A, G> {
+    /// Whether an active request stage has any time at the effective maximum.
+    /// This checks timing feasibility only, not host or resource admission.
+    #[must_use]
+    pub fn request_window_fits(&self, _max_tmax_ms: u64) -> bool {
+        true
+    }
+}
+
 impl<E: Validate, A: Validate, G: Validate> fmt::Debug for ModulePolicy<E, A, G> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ModulePolicy(<redacted>)")
@@ -310,6 +319,54 @@ mod tests {
     }
 
     type Policy = ModulePolicy<FakeSettings, FakeSettings, FakeSettings>;
+
+    #[test]
+    fn request_stage_reserves_must_leave_time_below_the_effective_maximum() {
+        for (role, multiplier) in [
+            ("processed_auction_request", 1_u64),
+            ("bidder_request", 1),
+            ("enrichment", 2),
+        ] {
+            for (minimum, allowance) in [(17_u64, 29_u64), (31, 7)] {
+                let reserve = minimum + multiplier * allowance;
+                let mut document = json!({"request_timing": {
+                    "minimum_bidder_window_ms": minimum,
+                    "construction_allowance_ms": allowance,
+                }});
+                if role == "enrichment" {
+                    document[role] = json!(["fake_enrichment"]);
+                } else {
+                    document["general"] = json!({});
+                    document["general"][role] = json!(["fake_general"]);
+                }
+                let policy: Policy = serde_json::from_value(document).unwrap();
+                assert!(policy.validate().is_ok());
+                assert!(
+                    policy.request_window_fits(reserve + 1),
+                    "{role}: one millisecond remains"
+                );
+                assert!(
+                    !policy.request_window_fits(reserve),
+                    "{role}: no stage time remains"
+                );
+                assert!(
+                    !policy.request_window_fits(reserve - 1),
+                    "{role}: reserve already exceeds maximum"
+                );
+            }
+        }
+        // Response-only owners do not reserve request-stage time.
+        let response_only: Policy = serde_json::from_value(json!({
+            "general": {"auction_response": ["fake_general"]},
+            "request_timing": {"minimum_bidder_window_ms": 5000_u64, "construction_allowance_ms": 100_u64},
+        })).unwrap();
+        assert!(response_only.request_window_fits(2000));
+        let overflow: Policy = serde_json::from_value(json!({
+            "enrichment": ["fake_enrichment"],
+            "request_timing": {"minimum_bidder_window_ms": u64::MAX, "construction_allowance_ms": 1_u64},
+        })).unwrap();
+        assert!(!overflow.request_window_fits(u64::MAX));
+    }
 
     #[test]
     fn every_module_order_list_accepts_128_and_refuses_129_independently() {

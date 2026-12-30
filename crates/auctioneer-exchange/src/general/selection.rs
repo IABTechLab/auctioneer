@@ -284,6 +284,19 @@ mod tests {
     }
 
     #[test]
+    fn selection_requires_monotonic_ids_before_entering_a_response_module() {
+        for scope in [[2, 7, 11, 14], [7, 2, 11, 14], [2, 7, 7, 14]] {
+            let mut scratch = [false; 4];
+            let result = Selection::new(&scope, &mut scratch);
+            if scope == [2, 7, 11, 14] {
+                assert!(result.is_ok());
+            } else {
+                assert_eq!(result.err(), Some(GeneralError::InvalidAction));
+            }
+        }
+    }
+
+    #[test]
     fn selection_requires_exact_workspace_and_unique_original_indices() {
         for length in [3, 5] {
             let mut scratch = vec![false; length];

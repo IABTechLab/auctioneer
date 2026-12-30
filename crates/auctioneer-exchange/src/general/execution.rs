@@ -1771,10 +1771,11 @@ mod tests {
         CatalogStorage, QualifiedCatalogContribution,
     };
     use auctioneer_provider::general::{
-        AuctionDecision, BidderActions, BidderFacts, BlockingAddition, GeneralError, GeneralModule,
-        GeneralPlan, GeneralRegistration, GeneralStageRegistration, Precision, ProcessedActions,
-        ProcessedFacts, RawResponseActions, RawResponseFacts, ReceiverDecision, ReceiverFacts,
-        RequestedEntryFacts,
+        AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts,
+        BlockingAddition, GeneralError, GeneralModule, GeneralPlan, GeneralRegistration,
+        GeneralStageRegistration, MalformedBlockingField, OwnBlockingState, Precision,
+        ProcessedActions, ProcessedFacts, RawResponseActions, RawResponseFacts, ReceiverDecision,
+        ReceiverFacts, RequestedEntryFacts,
     };
     use auctioneer_provider::module_resources::{
         GeneralStageCounts, ModuleApplicabilityDomain, ModuleResourceEnvelope,
@@ -2612,6 +2613,135 @@ mod tests {
         assert_eq!(outcome.decision, ReceiverDecision::Continue);
         assert_eq!(input.other["badv"], json!(["fake_first"]));
         assert!(outcome.warnings.is_empty());
+    }
+
+    #[test]
+    fn response_stages_read_their_own_receiver_blocks_and_field_states() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let checked = plan([&[], &[7], &[7], &[7], &[]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let raw_calls = AtomicUsize::new(0);
+        let aggregate_calls = AtomicUsize::new(0);
+        let assert_state = |state: &OwnBlockingState<'_>| {
+            match state.receiver_index {
+                3 => {
+                    assert_eq!(state.root.advertiser_domains, Ok(Some(&["fake_first"][..])));
+                    assert_eq!(state.root.app_bundles, Ok(Some(&[][..])));
+                    assert_eq!(state.root.categories, Ok(None));
+                    assert_eq!(state.root.taxonomy, Err(MalformedBlockingField));
+                }
+                8 => {
+                    assert_eq!(
+                        state.root.advertiser_domains,
+                        Ok(Some(&["fake_second"][..]))
+                    );
+                    assert_eq!(state.root.app_bundles, Err(MalformedBlockingField));
+                    assert_eq!(state.root.categories, Ok(Some(&[][..])));
+                    assert_eq!(state.root.taxonomy, Ok(None));
+                }
+                _ => panic!("foreign receiver state"),
+            }
+            assert_eq!(state.impressions.len(), 1);
+            assert_eq!(state.impressions[0].original_index, 0);
+        };
+        let bidder = |facts: &BidderFacts<'_>, actions: &mut dyn BidderActions| {
+            actions.add_blocking(BlockingAddition::AdvertiserDomains(&[facts
+                .receiver
+                .requested]))?;
+            Ok(ReceiverDecision::Continue)
+        };
+        let raw = |facts: &RawResponseFacts<'_>, _actions: &mut dyn RawResponseActions| {
+            let state = facts
+                .blocking_state
+                .expect("the module retained its request state");
+            assert_eq!(state.receiver_index, facts.receiver.original_index);
+            assert_state(state);
+            raw_calls.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        };
+        let aggregate = |facts: &AggregateFacts<'_>, _actions: &mut dyn AggregateActions| {
+            assert_eq!(facts.blocking_states.len(), 2);
+            assert_eq!(facts.blocking_states[0].receiver_index, 3);
+            assert_eq!(facts.blocking_states[1].receiver_index, 8);
+            for state in facts.blocking_states {
+                assert_state(state);
+            }
+            aggregate_calls.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        };
+        let instances = GeneralInstances::component_control(
+            &OWNERS[7],
+            Box::new(FakeGeneral {
+                bidder: Some(&bidder),
+                raw_response: Some(&raw),
+                aggregate: Some(&aggregate),
+                ..FakeGeneral::default()
+            }),
+        );
+        let mut execution = component_driver(&checked, &clock, future(&clock), true, instances);
+        let mut first = request();
+        first.other.insert("bapp".into(), json!([]));
+        first
+            .other
+            .insert("cattax".into(), json!("fake_wrong_type"));
+        let mut second = request();
+        second.other.insert("bapp".into(), json!("fake_wrong_type"));
+        second.other.insert("bcat".into(), json!([]));
+        let second_receiver = ReceiverFacts {
+            original_index: 8,
+            requested: "fake_second",
+            canonical: "fake_bidder",
+        };
+        for (input, recipient) in [(&mut first, receiver()), (&mut second, second_receiver)] {
+            let result = execution
+                .receiver(input, &recipient, &[0], disclosure(GeoMode::Pass))
+                .unwrap();
+            assert!(result.warnings.is_empty());
+            assert_eq!(result.decision, ReceiverDecision::Continue);
+        }
+        let bids = [bid("fake_first_bid"), bid("fake_second_bid")];
+        let first_scoped = scoped(7, &bids[0]);
+        let mut second_scoped = scoped(11, &bids[1]);
+        second_scoped.receiver = ReceiverFacts {
+            original_index: 8,
+            requested: "fake_second",
+            canonical: "fake_bidder",
+        };
+        assert!(
+            execution
+                .raw(&first_scoped.receiver, &[scoped(7, &bids[0])])
+                .unwrap()
+                .warnings
+                .is_empty()
+        );
+        assert!(
+            execution
+                .raw(
+                    &second_scoped.receiver,
+                    &[ScopedBid {
+                        original_index: 11,
+                        receiver: ReceiverFacts {
+                            original_index: 8,
+                            requested: "fake_second",
+                            canonical: "fake_bidder"
+                        },
+                        impression_index: 0,
+                        bid: &bids[1],
+                    }]
+                )
+                .unwrap()
+                .warnings
+                .is_empty()
+        );
+        assert_eq!(
+            execution
+                .aggregate(&[first_scoped, second_scoped])
+                .unwrap()
+                .keep,
+            [true, true]
+        );
+        assert_eq!(raw_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(aggregate_calls.load(Ordering::Relaxed), 1);
     }
 
     #[test]
