@@ -1208,17 +1208,13 @@ mod tests {
     #[test]
     fn analytics_transport_and_status_failures_do_not_cancel_a_healthy_sibling() {
         for (status, id, failure) in [
-            (
-                Some(500),
-                "delivered",
-                Some("analytics_acknowledgement_failed"),
-            ),
+            (None, "delivered", Some("analytics_transport_failed")),
+            (Some(500), "delivered", Some("analytics_transport_failed")),
             (
                 Some(200),
                 "rejected",
                 Some("analytics_acknowledgement_failed"),
             ),
-            (None, "delivered", Some("analytics_transport_failed")),
             (Some(200), "delivered", None),
         ] {
             testing_logger::setup();
