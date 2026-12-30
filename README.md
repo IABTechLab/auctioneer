@@ -137,7 +137,7 @@ not an implemented or qualified bidder.
 
 [`auctioneer.toml`](auctioneer.toml) is the direct runtime policy: root
 `schema_version = 1`, `host`, `account_defaults`, `accounts`, `bidders`,
-`features` and `floor_currency`. Existing EdgeZero typed validate/diff/push
+`features`, `floor_currency` and `modules`. Existing EdgeZero typed validate/diff/push
 commands consume that payload without `baked`, `startup` or `runtime` wrappers.
 Neutral compiled defaults are product data, never operator input to a build.
 CCPA and LMT enforcement default off; activity
@@ -147,8 +147,10 @@ The module contract separately requires General, enrichment and analytics to
 honor US opt-outs and malformed selected US Privacy input regardless of host,
 account or channel CCPA settings: withhold IDs/user FPD, coarsen geo/IP and
 preserve TID permission. Those bidder-policy switches cannot relax module
-data restrictions. Module runtime delivery still has its separate activation
-and qualification gates; this adds no setting or default.
+data restrictions. Ordered module execution requires discovered owners,
+explicit applicable timing, accepted resource facts and host capabilities;
+the reference leaves every module list empty and supplies no timing defaults.
+Native acceptance does not certify a physical adapter.
 Activity configuration accepts at most 128 rules per activity, 128 combined
 name/type entries per rule, and 128 UTF-8 bytes per component name. Runtime
 rule arrays replace inherited arrays; `rules = []` clears them.

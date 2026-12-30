@@ -12298,6 +12298,11 @@ mod tests {
         assert!(
             caller.functions["Context(ExchangeRun)::run_auction"]
                 .iter()
+                .any(|call| call.callee == "fold_prefanout_bookkeeping")
+        );
+        assert!(
+            caller.functions["Context(ExchangeRun)::fold_prefanout_bookkeeping"]
+                .iter()
                 .any(|call| call.callee == "entry")
         );
     }
@@ -12322,12 +12327,28 @@ mod tests {
     }
 
     fn assert_reporting_call_inventory(caller: &CallerInspection) {
-        assert_eq!(caller.functions.len(), 37);
+        let module_helpers = BTreeSet::from([
+            "Caller(CorePrepare)::validate_modules",
+            "Caller(CorePrepare)::prepare_modules",
+            "Context(ExchangeRun)::run_receiver_stage",
+            "Context(ExchangeRun)::run_bidder_sink",
+        ]);
+        assert_eq!(caller.functions.len(), 41);
         assert_eq!(
             caller
                 .functions
                 .keys()
                 .map(String::as_str)
+                .filter(|name| module_helpers.contains(name))
+                .collect::<BTreeSet<_>>(),
+            module_helpers
+        );
+        assert_eq!(
+            caller
+                .functions
+                .keys()
+                .map(String::as_str)
+                .filter(|name| !module_helpers.contains(name))
                 .collect::<BTreeSet<_>>(),
             [
                 "Caller(CorePrepare)::prepare_auction",

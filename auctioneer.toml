@@ -329,6 +329,32 @@ returnallbidstatus_default = false
 # endpoint = "https://mock-bidder.example.test/openrtb2/auction"
 # END BIDDER EXAMPLE
 
+# Module lists are invocation order, not registration or authorization. Empty
+# lists keep this reference inactive. Select only discovered, linked owners;
+# settings maps use their generated concrete fields beneath <owner>.settings.
+# Each list accepts at most 128 entries. Modules have no aliases or instances.
+# Request-stage activation requires modules.request_timing with positive
+# minimum_bidder_window_ms and construction_allowance_ms. Analytics activation
+# requires modules.analytics_timing with positive total_lifetime_ms. There are
+# no timing defaults: choose independently reviewed values for the actual host.
+# Configuration alone supplies neither host capabilities nor qualified funding.
+[modules]
+enrichment = []
+analytics = []
+
+[modules.general]
+processed_auction_request = []
+bidder_request = []
+raw_bidder_response = []
+all_processed_bid_responses = []
+auction_response = []
+
+[modules.enrichment_settings]
+
+[modules.analytics_settings]
+
+[modules.general_settings]
+
 # Optional floor-only currency conversion. Append this block to opt in; response
 # currency stays USD. expires_at is an exclusive Unix-second expiry, not a TTL.
 # Up to 256 three-uppercase-letter rates: finite positive USD per foreign unit.

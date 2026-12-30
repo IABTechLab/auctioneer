@@ -1,5 +1,6 @@
 //! Resource-retaining results and bounded, redacted failure diagnostics.
 
+use super::analytics::{PendingAnalytics, run as run_analytics};
 use super::{AuctionFunding, CompletionStatus};
 use crate::host_primitives::error_renderer::MAX_RENDERED_BODY_BYTES;
 use auctioneer_exchange::{AuctionError, AuctionOutcome};
@@ -139,12 +140,22 @@ impl Error for AuctionFailure {}
 /// Typed results retain their admission slot through inspection and projection.
 pub struct CompletedAuction {
     outcome: AuctionOutcome,
+    analytics: Option<PendingAnalytics>,
     funding: AuctionFunding,
 }
 
 impl CompletedAuction {
     pub(super) fn new(outcome: AuctionOutcome, funding: AuctionFunding) -> Self {
-        Self { outcome, funding }
+        Self {
+            outcome,
+            analytics: None,
+            funding,
+        }
+    }
+
+    pub(super) fn with_analytics(mut self, analytics: Option<PendingAnalytics>) -> Self {
+        self.analytics = analytics;
+        self
     }
 
     #[must_use]
@@ -152,9 +163,13 @@ impl CompletedAuction {
         &self.outcome
     }
 
-    /// Finalize the caller's local work without releasing its retained data.
+    /// Signal actual response completion, not collection or response construction.
+    /// Analytics is admitted separately and cannot delay or alter this result.
     pub fn finish(&mut self, status: CompletionStatus) {
         self.funding.finish(status);
+        if let Some(analytics) = self.analytics.take() {
+            let _disposition = analytics.finish_now(status, run_analytics);
+        }
     }
 
     /// Consume the original reducer result without a second selection or RNG pass.
@@ -162,8 +177,15 @@ impl CompletedAuction {
     /// # Errors
     /// Retains original funding with any projection failure.
     pub fn into_wire_response(self) -> Result<CompletedResponse, AuctionFailure> {
-        let Self { outcome, funding } = self;
-        CompletedResponse::from_projection(outcome.into_bid_response(), funding)
+        let Self {
+            outcome,
+            analytics,
+            funding,
+        } = self;
+        let mut projected =
+            CompletedResponse::from_projection(outcome.into_bid_response(), funding)?;
+        projected.analytics = analytics;
+        Ok(projected)
     }
 }
 
@@ -176,6 +198,7 @@ impl fmt::Debug for CompletedAuction {
 /// Wire data cannot be detached from the resources funding its retention.
 pub struct CompletedResponse {
     response: BidResponse,
+    analytics: Option<PendingAnalytics>,
     funding: AuctionFunding,
 }
 
@@ -185,7 +208,11 @@ impl CompletedResponse {
         funding: AuctionFunding,
     ) -> Result<Self, AuctionFailure> {
         match projection {
-            Ok(response) => Ok(Self { response, funding }),
+            Ok(response) => Ok(Self {
+                response,
+                analytics: None,
+                funding,
+            }),
             Err(error) => Err(AuctionFailure::new(
                 AuctionFailureReason::Engine(error),
                 funding,
@@ -204,6 +231,9 @@ impl CompletedResponse {
 
     pub fn finish(&mut self, status: CompletionStatus) {
         self.funding.finish(status);
+        if let Some(analytics) = self.analytics.take() {
+            let _disposition = analytics.finish_now(status, run_analytics);
+        }
     }
 }
 

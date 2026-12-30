@@ -10,13 +10,13 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ContextualError {
+pub(super) enum ContextualError {
     Malformed,
     NoSite,
     Construction,
 }
 
-fn facts(request: &BidRequest) -> Result<ContextualFacts<'_>, ContextualError> {
+pub(super) fn facts(request: &BidRequest) -> Result<ContextualFacts<'_>, ContextualError> {
     let Some(site) = request.site.as_ref() else {
         return Ok(ContextualFacts {
             site_domain: None,
@@ -93,7 +93,7 @@ fn ensure_growth(
     Ok(())
 }
 
-fn apply(
+pub(super) fn apply(
     request: &mut BidRequest,
     patch: ContextualPatch,
     limits: RequestConstructionLimits,

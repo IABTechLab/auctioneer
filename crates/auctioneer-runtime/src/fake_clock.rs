@@ -77,6 +77,17 @@ pub struct FakeClock {
 }
 
 impl FakeClock {
+    /// Compiler layout only; no clock, waiter, allocation or qualification.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub const fn storage_layouts() -> [(&'static str, usize, usize); 1] {
+        [(
+            "FakeClockMutex",
+            size_of::<Mutex<FakeClockInner>>(),
+            align_of::<Mutex<FakeClockInner>>(),
+        )]
+    }
+
     #[must_use]
     #[inline]
     pub fn new(start: OffsetDateTime) -> Self {

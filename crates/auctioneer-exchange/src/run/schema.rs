@@ -268,6 +268,8 @@ mod tests {
                 budget: CallBudget::new(1),
                 outbound_drops: Vec::new(),
                 schema_work,
+                module_warnings: Vec::new(),
+                module_drops: Vec::new(),
             }
         }
 

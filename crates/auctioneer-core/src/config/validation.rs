@@ -46,8 +46,6 @@ pub enum PolicyValidationError {
     CurrencyExpired,
     #[error("operator policy bidder activation invalid")]
     Activation,
-    #[error("operator policy module execution unavailable")]
-    ModulesUnavailable,
     #[error(transparent)]
     Module(#[from] auctioneer_provider::ModuleConfigError),
     #[error(transparent)]
@@ -139,7 +137,6 @@ fn validate_policy(
         .map_err(|_error| PolicyValidationError::Structure)?;
     if let Some(modules) = policy.modules.as_deref() {
         module_settings::validate_config(modules).map_err(PolicyValidationError::Module)?;
-        return Err(PolicyValidationError::ModulesUnavailable);
     }
     let mut host = super::policy_host::requested_policy_host(product_host, &policy.host);
     validate_requested_resources(&host.resource_limits)?;
@@ -651,7 +648,35 @@ mod tests {
     }
 
     #[test]
-    fn configured_modules_refuse_in_every_effective_policy_entrypoint_until_wired() {
+    fn valid_empty_module_policy_is_authoring_only_without_executor_side_effects() {
+        let catalog = catalog(infos());
+        let host = auctioneer_config_data::product_host_default();
+        let account = auctioneer_config_data::product_account_default();
+        let capacity = limits();
+        for modules in [json!({}), json!({"general_settings": {}})] {
+            let policy = policy(json!({"schema_version": 1_i32, "modules": modules,
+                "bidders": {"fake_base": {"enabled": false}, "fake_other": {"enabled": false}}}));
+            assert_eq!(
+                super::validate_effective_operator_policy(&policy, host, account, &catalog),
+                Ok(())
+            );
+            assert_eq!(
+                super::validate_operator_policy(
+                    &policy,
+                    &context(host, account, &catalog, &capacity)
+                ),
+                Ok(())
+            );
+            super::validate_compiled_policy(&policy, host, account)
+                .expect("valid empty module policy must pass compiled validation");
+            super::validate_compiled_operator_policy(&policy, host, account)
+                .expect("valid empty module policy must pass the public compiled validator");
+            no_callbacks();
+        }
+    }
+
+    #[test]
+    fn unlinked_module_names_refuse_in_every_effective_policy_entrypoint() {
         use super::PolicyValidationError;
         use auctioneer_provider::ModuleConfigError;
         use validator::Validate as _;
@@ -660,11 +685,6 @@ mod tests {
         let account = auctioneer_config_data::product_account_default();
         let capacity = limits();
         for (modules, expected, diagnostic) in [
-            (
-                json!({}),
-                PolicyValidationError::ModulesUnavailable,
-                "operator policy module execution unavailable",
-            ),
             (
                 json!({"enrichment": ["fake_context"]}),
                 PolicyValidationError::Module(ModuleConfigError {
@@ -696,11 +716,6 @@ mod tests {
                     reason: "unknown_module",
                 }),
                 "module configuration invalid: modules.general (unknown_module)",
-            ),
-            (
-                json!({"general_settings": {}}),
-                PolicyValidationError::ModulesUnavailable,
-                "operator policy module execution unavailable",
             ),
         ] {
             let policy = policy(json!({"schema_version": 1_i32, "modules": modules}));

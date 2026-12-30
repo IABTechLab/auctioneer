@@ -1,11 +1,15 @@
 //! `AuctionContext`.
 
 use crate::{account::ResolvedAccount, fanout::BidderFanout};
+use auctioneer_config_data::modules::{ModuleAnalyticsTiming, ModuleRequestTiming};
 use auctioneer_config_data::types::{BidderImplementationBinding, HostConfig};
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_privacy::HostRestrictionSource;
 use auctioneer_privacy::gcl::Gcl;
 use auctioneer_privacy::gvl::GvlStore;
+use auctioneer_provider::module_resources::{
+    ModuleExecutionSelection, ModuleResourceError, QualifiedModuleResources,
+};
 use auctioneer_provider::{
     BidderName, BidderRegistry, EntryPoint, FloorConversion, request_info::BidderSettingsSource,
 };
@@ -119,6 +123,64 @@ pub struct AuctionContext<'a> {
     /// Additional request-bound ceilings. Legacy low-level callers may omit
     /// them; an explicit source with no matching implementation fails closed.
     pub host_restrictions: Option<&'a dyn HostRestrictionSource>,
+    /// Borrowed selected module owners. The profile, actual demand, host services
+    /// and phase receipts must still be joined before a view, copy or callback.
+    pub modules: Option<&'a ModuleExecutionInput<'a>>,
+    /// The caller already holds the separate Aux peak/permit for this handoff.
+    /// False skips analytics projection, including transient admission pressure.
+    pub analytics_admitted: bool,
+}
+
+/// The consuming run borrows selected owners, never the authoring publication.
+/// This input supplies no qualification beyond the host's accepted record and
+/// no capacity beyond the existing prepaid phase receipts.
+pub struct ModuleExecutionInput<'a> {
+    resources: &'a QualifiedModuleResources,
+    selection: ModuleExecutionSelection<'a>,
+    request_timing: Option<ModuleRequestTiming>,
+    analytics_timing: Option<ModuleAnalyticsTiming>,
+}
+
+impl<'a> ModuleExecutionInput<'a> {
+    /// Recheck retained destination owners using the same discovery and domain.
+    /// The accepted host must already bind resources to its complete real profile.
+    ///
+    /// # Errors
+    /// Refuses foreign, duplicate, uncovered or out-of-domain selected owners.
+    pub fn try_new(
+        resources: &'a QualifiedModuleResources,
+        selection: ModuleExecutionSelection<'a>,
+        request_timing: Option<ModuleRequestTiming>,
+        analytics_timing: Option<ModuleAnalyticsTiming>,
+    ) -> Result<Self, ModuleResourceError> {
+        resources.admit_execution(&selection)?;
+        Ok(Self {
+            resources,
+            selection,
+            request_timing,
+            analytics_timing,
+        })
+    }
+
+    #[must_use]
+    pub const fn resources(&self) -> &QualifiedModuleResources {
+        self.resources
+    }
+
+    #[must_use]
+    pub const fn selection(&self) -> &ModuleExecutionSelection<'a> {
+        &self.selection
+    }
+
+    #[must_use]
+    pub const fn request_timing(&self) -> Option<ModuleRequestTiming> {
+        self.request_timing
+    }
+
+    #[must_use]
+    pub const fn analytics_timing(&self) -> Option<ModuleAnalyticsTiming> {
+        self.analytics_timing
+    }
 }
 
 /// Boot-funded source, retained growth and scratch checked before projection.
@@ -221,6 +283,8 @@ impl<'a> AuctionContext<'a> {
             credential_source: None,
             bidder_bindings: auctioneer_config_data::bidder_implementation_bindings(),
             host_restrictions: None,
+            modules: None,
+            analytics_admitted: false,
         }
     }
 
@@ -274,6 +338,8 @@ impl<'a> AuctionContext<'a> {
             credential_source: None,
             bidder_bindings: auctioneer_config_data::bidder_implementation_bindings(),
             host_restrictions: None,
+            modules: None,
+            analytics_admitted: false,
         }
     }
 }

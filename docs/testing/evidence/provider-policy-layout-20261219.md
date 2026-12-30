@@ -4,6 +4,84 @@ Recorded 2026-12-19 UTC for [PR #287](https://github.com/IABTechLab/auctioneer/p
 This is a compiler-layout witness, not runtime module activation, complete
 resource qualification, or evidence of guest or macOS fit.
 
+## Live Owner Capture, 2026-12-29
+
+The existing hosted CLI job
+[162801982660](https://github.com/IABTechLab/auctioneer/actions/runs/52611263125/job/162801982660)
+completed its temporary independent capture at head
+`979b8da1`. Its synthetic checkout
+`fb23a07f5f190cb55f1f9497208fb65a43b24129` and that head share tree
+`64605fe852296f7443b8208e25e536d922aeb869`.
+Rust 1.98.1, compiler commit
+`48a229ceaefd4985c50990b14116b6d856af0985`, LLVM 22.1.8,
+GNU readelf 2.46 and lock SHA-256
+`0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad`
+are unchanged. Both selected default-feature libraries report opt-level 0,
+profile debuginfo 0, debug assertions/overflow checks enabled, `test: false`
+and `fresh: false`; each selected library alone receives `-C debuginfo=2`.
+
+The unique Cargo-reported core archive SHA-256 is
+`f6b2bab590a8d859aab75c639311d58935908732e84cbf999a66d15bea12e29a`.
+Its HTTP `auction_inner` coroutine DIE `0x5a067` reports 15,600 bytes at
+`0x5a06c`, alignment 8 at `0x5a06e`. `PreparedState` at `0x264b`
+reports 4,024 bytes/alignment 8, `PreparedModules` at `0x2606` reports
+96/8, `FundedFailure` at `0x25aa` reports 1,040/8, and
+`ArcInner<AuctionBudget>` at `0x788d8` reports 32/8. Repeated owner records
+agree. The separate wrapper or a closure environment is not the HTTP future.
+
+The same temporary step compiles the actual owning `auctioneer-openrtb`
+library with the same metadata override. Its archive SHA-256 is
+`289bb7ff13dd10460bfe67b27bd888ed3b4b36da3f8f4793d449c56a708d32c5`.
+`ipnetwork` 0.21.1's `IpNetwork` reports **18 bytes, alignment 1**, at
+DIE `0x11952` (name `0x11953`, size `0x11957`, alignment `0x11959`),
+independently repeated at `0x150` (name `0x151`). This supplies the GNU fixture's previously missing private-type
+operand, not an inferred mirror or a qualification for another target.
+Both readers emitted no diagnostics and the output includes the final
+`Layout capture complete; all existing exact layout assertions still apply.`
+marker. The later CLI assertion failure is not the source of these leaves or
+a passing job.
+
+Under the maintainer's separate compile-only exception, one local invocation
+captured clean head `f8405f83305bc0f44d9bd85e4f9fbd1a44e8675a`, tree
+`b15d295e6eee0e4271a237587811bc07913c60c1`, on
+`aarch64-apple-darwin`. It used the existing target directory, the same
+compiler/lock/profile metadata, and the earlier documented sanitized command;
+no local test, Clippy, source proof or mutation ran. Apple dwarfdump 21.0.0
+read the unique core archive
+`12aef98cea5554e694d7e8f666788e3b5525a33f257421fa88e1fe3447e3088d`.
+Compilation and reading exited 0, reader stderr was empty, and the capture
+completion marker was printed. The ordinary GVL deleted-vendor build warnings
+do not make this a warning-free lint result.
+
+The macOS HTTP coroutine at `0x00014818` reports `0x3cf0` bytes/alignment 8;
+the fully qualified boxed HTTP pointer at `0x0002286f` points to that DIE.
+`PreparedState` at `0x000155c3` reports `0x0fb8`, `PreparedModules` at
+`0x0001565b` reports `0x60`, `FundedFailure` at `0x000158b4` reports
+`0x0410`, and the budget `ArcInner` at `0x00020321` reports `0x20`, all
+aligned to 8. These independently agree with the GNU owner leaves, not by
+copying a failed assertion or a production cost getter.
+
+| Owner | GNU Bytes/Alignment | macOS Bytes/Alignment |
+| --- | ---: | ---: |
+| HTTP future | 15,600 / 8 | 15,600 / 8 |
+| Prepared state | 4,024 / 8 | 4,024 / 8 |
+| Funded failure | 1,040 / 8 | 1,040 / 8 |
+| Shared auction ledger | 32 / 8 | 32 / 8 |
+| Module-state pointee (separate Context owner) | 96 / 8 | 96 / 8 |
+
+The unchanged independent 256-byte refusal-body term gives the exact owner
+sum `15_600 + 4_024 + 1_040 + 32 + 256 = 20_952`. The unchanged 800-byte
+audit/scope and 32-byte wire terms yield **21,784 bytes**. Refresh only the
+GNU/macOS owner leaves in existing exact assertions; preserve every other
+term, the two-auction equations, workload caps, headroom and separate
+unwitnessed-target branches. `PreparedModules` and the new General-plan
+heap pointee belong to the complete module Context qualification, not an
+extra unqualified frame allowance. Default-feature native layouts do not
+establish physical fit, fixture storage completeness, other feature graphs
+or guest readiness. Current-head hosted assertions, complete fixture/source
+acceptance and downstream qualification gates remain mandatory. Remove the
+temporary hosted capture after recording the witness.
+
 ## Checked General Plan Capture, 2026-12-29
 
 The temporary capture in the existing CLI job

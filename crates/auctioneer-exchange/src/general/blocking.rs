@@ -11,9 +11,9 @@ use auctioneer_runtime::serialized_json_bytes;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-struct ImpressionSlot {
-    original_index: usize,
-    request_index: usize,
+pub(super) struct ImpressionSlot {
+    pub original_index: usize,
+    pub request_index: usize,
 }
 
 struct RequestTransaction<'scope, 'mask> {
@@ -25,14 +25,14 @@ struct RequestTransaction<'scope, 'mask> {
     refusal: Option<GeneralError>,
 }
 
-struct Commit<'mask, D> {
-    request: BidRequest,
-    membership: Option<GeneralSelection<'mask>>,
-    decision: D,
+pub(super) struct Commit<'mask, D> {
+    pub request: BidRequest,
+    pub membership: Option<GeneralSelection<'mask>>,
+    pub decision: D,
 }
 
 /// A discarded invocation exposes neither a request nor a usable selection.
-struct RequestOutcome<'mask, D>(Result<Commit<'mask, D>, GeneralError>);
+pub(super) struct RequestOutcome<'mask, D>(pub Result<Commit<'mask, D>, GeneralError>);
 
 impl<'mask, D> From<Result<Commit<'mask, D>, GeneralError>> for RequestOutcome<'mask, D> {
     fn from(result: Result<Commit<'mask, D>, GeneralError>) -> Self {
@@ -40,7 +40,7 @@ impl<'mask, D> From<Result<Commit<'mask, D>, GeneralError>> for RequestOutcome<'
     }
 }
 
-fn processed_request<'mask>(
+pub(super) fn processed_request<'mask>(
     module: &dyn GeneralModule,
     facts: &ProcessedFacts<'_>,
     prospective: BidRequest,
@@ -60,7 +60,7 @@ fn processed_request<'mask>(
     Ok(transaction.finish(callback).into())
 }
 
-fn receiver_request(
+pub(super) fn receiver_request(
     module: &dyn GeneralModule,
     facts: &BidderFacts<'_>,
     prospective: BidRequest,
@@ -267,7 +267,7 @@ impl<'scope, 'mask> RequestTransaction<'scope, 'mask> {
     }
 }
 
-fn string_array<'a>(
+pub(super) fn string_array<'a>(
     fields: &'a Map<String, Value>,
     key: &str,
 ) -> Result<Option<&'a Vec<Value>>, GeneralError> {
@@ -315,7 +315,7 @@ fn union_strings(
 }
 
 #[derive(Clone, Copy)]
-enum CodeSet {
+pub(super) enum CodeSet {
     Banner,
     Attribute,
     Taxonomy,
@@ -333,6 +333,38 @@ impl CodeSet {
     }
 }
 
+pub(super) fn code_array<'fields>(
+    fields: &'fields Map<String, Value>,
+    key: &str,
+    codes: CodeSet,
+) -> Result<Option<&'fields Vec<Value>>, GeneralError> {
+    fields
+        .get(key)
+        .map(|member| {
+            let values = member.as_array().ok_or(GeneralError::InvalidAction)?;
+            if values
+                .iter()
+                .any(|value| value.as_i64().is_none_or(|code| !codes.contains(code)))
+            {
+                return Err(GeneralError::InvalidAction);
+            }
+            Ok(values)
+        })
+        .transpose()
+}
+
+pub(super) fn category_taxonomy(fields: &Map<String, Value>) -> Result<Option<i64>, GeneralError> {
+    fields
+        .get("cattax")
+        .map(|value| {
+            value
+                .as_i64()
+                .filter(|code| CodeSet::Taxonomy.contains(*code))
+                .ok_or(GeneralError::InvalidAction)
+        })
+        .transpose()
+}
+
 fn union_codes(
     fields: &mut Map<String, Value>,
     key: &str,
@@ -342,15 +374,7 @@ fn union_codes(
     if values.iter().any(|value| !codes.contains(*value)) {
         return Err(GeneralError::InvalidAction);
     }
-    if let Some(member) = fields.get(key) {
-        let existing = member.as_array().ok_or(GeneralError::InvalidAction)?;
-        if existing
-            .iter()
-            .any(|value| value.as_i64().is_none_or(|code| !codes.contains(code)))
-        {
-            return Err(GeneralError::InvalidAction);
-        }
-    }
+    code_array(fields, key, codes)?;
     if values.is_empty() {
         return Ok(());
     }
@@ -379,13 +403,7 @@ fn union_categories(
         return Err(GeneralError::InvalidAction);
     }
     let nonempty = string_array(fields, "bcat")?.is_some_and(|existing| !existing.is_empty());
-    let effective = match fields.get("cattax") {
-        None => 1,
-        Some(value) => value
-            .as_i64()
-            .filter(|code| CodeSet::Taxonomy.contains(*code))
-            .ok_or(GeneralError::InvalidAction)?,
-    };
+    let effective = category_taxonomy(fields)?.unwrap_or(1);
     let allowed = string_array(fields, "acat")?.is_some_and(|existing| !existing.is_empty());
     if (taxonomy != effective && (nonempty || values.is_empty())) || (!values.is_empty() && allowed)
     {
@@ -416,6 +434,18 @@ impl BidderActions for RequestTransaction<'_, '_> {
     fn add_blocking(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
         self.stage(change)
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn layouts() -> [super::LayoutRow; 6] {
+    [
+        super::layout::<ImpressionSlot>("ImpressionSlot"),
+        super::layout::<RequestTransaction<'static, 'static>>("RequestTransaction"),
+        super::layout::<Commit<'static, AuctionDecision>>("ProcessedCommit"),
+        super::layout::<Commit<'static, ReceiverDecision>>("ReceiverCommit"),
+        super::layout::<RequestOutcome<'static, AuctionDecision>>("ProcessedRequestOutcome"),
+        super::layout::<RequestOutcome<'static, ReceiverDecision>>("ReceiverRequestOutcome"),
+    ]
 }
 
 #[cfg(test)]

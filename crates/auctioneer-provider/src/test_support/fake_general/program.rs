@@ -40,6 +40,7 @@ pub enum ReceiverProgram {
     Reject {
         when: Predicate,
     },
+    RejectOriginalReceiver(usize),
     BlockReceiverName,
 }
 
@@ -164,6 +165,11 @@ impl FakeGeneralProgram {
             ReceiverProgram::Continue => {}
             ReceiverProgram::Reject { when } => {
                 if when.matches(facts.data)? {
+                    return Ok(ReceiverDecision::RejectReceiver);
+                }
+            }
+            ReceiverProgram::RejectOriginalReceiver(original_index) => {
+                if facts.receiver.original_index == original_index {
                     return Ok(ReceiverDecision::RejectReceiver);
                 }
             }
@@ -460,6 +466,68 @@ mod tests {
                 Ok(expected)
             );
         }
+    }
+
+    fn assert_receiver_identity(original_index: usize, decisions: [(usize, ReceiverDecision); 3]) {
+        let instance = create_general_with_program(FakeGeneralProgram {
+            receiver: ReceiverProgram::RejectOriginalReceiver(original_index),
+            ..FakeGeneralProgram::default()
+        });
+        for (receiver_index, expected) in decisions {
+            let mut actions = Actions::default();
+            assert_eq!(
+                instance.bidder_request(
+                    &BidderFacts {
+                        receiver: receiver(receiver_index, "fake_receiver"),
+                        root: root(),
+                        impressions: &[],
+                        data: None,
+                    },
+                    &mut actions
+                ),
+                Ok(expected)
+            );
+            assert!(actions.names.is_empty());
+            assert!(actions.kept.is_empty());
+            assert!(actions.removed.is_empty());
+            assert_eq!(actions.refused, 0);
+        }
+    }
+
+    #[test]
+    fn receiver_identity_program_rejects_original_zero_only() {
+        assert_receiver_identity(
+            0,
+            [
+                (0, ReceiverDecision::RejectReceiver),
+                (1, ReceiverDecision::Continue),
+                (9, ReceiverDecision::Continue),
+            ],
+        );
+    }
+
+    #[test]
+    fn receiver_identity_program_rejects_original_one_only() {
+        assert_receiver_identity(
+            1,
+            [
+                (1, ReceiverDecision::RejectReceiver),
+                (0, ReceiverDecision::Continue),
+                (9, ReceiverDecision::Continue),
+            ],
+        );
+    }
+
+    #[test]
+    fn receiver_identity_program_rejects_independent_original_nine_only() {
+        assert_receiver_identity(
+            9,
+            [
+                (9, ReceiverDecision::RejectReceiver),
+                (1, ReceiverDecision::Continue),
+                (0, ReceiverDecision::Continue),
+            ],
+        );
     }
 
     #[test]

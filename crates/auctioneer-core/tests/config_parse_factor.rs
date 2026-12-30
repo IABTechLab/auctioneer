@@ -1020,6 +1020,19 @@ mod tests {
         assert!(detail.contains(reason), "expected {reason}, got {detail}");
     }
 
+    fn assert_supplied_module_semantic_refusal(complete: &Value) {
+        let modules = complete.clone();
+        let data = json!({"schema_version": 1_u64, "modules": modules});
+        let structural: AuctioneerAppConfig = serde_json::from_value(data.clone()).unwrap();
+        structural
+            .validate()
+            .expect("the semantic activation refusal must be reached");
+        assert_production_error(
+            &Fixture::new(&envelope(&data)),
+            "config store extraction failed: Validation",
+        );
+    }
+
     #[test]
     fn production_resolution_funds_supplied_module_refusal_and_cleanup() {
         let names: Vec<_> = (0_usize..128)
@@ -1042,17 +1055,22 @@ mod tests {
             "analytics_timing": {"total_lifetime_ms": 31_u64},
             "enrichment_settings": {}, "analytics_settings": {}, "general_settings": {}
         });
-        for modules in [json!({}), complete.clone()] {
-            let data = json!({"schema_version": 1_u64, "modules": modules});
-            let structural: AuctioneerAppConfig = serde_json::from_value(data.clone()).unwrap();
-            structural
-                .validate()
-                .expect("the semantic activation refusal must be reached");
-            assert_production_error(
-                &Fixture::new(&envelope(&data)),
-                "config store extraction failed: Validation",
-            );
+        let empty = json!({"schema_version": 1_u64, "modules": {}});
+        let empty_policy: AuctioneerAppConfig = serde_json::from_value(empty.clone()).unwrap();
+        empty_policy
+            .validate()
+            .expect("empty activation is valid authoring");
+        let resolved =
+            guard_production_peak("empty-module-policy", &Fixture::new(&envelope(&empty)));
+        let retained = resolved.app.modules.as_deref().expect(
+            "valid empty module policy must remain present rather than become baked defaults",
+        );
+        assert!(retained.enrichment.is_empty());
+        assert!(retained.analytics.is_empty());
+        for (_stage, entries) in retained.general.entries() {
+            assert!(entries.is_empty());
         }
+        assert_supplied_module_semantic_refusal(&complete);
         let mut oversized_modules = complete;
         oversized_modules["enrichment"]
             .as_array_mut()

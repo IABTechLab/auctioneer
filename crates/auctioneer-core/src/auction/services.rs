@@ -1,5 +1,6 @@
 //! Explicit accepted resource facts and owned prepaid auction funding.
 
+use super::analytics::AnalyticsHost;
 use super::audit::{AuctionDisclosureScope, CompletionStatus};
 use auctioneer_config_data::types::{AccountConfig, BidderImplementationBinding, HostConfig};
 use auctioneer_exchange::BidderFanout;
@@ -37,6 +38,9 @@ pub struct AuctionServices<'host> {
     pub gcl: &'host Gcl,
     pub restrictions: &'host dyn HostRestrictionSource,
     pub credentials: Option<&'host dyn BidderCredentialSource>,
+    /// Productive completion lifetime backed by the host's existing Aux ledger.
+    /// A transport alone is not this capability. None refuses selected analytics.
+    pub analytics_host: Option<&'host Arc<AnalyticsHost>>,
     pub request_start: MonotonicInstant,
     pub outer_deadline: Option<MonotonicInstant>,
     pub now: OffsetDateTime,
@@ -469,6 +473,7 @@ mod tests {
                 catalog,
                 contracts: &[],
                 envelope: *envelope,
+                post_egress_peak_bytes: None,
                 domain: ModuleApplicabilityDomain {
                     settings_data_bytes: 0,
                     settings_list_cells: 0,
@@ -486,6 +491,7 @@ mod tests {
                 catalog: &records,
                 contracts: &[],
                 envelope: *envelope,
+                post_egress_peak_bytes: None,
                 domain: ModuleApplicabilityDomain {
                     settings_data_bytes: 0,
                     settings_list_cells: 0,

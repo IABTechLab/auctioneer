@@ -143,6 +143,8 @@ mod tests {
             "[host.ccpa]",
             "[host.lmt]",
             "[accounts.fake_publisher.ccpa.channel_enabled]",
+            "[modules.general]",
+            "[modules.general_settings]",
         ] {
             assert!(
                 rendered.contains(required),
@@ -201,6 +203,26 @@ mod tests {
                 .is_some_and(|channels| channels.web.is_some()),
             "the channel_enabled example must yield a parsed `web` tri-state",
         );
+    }
+
+    #[test]
+    fn inactive_module_reference_documents_all_orders_without_default_timing() {
+        let cfg: AuctioneerAppConfig = uncommented_root().try_into().unwrap();
+        let modules = cfg
+            .modules
+            .as_deref()
+            .expect("module reference must be retained");
+        assert!(modules.enrichment.is_empty());
+        assert!(modules.analytics.is_empty());
+        for (_, names) in modules.general.entries() {
+            assert!(names.is_empty());
+        }
+        assert!(modules.request_timing.is_none());
+        assert!(modules.analytics_timing.is_none());
+        assert!(modules.enrichment_settings.is_some());
+        assert!(modules.analytics_settings.is_some());
+        assert!(modules.general_settings.is_some());
+        cfg.validate().unwrap();
     }
 
     #[test]

@@ -47,12 +47,141 @@ pub(crate) struct BidderParticipation {
 }
 
 impl BidderParticipation {
+    /// Establish the post-privacy baseline without rediscovery or new identities.
+    pub(crate) fn retain_receivers(&mut self, permitted: &[BidderName]) {
+        self.per_bidder_imps
+            .retain(|name, _indices| permitted.contains(name));
+    }
+
+    pub(crate) fn retain_entries(&mut self, keep: &[bool]) -> Result<(), AuctionError> {
+        let count = self
+            .per_bidder_imps
+            .values()
+            .try_fold(0_usize, |total, indices| {
+                total
+                    .checked_add(indices.len())
+                    .ok_or(auctioneer_runtime::ResourceError::CapacityOverflow)
+            })?;
+        if count != keep.len() {
+            return Err(AuctionError::Internal(
+                "invalid module membership mask".into(),
+            ));
+        }
+        let mut entries = keep.iter();
+        self.per_bidder_imps.retain(|_name, indices| {
+            indices.retain(|_original_index| entries.next().copied().unwrap_or(false));
+            !indices.is_empty()
+        });
+        Ok(())
+    }
+
     pub(crate) fn bidder_imps(&self) -> &BTreeMap<BidderName, Vec<usize>> {
         &self.per_bidder_imps
     }
 
     pub(crate) fn take_disabled_bidder_warnings(&mut self) -> Vec<(BidderName, ErrorEntry)> {
         mem::take(&mut self.disabled_bidder_warnings)
+    }
+}
+
+#[cfg(test)]
+mod module_membership_tests {
+    use super::BidderParticipation;
+    use crate::response::ErrorEntry;
+    use auctioneer_provider::BidderName;
+    use std::collections::BTreeMap;
+
+    fn original() -> BidderParticipation {
+        BidderParticipation {
+            per_bidder_imps: BTreeMap::from([
+                (BidderName::new("fake_first"), vec![3, 0]),
+                (BidderName::new("fake_second"), vec![2]),
+                (BidderName::new("fake_third"), vec![1, 4]),
+            ]),
+            disabled_bidder_warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn privacy_baseline_only_retains_permitted_receivers_without_erasing_warnings() {
+        let mut participation = original();
+        assert!(
+            participation
+                .bidder_imps()
+                .contains_key(&BidderName::new("fake_second"))
+        );
+        participation.disabled_bidder_warnings.push((
+            BidderName::new("fake_disabled"),
+            ErrorEntry {
+                code: 6,
+                message: "fake disabled warning".into(),
+            },
+        ));
+        let permitted = [
+            BidderName::new("fake_third"),
+            BidderName::new("fake_foreign"),
+            BidderName::new("fake_first"),
+            BidderName::new("fake_third"),
+        ];
+        let before = permitted.clone();
+        participation.retain_receivers(&permitted);
+        assert_eq!(
+            participation.bidder_imps(),
+            &BTreeMap::from([
+                (BidderName::new("fake_first"), vec![3, 0]),
+                (BidderName::new("fake_third"), vec![1, 4]),
+            ])
+        );
+        assert_eq!(permitted, before);
+        let warnings = participation.take_disabled_bidder_warnings();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].0.as_str(), "fake_disabled");
+        assert_eq!(warnings[0].1.code, 6);
+        assert_eq!(warnings[0].1.message, "fake disabled warning");
+        participation.retain_receivers(&[]);
+        assert!(participation.bidder_imps().is_empty());
+    }
+
+    #[test]
+    fn processed_membership_mask_only_removes_original_pairs_without_renumbering() {
+        let mut participation = original();
+        assert_eq!(
+            participation.bidder_imps()[&BidderName::new("fake_first")],
+            [3, 0]
+        );
+        assert_eq!(
+            participation.bidder_imps()[&BidderName::new("fake_second")],
+            [2]
+        );
+        participation
+            .retain_entries(&[true, false, false, false, true])
+            .unwrap();
+        assert_eq!(
+            participation.bidder_imps(),
+            &BTreeMap::from([
+                (BidderName::new("fake_first"), vec![3]),
+                (BidderName::new("fake_third"), vec![4]),
+            ])
+        );
+    }
+
+    #[test]
+    fn malformed_processed_membership_mask_refuses_before_any_mutation() {
+        for keep in [vec![], vec![true; 4], vec![true; 6]] {
+            let mut participation = original();
+            let baseline = participation.bidder_imps().clone();
+            assert!(participation.retain_entries(&keep).is_err());
+            assert_eq!(participation.bidder_imps(), &baseline);
+        }
+    }
+
+    #[test]
+    fn processed_membership_accepts_empty_and_all_drop_masks_without_synthesizing_work() {
+        let mut participation = original();
+        participation.retain_entries(&[false; 5]).unwrap();
+        assert!(participation.bidder_imps().is_empty());
+        participation.retain_entries(&[]).unwrap();
+        assert!(participation.bidder_imps().is_empty());
     }
 }
 

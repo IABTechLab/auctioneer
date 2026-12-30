@@ -2,10 +2,16 @@
 
 use std::{error::Error, fmt};
 
-/// Resolve the exact configured literal after permission/funding, before factory work.
+/// Resolve the exact configured literal for authoring checks and admitted construction.
 /// This pure callback borrows only the owner's concrete settings, never host services.
+/// Configuration checks never construct a provider or grant runtime permission/funding.
+/// Runtime construction still resolves only after permission/funding and before factory work.
 pub type ModuleEndpointResolver<S> =
     for<'cfg> fn(Option<&'cfg S>) -> Result<crate::ConfiguredEndpoint<'cfg>, ModuleError>;
+
+pub(crate) fn module_url_is_canonical(raw: &str, parsed: &url::Url) -> bool {
+    raw == parsed.as_str()
+}
 
 /// Fixed failures, never provider text, rejected values or host diagnostics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

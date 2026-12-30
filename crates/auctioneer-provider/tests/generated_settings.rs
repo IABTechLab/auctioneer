@@ -15,11 +15,13 @@ mod tests {
         BuildWorkspace, install_synthetic_fake, prepare_synthetic_catalog, require_success,
     };
     use std::{
+        env,
         fmt::Write as _,
         fs,
         io::{Write as _, stderr},
         panic::catch_unwind,
         path::{Path, PathBuf},
+        process::Command,
         str::from_utf8,
     };
 
@@ -45,6 +47,9 @@ mod tests {
         );
         check_reference_module_bidder_collision(&workspace);
         install_general_fixture(&workspace);
+        install_recipient_fixtures(&workspace);
+        install_tcf_data(&workspace);
+        install_native_identity(&workspace);
         let output = workspace.cargo_package(
             "auctioneer-core",
             "test",
@@ -228,9 +233,9 @@ mod tests {
             "the actual SDK allocation case must execute once: {stdout}\n{diagnostic}"
         );
         let summary = if success {
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 48 filtered out"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out"
         } else {
-            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 48 filtered out"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 65 filtered out"
         };
         assert!(stdout.contains(summary), "{stdout}\n{diagnostic}");
         let measurements: Vec<_> = diagnostic
@@ -364,6 +369,87 @@ mod tests {
         assert!(!reference.join("mod.rs").exists());
     }
 
+    fn install_recipient_fixtures(workspace: &BuildWorkspace) {
+        for (role, key) in [
+            ("enrichment", "fake_enrichment_recipient"),
+            ("analytics", "fake_analytics_recipient"),
+        ] {
+            let canonical_key = format!("fake_{role}");
+            let canonical = workspace
+                .bidder()
+                .join("src/test_support")
+                .join(&canonical_key)
+                .join(format!("{role}.toml"));
+            let mut declaration: toml::Value =
+                toml::from_str(&fs::read_to_string(canonical).unwrap()).unwrap();
+            assert_eq!(declaration["key"].as_str(), Some(canonical_key.as_str()));
+            declaration["key"] = key.into();
+            let directory = workspace.bidder().join("src").join(role).join(key);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join(format!("{role}.toml")),
+                toml::to_string(&declaration).unwrap(),
+            )
+            .unwrap();
+            let source = recipient_forwarder(role, key);
+            fs::write(directory.join("mod.rs"), quote::quote!(#source).to_string()).unwrap();
+        }
+    }
+
+    fn recipient_forwarder(role: &str, key: &str) -> syn::File {
+        let role_name = syn::parse_str::<syn::Ident>(role).unwrap();
+        let owner = syn::parse_str::<syn::Ident>(key).unwrap();
+        let canonical = quote::format_ident!("fake_{role}");
+        let type_name = match role {
+            "enrichment" => "Enrichment",
+            "analytics" => "Analytics",
+            _ => panic!("unexpected synthetic recipient role"),
+        };
+        let provider = quote::format_ident!("{type_name}Provider");
+        let settings_view = quote::format_ident!("Fake{type_name}SettingsView");
+        let program = quote::format_ident!("Fake{type_name}Program");
+        let request = quote::format_ident!("{type_name}Request");
+        let response = quote::format_ident!("{type_name}Response");
+        let factory = quote::format_ident!("create_{role}_with_program");
+        let create = quote::format_ident!("create_{role}");
+        syn::parse2(quote::quote! {
+            use crate::#role_name::#provider;
+            use crate::module_settings::#role_name::#owner::Settings;
+            use crate::test_support::#canonical as fake;
+            use crate::{ConfiguredEndpoint, ModuleConfigError, ModuleConfigInput, ModuleError};
+
+            fn view(settings: Option<&Settings>) -> fake::#settings_view<'_> {
+                fake::#settings_view {
+                    endpoint: settings.and_then(|value| value.endpoint.as_deref()),
+                    forbid_construction: settings.and_then(|value| value.forbid_construction) == Some(true),
+                }
+            }
+
+            pub fn #create(settings: Option<&Settings>) -> Box<dyn #provider + '_> {
+                fake::#factory(view(settings), fake::#program::Run {
+                    request: fake::#request::Send,
+                    response: fake::#response::Decode { remaining: None },
+                })
+            }
+
+            pub fn configured_endpoint<'cfg>(
+                settings: Option<&'cfg Settings>,
+            ) -> Result<ConfiguredEndpoint<'cfg>, ModuleError> {
+                let endpoint = view(settings).endpoint.ok_or(ModuleError::InvalidInput)?;
+                ConfiguredEndpoint::new(endpoint).map_err(|_error| ModuleError::InvalidInput)
+            }
+
+            pub fn validate_config(input: ModuleConfigInput<'_, Settings>) -> Result<(), ModuleConfigError> {
+                let borrowed = input.settings.map(|settings| view(Some(settings)));
+                fake::validate_config(ModuleConfigInput {
+                    settings: borrowed.as_ref(),
+                    enabled: input.enabled,
+                })
+            }
+        })
+        .unwrap()
+    }
+
     fn install_general_fixture(workspace: &BuildWorkspace) {
         let stage = |facts: serde_json::Value, writes: bool| {
             serde_json::json!({
@@ -457,8 +543,167 @@ mod tests {
         }
     }
 
-    const EXPECTED_TESTS: [&str; 48] = [
-        "config_callbacks::effective_policy_refuses_linked_module_activation_until_executor_is_installed",
+    fn install_tcf_data(workspace: &BuildWorkspace) {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../auctioneer-privacy/tests/data/tcf_v2/valid_full_consent.txt");
+        copy(
+            &source,
+            &workspace.root().join(
+                "crates/auctioneer-core/tests/generated_general_modules/valid_full_consent.txt",
+            ),
+        );
+    }
+
+    fn identity_digest(label: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+        use sha2::{Digest as _, Sha256};
+        let encoded = serde_json::to_vec(&(label, parts)).unwrap();
+        Sha256::digest(encoded).into()
+    }
+
+    fn native_identity_receipt(
+        identities: &[(&str, [u8; 32])],
+        root_lock_matches: bool,
+    ) -> syn::Item {
+        let constants = identities.iter().map(|(name, digest)| {
+            let identifier = syn::parse_str::<syn::Ident>(name).unwrap();
+            quote::quote! {
+                pub(super) const #identifier: [u8; 32] = [#(#digest),*];
+            }
+        });
+        syn::parse_quote! {
+            mod fixture_identity {
+                #(#constants)*
+                pub(super) const ROOT_LOCK_MATCHES_CAPTURE: bool = #root_lock_matches;
+            }
+        }
+    }
+
+    fn native_compiler_identity(workspace: &BuildWorkspace, pins: &[u8]) -> Vec<u8> {
+        let rust_entries: Vec<_> = from_utf8(pins)
+            .unwrap()
+            .lines()
+            .filter(|line| line.split_whitespace().next() == Some("rust"))
+            .collect();
+        assert_eq!(rust_entries, ["rust 1.100.1"], "reviewed Rust pin required");
+        let mut command = Command::new("rustc");
+        command.env_clear().current_dir(workspace.root()).arg("-vV");
+        for name in [
+            "PATH",
+            "HOME",
+            "CARGO_HOME",
+            "RUSTUP_HOME",
+            "RUSTUP_TOOLCHAIN",
+            "TMPDIR",
+        ] {
+            if let Some(value) = env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        let output = workspace.command(&mut command);
+        require_success(&output, "finite fixture compiler identity");
+        let identity = from_utf8(&output.stdout).unwrap();
+        for (field, expected) in [
+            ("release", "1.100.1"),
+            ("commit-hash", "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"),
+        ] {
+            let values: Vec<_> = identity
+                .lines()
+                .filter_map(|line| line.split_once(": "))
+                .filter_map(|(name, value)| (name == field).then_some(value))
+                .collect();
+            assert_eq!(values, [expected], "reviewed compiler {field} required");
+        }
+        output.stdout
+    }
+
+    fn install_native_identity(workspace: &BuildWorkspace) {
+        use sha2::Digest as _;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let core = workspace.root().join("crates/auctioneer-core");
+        let path = core.join("tests/generated_general_modules/mod.rs");
+        let fixture = fs::read(&path).unwrap();
+        let consent =
+            fs::read(core.join("tests/generated_general_modules/valid_full_consent.txt")).unwrap();
+        let lock = fs::read(workspace.root().join("Cargo.lock")).unwrap();
+        let reviewed_lock = fs::read(root.join("Cargo.lock")).unwrap();
+        let tool_versions = fs::read(root.join(".tool-versions")).unwrap();
+        let actual_compiler = native_compiler_identity(workspace, &tool_versions);
+        let core_manifest = fs::read(core.join("Cargo.toml")).unwrap();
+        let provider_manifest = fs::read(workspace.bidder().join("Cargo.toml")).unwrap();
+        let evidence =
+            fs::read(root.join("docs/testing/evidence/provider-policy-layout-20261219.md"))
+                .unwrap();
+        let metadata = fs::read(workspace.bidder().join("src/meta.rs")).unwrap();
+        let validators = fs::read(
+            workspace
+                .root()
+                .join("crates/auctioneer-config/src/module_settings_codegen.rs"),
+        )
+        .unwrap();
+        let registry = fs::read(workspace.bidder().join("src/registry/mod.rs")).unwrap();
+        let features = identity_digest(
+            b"actual copied-core invocation",
+            &[
+                b"test --test generated_settings_contract --no-default-features; dev test-support",
+                &core_manifest,
+                &provider_manifest,
+            ],
+        );
+        let toolchain = identity_digest(
+            b"actual bounded compiler identity",
+            &[&actual_compiler, &tool_versions],
+        );
+        let lock_id = identity_digest(b"actual verified copied lock", &[&lock]);
+        let source = [
+            identity_digest(b"metadata source", &[&metadata, &fixture]),
+            identity_digest(b"validator source", &[&validators, &fixture]),
+            identity_digest(b"registry source", &[&registry, &fixture]),
+            identity_digest(
+                b"complete finite context source",
+                &[&fixture, &core_manifest, &provider_manifest],
+            ),
+        ];
+        let qualification = identity_digest(
+            b"conditional bounded native host review",
+            &[&evidence, &fixture, &consent],
+        );
+        let registry_storage = identity_digest(
+            b"canonical fixture registry storage",
+            &[&registry, &fixture],
+        );
+        let context_storage = identity_digest(b"finite context and setup storage", &[&fixture]);
+        let root_lock: [u8; 32] = sha2::Sha256::digest(&reviewed_lock).into();
+        let root_lock_matches = hex::encode(root_lock)
+            == "5eebc5c11f84b0885f83e222956d084930f6c442c532dc1c3545edf00b5634c2";
+        let [
+            metadata_source,
+            validator_source,
+            registry_source,
+            context_source,
+        ] = source;
+        let receipt = native_identity_receipt(
+            &[
+                ("FEATURES", features),
+                ("TOOLCHAIN", toolchain),
+                ("LOCK", lock_id),
+                ("ROOT_LOCK", root_lock),
+                ("METADATA", metadata_source),
+                ("VALIDATORS", validator_source),
+                ("REGISTRY", registry_source),
+                ("CONTEXT", context_source),
+                ("QUALIFICATION", qualification),
+                ("REGISTRY_STORAGE", registry_storage),
+                ("CONTEXT_STORAGE", context_storage),
+            ],
+            root_lock_matches,
+        );
+        let mut parsed = syn::parse_file(from_utf8(&fixture).unwrap()).unwrap();
+        parsed.items.push(receipt);
+        fs::write(path, quote::quote!(#parsed).to_string()).unwrap();
+    }
+
+    const EXPECTED_TESTS: [&str; 65] = [
+        "config_callbacks::effective_policy_accepts_linked_authoring_but_runtime_still_requires_qualification",
         "config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable",
         "generated_general_modules::tests::generated_general_program_reaches_every_real_trait_stage",
         "generated_general_modules::tests::generated_general_predicates_observe_presence_and_supplied_precision",
@@ -470,6 +715,23 @@ mod tests {
         "generated_general_modules::tests::auction_plan_retains_checked_general_order_and_selected_settings_after_policy_drop",
         "generated_general_modules::tests::generated_recipient_factories_preserve_typed_settings_and_nonempty_wire_outputs",
         "generated_general_modules::tests::generated_recipient_validation_and_forbidden_factories_remain_role_local",
+        "generated_general_modules::tests::finite_general_formula_covers_both_closed_programs",
+        "generated_general_modules::tests::finite_general_formula_refuses_layout_drift_and_overflow",
+        "generated_general_modules::tests::finite_general_corpus_refuses_drift_and_unreviewed_installation",
+        "generated_general_modules::tests::finite_general_live_processed_orders_outlive_authoring_policy",
+        "generated_general_modules::tests::finite_general_live_receiver_writes_remain_scoped",
+        "generated_general_modules::tests::finite_recipients_live_enrichment_and_analytics_complete_once",
+        "generated_general_modules::tests::finite_recipients_live_cancellation_and_aux_refusal_do_not_dispatch_analytics",
+        "generated_general_modules::tests::local_general_gdpr_without_bidder_consent_reads_exact",
+        "generated_general_modules::tests::local_general_optional_exact_observed_coarse",
+        "generated_general_modules::tests::local_general_required_exact_denial_skips_always",
+        "generated_general_modules::tests::local_general_required_exact_permitted_runs_always",
+        "generated_general_modules::tests::local_general_required_exact_precision_predicate_rejects",
+        "generated_general_modules::tests::module_host_fetch_controls_same_programs",
+        "generated_general_modules::tests::general_host_mixed_denied_missing_prefers_unavailable",
+        "generated_general_modules::tests::analytics_recipient_id_ceiling_controls_summary",
+        "generated_general_modules::tests::analytics_derived_sf1_optin_controls_summary",
+        "generated_general_modules::tests::analytics_host_skipped_reader_leaves_read_union",
         "config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners",
         "config_callbacks::effective_policy_rejects_module_aliases_from_operator_and_product_defaults",
         "generated_exchange_settings::tests::module_namespace_refuses_request_aliases_before_disabled_unknown_and_host_fallback",
@@ -522,7 +784,7 @@ mod tests {
         );
         assert!(
             stdout.contains(
-                "test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+                "test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
             ),
             "{stdout}"
         );
@@ -544,7 +806,7 @@ mod tests {
                 writeln!(output, "test {name} ... ok").unwrap();
             }
             output.push_str(
-                "test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             );
             output
         }
@@ -558,7 +820,7 @@ mod tests {
         assert!(catch_unwind(|| reconcile_tests(&report(&renamed))).is_err());
 
         let resource_stdout = format!(
-            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 48 filtered out\n"
+            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out\n"
         );
         // Synthetic report-parser input, not captured SDK allocation evidence.
         // Actual allocation measurements come from run_catalog_resource_variants.
@@ -581,7 +843,7 @@ mod tests {
         }
         assert!(
             catch_unwind(|| reconcile_resource_test(
-                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 49 filtered out",
+                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 66 filtered out",
                 resource_diagnostic,
                 256,
                 true
@@ -589,7 +851,7 @@ mod tests {
             .is_err()
         );
         let resource_failure = format!(
-            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 48 filtered out\n"
+            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 65 filtered out\n"
         );
         reconcile_resource_test(&resource_failure, resource_diagnostic, 256, false);
     }

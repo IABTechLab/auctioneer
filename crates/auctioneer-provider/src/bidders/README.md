@@ -71,8 +71,13 @@ factories alongside the existing role/key/resource-contract declarations. A
 non-bidder uses the shared enforcing `ModuleRequestSink`, never fabricated
 bidder names, bidder metadata or a separate HTTP client.
 Its metadata must retain the full canonical URL that destination validation
-compares; noncanonical spellings refuse before body construction. This does
-not rewrite bidder URLs. Module `[endpoint.fields]` is reserved, syntax-checked
+compares. Generated configuration validation resolves each enabled recipient's
+endpoint after its owner callback and rejects noncanonical spellings before
+publication; inactive supplied settings retain their owner syntax checks.
+The pure resolver borrows settings and must not construct a provider, query
+services or perform I/O. Runtime construction retains the same canonicality
+check before body construction. This does not rewrite bidder URLs or grant
+runtime permission/funding. Module `[endpoint.fields]` is reserved, syntax-checked
 metadata rather than an expansion API: the typed `configured_endpoint` hook
 is the sole actual destination resolver.
 
@@ -98,6 +103,31 @@ aggregation consumes separately qualified owner contributions; it does not
 automatically inspect these layouts. The registry owner's contribution and
 startup peak therefore need their owner accounting even before callbacks are invoked.
 This contract is not resource-readiness evidence.
+
+## Runtime Execution
+
+Adding a bidder still requires only its discovered owner directory; do not add
+its name to core, exchange, a transport switch or shared fixtures. Bidder
+requests continue through the same privacy, schema, credential, enforcing sink
+and fanout path. A module is a separate declared role, not a bidder alias or an
+alternate way to bypass that path.
+
+Portable preparation accepts the one runtime policy first. Active modules
+require an accepted resource profile, measured selected-policy applicability
+and existing prepaid receipts before selected settings are copied. The checked
+General order moves into the request plan; only selected module settings are
+retained. Empty activation lists do not require a module executor. Successful
+configuration validation alone does not authorize execution.
+
+Analytics additionally needs the host's explicit productive post-egress
+capability and its existing auxiliary permit and work ledger. The result
+retains only an authorized summary, selected settings and originating grants,
+not the request or authoring policy. Call `finish` on the completed portable
+result only when response delivery actually finishes; projecting or building
+the response is not completion. Errors and abandoned results do not dispatch
+analytics. An adapter without the required completion capability must leave
+analytics unavailable rather than construct another client, pool or ledger.
+Physical adapter qualification remains separate from native fixture execution.
 
 ## Source Layout
 

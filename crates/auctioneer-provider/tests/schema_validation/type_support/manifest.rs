@@ -36,8 +36,39 @@ const CALLER_SUPPORT_PATHS: [&str; 5] = [
     "crates/auctioneer-exchange/src/scrub/limits.rs",
 ];
 
+const MODULE_SEAM_PATHS: [&str; 19] = [
+    "crates/auctioneer-exchange/src/run/modules.rs",
+    "crates/auctioneer-exchange/src/general/mod.rs",
+    "crates/auctioneer-exchange/src/general/execution.rs",
+    "crates/auctioneer-exchange/src/general/blocking.rs",
+    "crates/auctioneer-exchange/src/general/instances.rs",
+    "crates/auctioneer-exchange/src/general/view.rs",
+    "crates/auctioneer-exchange/src/general/root.rs",
+    "crates/auctioneer-exchange/src/general/impression.rs",
+    "crates/auctioneer-exchange/src/enrichment/mod.rs",
+    "crates/auctioneer-exchange/src/enrichment/execution.rs",
+    "crates/auctioneer-exchange/src/enrichment/contextual.rs",
+    "crates/auctioneer-exchange/src/module_timing.rs",
+    "crates/auctioneer-provider/src/general/mod.rs",
+    "crates/auctioneer-provider/src/general_contract.rs",
+    "crates/auctioneer-provider/src/general_membership.rs",
+    "crates/auctioneer-provider/src/enrichment/mod.rs",
+    "crates/auctioneer-provider/src/enrichment_contract.rs",
+    "crates/auctioneer-provider/src/module_resources.rs",
+    "crates/auctioneer-provider/src/module_applicability.rs",
+];
+
+const MODULE_PLAN_PATHS: [&str; 2] = [
+    "crates/auctioneer-exchange/src/plan.rs",
+    "crates/auctioneer-provider/src/general_plan.rs",
+];
+
 fn model_paths() -> impl Iterator<Item = &'static str> {
-    MODEL_PATHS.into_iter().chain(CALLER_SUPPORT_PATHS)
+    MODEL_PATHS
+        .into_iter()
+        .chain(CALLER_SUPPORT_PATHS)
+        .chain(MODULE_SEAM_PATHS)
+        .chain(MODULE_PLAN_PATHS)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -266,8 +297,8 @@ pub(in crate::schema_validation) fn assert_controls_retained(result: &Inspection
 #[cfg(test)]
 mod tests {
     use super::{
-        CALLER_SUPPORT_PATHS, Drift, Inspection, MODEL_PATHS, Refusal, assert_controls_retained,
-        check, controls, digest, fixture_manifest,
+        CALLER_SUPPORT_PATHS, Drift, Inspection, MODEL_PATHS, MODULE_PLAN_PATHS, MODULE_SEAM_PATHS,
+        Refusal, assert_controls_retained, check, controls, digest, fixture_manifest,
     };
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -284,6 +315,9 @@ mod tests {
         let records = MODEL_PATHS
             .iter()
             .chain(&paths)
+            .chain(&CALLER_SUPPORT_PATHS)
+            .chain(&MODULE_SEAM_PATHS)
+            .chain(&MODULE_PLAN_PATHS)
             .map(|path| (*path, digest(path.as_bytes())))
             .collect::<BTreeMap<_, _>>();
         let source = |path: &str| {
@@ -351,8 +385,11 @@ mod tests {
         let bytes = b"model-source guard fixture".as_slice();
         let sha256 = digest(bytes);
         let source = |path: &str| {
-            (MODEL_PATHS.contains(&path) || CALLER_SUPPORT_PATHS.contains(&path))
-                .then_some((bytes, sha256.as_str()))
+            (MODEL_PATHS.contains(&path)
+                || CALLER_SUPPORT_PATHS.contains(&path)
+                || MODULE_SEAM_PATHS.contains(&path)
+                || MODULE_PLAN_PATHS.contains(&path))
+            .then_some((bytes, sha256.as_str()))
         };
         let manifest = fixture_manifest(&source).unwrap();
         assert_controls_retained(&Inspection {

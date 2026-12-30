@@ -14,14 +14,13 @@ mod construction;
 pub mod construction_diagnostics;
 pub mod context;
 pub mod debug;
-#[cfg(test)]
 mod enrichment;
 pub mod error;
 pub mod fanout;
-#[cfg(test)]
 mod general;
 pub mod limits;
 pub mod module_timing;
+pub mod module_transport;
 mod outcome;
 pub mod plan;
 mod privacy_projection;

@@ -49,6 +49,27 @@ pub(in crate::schema_validation) enum CallerUnit {
     ScrubFields,
     ScrubRoot,
     ScrubLimits,
+    ExchangeModules,
+    ExchangeGeneral,
+    ExchangeGeneralExecution,
+    ExchangeGeneralBlocking,
+    ExchangeGeneralInstances,
+    ExchangeGeneralView,
+    ExchangeGeneralRoot,
+    ExchangeGeneralImpression,
+    ExchangeEnrichment,
+    ExchangeEnrichmentExecution,
+    ExchangeEnrichmentContextual,
+    ExchangeModuleTiming,
+    ExchangePlan,
+    ProviderGeneral,
+    ProviderGeneralPlan,
+    ProviderGeneralContract,
+    ProviderGeneralMembership,
+    ProviderEnrichment,
+    ProviderEnrichmentContract,
+    ProviderModuleResources,
+    ProviderModuleApplicability,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -66,6 +87,33 @@ fn imp_support_unit(unit: CallerUnit) -> bool {
             | CallerUnit::ScrubFields
             | CallerUnit::ScrubRoot
             | CallerUnit::ScrubLimits
+    )
+}
+
+fn module_support_unit(unit: CallerUnit) -> bool {
+    matches!(
+        unit,
+        CallerUnit::ExchangeModules
+            | CallerUnit::ExchangeGeneral
+            | CallerUnit::ExchangeGeneralExecution
+            | CallerUnit::ExchangeGeneralBlocking
+            | CallerUnit::ExchangeGeneralInstances
+            | CallerUnit::ExchangeGeneralView
+            | CallerUnit::ExchangeGeneralRoot
+            | CallerUnit::ExchangeGeneralImpression
+            | CallerUnit::ExchangeEnrichment
+            | CallerUnit::ExchangeEnrichmentExecution
+            | CallerUnit::ExchangeEnrichmentContextual
+            | CallerUnit::ExchangeModuleTiming
+            | CallerUnit::ExchangePlan
+            | CallerUnit::ProviderGeneral
+            | CallerUnit::ProviderGeneralPlan
+            | CallerUnit::ProviderGeneralContract
+            | CallerUnit::ProviderGeneralMembership
+            | CallerUnit::ProviderEnrichment
+            | CallerUnit::ProviderEnrichmentContract
+            | CallerUnit::ProviderModuleResources
+            | CallerUnit::ProviderModuleApplicability
     )
 }
 
@@ -863,7 +911,7 @@ pub(in crate::schema_validation) enum Refusal {
     Context(super::Refusal),
 }
 
-const CALLER_PATHS: [(CallerUnit, &str); 21] = [
+const CALLER_PATHS: [(CallerUnit, &str); 42] = [
     (
         CallerUnit::CorePrepare,
         "crates/auctioneer-core/src/auction/prepare.rs",
@@ -948,6 +996,90 @@ const CALLER_PATHS: [(CallerUnit, &str); 21] = [
         CallerUnit::ScrubLimits,
         "crates/auctioneer-exchange/src/scrub/limits.rs",
     ),
+    (
+        CallerUnit::ExchangeModules,
+        "crates/auctioneer-exchange/src/run/modules.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneral,
+        "crates/auctioneer-exchange/src/general/mod.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralExecution,
+        "crates/auctioneer-exchange/src/general/execution.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralBlocking,
+        "crates/auctioneer-exchange/src/general/blocking.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralInstances,
+        "crates/auctioneer-exchange/src/general/instances.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralView,
+        "crates/auctioneer-exchange/src/general/view.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralRoot,
+        "crates/auctioneer-exchange/src/general/root.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralImpression,
+        "crates/auctioneer-exchange/src/general/impression.rs",
+    ),
+    (
+        CallerUnit::ExchangeEnrichment,
+        "crates/auctioneer-exchange/src/enrichment/mod.rs",
+    ),
+    (
+        CallerUnit::ExchangeEnrichmentExecution,
+        "crates/auctioneer-exchange/src/enrichment/execution.rs",
+    ),
+    (
+        CallerUnit::ExchangeEnrichmentContextual,
+        "crates/auctioneer-exchange/src/enrichment/contextual.rs",
+    ),
+    (
+        CallerUnit::ExchangeModuleTiming,
+        "crates/auctioneer-exchange/src/module_timing.rs",
+    ),
+    (
+        CallerUnit::ProviderGeneral,
+        "crates/auctioneer-provider/src/general/mod.rs",
+    ),
+    (
+        CallerUnit::ProviderGeneralContract,
+        "crates/auctioneer-provider/src/general_contract.rs",
+    ),
+    (
+        CallerUnit::ProviderGeneralMembership,
+        "crates/auctioneer-provider/src/general_membership.rs",
+    ),
+    (
+        CallerUnit::ProviderEnrichment,
+        "crates/auctioneer-provider/src/enrichment/mod.rs",
+    ),
+    (
+        CallerUnit::ProviderEnrichmentContract,
+        "crates/auctioneer-provider/src/enrichment_contract.rs",
+    ),
+    (
+        CallerUnit::ProviderModuleResources,
+        "crates/auctioneer-provider/src/module_resources.rs",
+    ),
+    (
+        CallerUnit::ProviderModuleApplicability,
+        "crates/auctioneer-provider/src/module_applicability.rs",
+    ),
+    (
+        CallerUnit::ExchangePlan,
+        "crates/auctioneer-exchange/src/plan.rs",
+    ),
+    (
+        CallerUnit::ProviderGeneralPlan,
+        "crates/auctioneer-provider/src/general_plan.rs",
+    ),
 ];
 
 struct ParsedSources {
@@ -1003,7 +1135,7 @@ fn check_imp_support_identity(
     sha256: &str,
     manifest: &Value,
 ) -> Result<(), Refusal> {
-    if !imp_support_unit(unit) {
+    if !imp_support_unit(unit) && !module_support_unit(unit) {
         return Ok(());
     }
     let rows = manifest
@@ -1499,7 +1631,10 @@ fn import_leaves(tree: &syn::UseTree, prefix: &str, leaves: &mut Vec<(String, St
 }
 
 fn imports(sources: &ParsedSources, owner: Owner, wanted: &[(&str, &str)]) -> Result<(), Refusal> {
-    let file = sources.file(owner)?;
+    imports_file(sources.file(owner)?, owner, wanted)
+}
+
+fn imports_file(file: &syn::File, owner: Owner, wanted: &[(&str, &str)]) -> Result<(), Refusal> {
     for (name, target) in wanted {
         let mut found = Vec::new();
         for item in &file.items {
@@ -1521,6 +1656,7 @@ fn imports(sources: &ParsedSources, owner: Owner, wanted: &[(&str, &str)]) -> Re
                                 | CallerUnit::RuntimeRoot
                                 | CallerUnit::ExchangeRoot
                                 | CallerUnit::BidderRoot
+                                | CallerUnit::ProviderGeneral
                         )
                     );
                     let visibility_matches = if public {
@@ -1602,6 +1738,15 @@ fn core_bindings(sources: &ParsedSources) -> Result<(), Refusal> {
             ("AuctionFunding", "super::AuctionFunding"),
             ("AuctionServices", "super::AuctionServices"),
             ("AuctioneerAppConfig", "crate::config::AuctioneerAppConfig"),
+            ("GeneralPlan", "auctioneer_provider::general::GeneralPlan"),
+            (
+                "ModuleDemand",
+                "auctioneer_provider::module_resources::ModuleDemand",
+            ),
+            (
+                "QualifiedModuleResources",
+                "auctioneer_provider::module_resources::QualifiedModuleResources",
+            ),
             (
                 "resolve_policy_host",
                 "crate::config::policy_host::resolve_policy_host",
@@ -1875,6 +2020,20 @@ fn core_rules() -> Vec<Rule> {
             },
         ),
         free_rule(
+            caller_anchor(CorePrepare, "validate_modules"),
+            syn::parse_quote! {
+                fn validate_modules(settings: &AuctioneerAppConfig, services: &AuctionServices<'_>)
+                    -> Result<bool, AuctionFailureReason> {}
+            },
+        ),
+        free_rule(
+            caller_anchor(CorePrepare, "prepare_modules"),
+            syn::parse_quote! {
+                fn prepare_modules(settings: &AuctioneerAppConfig, active: bool, mut plan: AuctionPlan)
+                    -> Result<(AuctionPlan, Option<Box<PreparedModules>>), AuctionFailureReason> {}
+            },
+        ),
+        free_rule(
             caller_anchor(NormalizedPrepare, "prepare"),
             syn::parse_quote! {
                 #[inline]
@@ -2029,6 +2188,7 @@ fn exchange_limit_rules() -> [Rule; 2] {
 fn exchange_rules() -> Vec<Rule> {
     use super::SourceRole::{ExchangeRun, ExchangeSchema, ExchangeSplit};
     let [name_cap, entry_cap] = exchange_limit_rules();
+    let [make_requests, receiver_stage, bidder_sink] = receiver_construction_rules();
     vec![
         name_cap,
         entry_cap,
@@ -2078,16 +2238,9 @@ fn exchange_rules() -> Vec<Rule> {
                 ) -> Result<Vec<PerBidderRequest>, AuctionError> {}
             },
         ),
-        free_rule(
-            context_anchor(ExchangeRun, "run_make_requests"),
-            syn::parse_quote! {
-                async fn run_make_requests(
-                    ctx: &AuctionContext<'_>, underlying: &BidRequest, pbr: &mut PerBidderRequest,
-                    gpc: Option<&str>, tmax: &TmaxResolution, projection: LegacyProjection<'_>,
-                    out: &mut MakeRequestsOutput,
-                ) {}
-            },
-        ),
+        make_requests,
+        receiver_stage,
+        bidder_sink,
         free_rule(
             context_anchor(ExchangeSchema, "admit"),
             syn::parse_quote! {
@@ -2116,6 +2269,48 @@ fn exchange_rules() -> Vec<Rule> {
                     disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)>,
                     bidder_cap_drops: Vec<BidderCapDrop>, outbound_drops: Vec<OutboundCapDrop>,
                     bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+                ) {}
+            },
+        ),
+    ]
+}
+
+fn receiver_construction_rules() -> [Rule; 3] {
+    use super::SourceRole::ExchangeRun;
+    [
+        free_rule(
+            context_anchor(ExchangeRun, "run_make_requests"),
+            syn::parse_quote! {
+                #[expect(
+                    clippy::too_many_arguments,
+                    reason = "one borrowed receiver stage joins the existing construction owners"
+                )]
+                async fn run_make_requests(
+                    ctx: &AuctionContext<'_>, underlying: &BidRequest, pbr: &mut PerBidderRequest,
+                    gpc: Option<&str>, tmax: &TmaxResolution, projection: LegacyProjection<'_>,
+                    out: &mut MakeRequestsOutput,
+                    receiver_stage: Option<modules::ReceiverStage<'_, '_, '_>>,
+                ) {}
+            },
+        ),
+        free_rule(
+            context_anchor(ExchangeRun, "run_receiver_stage"),
+            syn::parse_quote! {
+                fn run_receiver_stage(
+                    pbr: &mut PerBidderRequest, out: &mut MakeRequestsOutput,
+                    mut receiver_stage: Option<modules::ReceiverStage<'_, '_, '_>>,
+                    clock: &dyn auctioneer_runtime::Clock,
+                    deadline: auctioneer_runtime::MonotonicInstant,
+                ) -> bool {}
+            },
+        ),
+        free_rule(
+            context_anchor(ExchangeRun, "run_bidder_sink"),
+            syn::parse_quote! {
+                fn run_bidder_sink(
+                    ctx: &AuctionContext<'_>, pbr: &PerBidderRequest, adapter: &dyn Bidder,
+                    info_for_adapter: &BidderRequestInfo<'_>, validator: &BoundEndpointValidator<'_>,
+                    t_mr: auctioneer_runtime::MonotonicInstant, out: &mut MakeRequestsOutput,
                 ) {}
             },
         ),
@@ -2403,7 +2598,1482 @@ fn prefix(block: &syn::Block, anchor: SourceAnchor, supported: syn::Block) -> Re
     Ok(())
 }
 
-fn core_gates(matched: &[Matched]) -> Result<(), Refusal> {
+fn module_free_recipe(
+    file: &syn::File,
+    unit: CallerUnit,
+    name: &'static str,
+    expected: &syn::ItemFn,
+) -> Result<(), Refusal> {
+    let mut header = expected.clone();
+    header.block.stmts.clear();
+    let rule = free_rule(caller_anchor(unit, name), header.clone());
+    let (_, actual) = match_free(file, &rule, &header)?;
+    same(Owner::Caller(unit), &actual, expected.block.as_ref())
+}
+
+fn module_impl_recipe(
+    file: &syn::File,
+    unit: CallerUnit,
+    expected: &syn::ItemImpl,
+) -> Result<(), Refusal> {
+    let owner = Owner::Caller(unit);
+    let actual = only(
+        file.items.iter().filter_map(|item| {
+            if let syn::Item::Impl(implementation) = item
+                && tokens(&implementation.self_ty) == tokens(&expected.self_ty)
+                && same_impl_kind(implementation, expected)
+            {
+                Some(implementation)
+            } else {
+                None
+            }
+        }),
+        owner,
+    )?;
+    same(
+        owner,
+        &without_docs(syn::Item::Impl(actual.clone())),
+        &without_docs(syn::Item::Impl(expected.clone())),
+    )
+}
+
+fn module_method_recipe(
+    file: &syn::File,
+    unit: CallerUnit,
+    name: &'static str,
+    expected: &syn::ItemImpl,
+) -> Result<(), Refusal> {
+    let mut header = expected.clone();
+    for member in &mut header.items {
+        if let syn::ImplItem::Fn(method) = member {
+            method.block.stmts.clear();
+        }
+    }
+    let rule = method_rule(caller_anchor(unit, name), header.clone());
+    let (_, actual) = match_method(file, &rule, &header)?;
+    let [syn::ImplItem::Fn(method)] = expected.items.as_slice() else {
+        return Err(shape(Owner::Caller(unit)));
+    };
+    same(Owner::Caller(unit), &actual, &method.block)
+}
+
+fn module_production_recipe(
+    file: &syn::File,
+    unit: CallerUnit,
+    expected: &syn::File,
+) -> Result<(), Refusal> {
+    if !root_attributes(file) {
+        return Err(shape(Owner::Caller(unit)));
+    }
+    let test_attribute: syn::Attribute = syn::parse_quote!(#[cfg(test)]);
+    let items = file
+        .items
+        .iter()
+        .filter(|item| {
+            !matches!(item, syn::Item::Mod(module)
+            if module.ident == "tests"
+                && matches!(module.vis, syn::Visibility::Inherited)
+                && module.content.is_some()
+                && matches!(module.attrs.as_slice(), [attribute]
+                    if tokens(attribute) == tokens(&test_attribute)))
+        })
+        .cloned()
+        .map(without_docs)
+        .collect();
+    let actual = syn::File {
+        shebang: None,
+        frontmatter: None,
+        attrs: Vec::new(),
+        items,
+    };
+    let mut supported = expected.clone();
+    supported.items = supported.items.into_iter().map(without_docs).collect();
+    same(Owner::Caller(unit), &actual, &supported)
+}
+
+fn module_function_group(
+    file: &syn::File,
+    unit: CallerUnit,
+    expected: &syn::File,
+) -> Result<(), Refusal> {
+    let owner = Owner::Caller(unit);
+    for expected_item in &expected.items {
+        let syn::Item::Fn(wanted) = expected_item else {
+            return Err(shape(owner));
+        };
+        let actual = only(file.items.iter().filter(|candidate| {
+            matches!(candidate, syn::Item::Fn(function) if function.sig.ident == wanted.sig.ident)
+        }), owner)?;
+        same(
+            owner,
+            &without_docs(actual.clone()),
+            &without_docs(expected_item.clone()),
+        )?;
+    }
+    Ok(())
+}
+fn checked_plan_gate(general: &syn::File, auction: &syn::File) -> Result<(), Refusal> {
+    let mut expected = general_plan_declaration_recipe();
+    expected
+        .items
+        .push(syn::Item::Impl(general_plan_checked_recipe()));
+    expected
+        .items
+        .push(syn::Item::Fn(general_plan_link_recipe()));
+    expected
+        .items
+        .push(syn::Item::Impl(general_plan_debug_recipe()));
+    module_production_recipe(general, CallerUnit::ProviderGeneralPlan, &expected)?;
+    module_production_recipe(auction, CallerUnit::ExchangePlan, &auction_plan_recipe())
+}
+
+fn checked_plan_boundary(parsed: &ParsedSources) -> Result<(), Refusal> {
+    module(
+        parsed,
+        CallerUnit::BidderRoot,
+        &syn::parse_quote!(
+            mod general_plan;
+        ),
+    )?;
+    module(
+        parsed,
+        CallerUnit::BidderRoot,
+        &syn::parse_quote!(
+            pub mod general;
+        ),
+    )?;
+    module(
+        parsed,
+        CallerUnit::ExchangeRoot,
+        &syn::parse_quote!(
+            pub mod plan;
+        ),
+    )?;
+    imports(
+        parsed,
+        Owner::Caller(CallerUnit::ProviderGeneral),
+        &[("GeneralPlan", "crate::general_plan::GeneralPlan")],
+    )?;
+    imports(
+        parsed,
+        Owner::Caller(CallerUnit::ExchangeRoot),
+        &[("AuctionPlan", "plan::AuctionPlan")],
+    )?;
+    imports(
+        parsed,
+        Owner::Caller(CallerUnit::CorePrepare),
+        &[
+            ("AuctionPlan", "auctioneer_exchange::AuctionPlan"),
+            ("GeneralPlan", "auctioneer_provider::general::GeneralPlan"),
+            ("general", "auctioneer_provider::general"),
+        ],
+    )?;
+    imports(
+        parsed,
+        Owner::Caller(CallerUnit::ExchangeModules),
+        &[
+            ("AuctionPlan", "crate::AuctionPlan"),
+            ("GeneralPlan", "auctioneer_provider::general::GeneralPlan"),
+            ("ptr", "std::ptr"),
+        ],
+    )?;
+    checked_plan_gate(
+        parsed.file(Owner::Caller(CallerUnit::ProviderGeneralPlan))?,
+        parsed.file(Owner::Caller(CallerUnit::ExchangePlan))?,
+    )
+}
+
+fn module_seam_bindings(parsed: &ParsedSources) -> Result<(), Refusal> {
+    module(
+        parsed,
+        CallerUnit::ExchangeRoot,
+        &syn::parse_quote!(
+            mod general;
+        ),
+    )?;
+    module(
+        parsed,
+        CallerUnit::ExchangeRoot,
+        &syn::parse_quote!(
+            mod enrichment;
+        ),
+    )?;
+    module(
+        parsed,
+        CallerUnit::ExchangeRoot,
+        &syn::parse_quote!(
+            pub mod module_timing;
+        ),
+    )?;
+    for expected in [
+        syn::parse_quote!(
+            mod blocking;
+        ),
+        syn::parse_quote!(
+            pub(crate) mod execution;
+        ),
+        syn::parse_quote!(
+            mod impression;
+        ),
+        syn::parse_quote!(
+            mod instances;
+        ),
+        syn::parse_quote!(
+            mod root;
+        ),
+        syn::parse_quote!(
+            mod view;
+        ),
+    ] {
+        module(parsed, CallerUnit::ExchangeGeneral, &expected)?;
+    }
+    module(
+        parsed,
+        CallerUnit::ExchangeEnrichment,
+        &syn::parse_quote!(
+            pub(crate) mod execution;
+        ),
+    )?;
+    module(
+        parsed,
+        CallerUnit::ExchangeEnrichment,
+        &syn::parse_quote!(
+            mod contextual;
+        ),
+    )?;
+    let run = parsed.file(Owner::Context(SourceRole::ExchangeRun))?;
+    let declaration: syn::ItemMod = syn::parse_quote!(
+        mod modules;
+    );
+    let actual = only(
+        run.items.iter().filter_map(|item| {
+            if let syn::Item::Mod(module) = item
+                && module.ident == "modules"
+            {
+                Some(module)
+            } else {
+                None
+            }
+        }),
+        Owner::Context(SourceRole::ExchangeRun),
+    )?;
+    same(
+        Owner::Context(SourceRole::ExchangeRun),
+        actual,
+        &declaration,
+    )?;
+    module_request_imports(parsed)?;
+    module_execution_imports(parsed)?;
+    for unit in [
+        CallerUnit::ExchangeModules,
+        CallerUnit::ExchangeGeneralExecution,
+        CallerUnit::ExchangeGeneralBlocking,
+        CallerUnit::ExchangeEnrichmentExecution,
+        CallerUnit::ExchangeEnrichmentContextual,
+        CallerUnit::ExchangeModuleTiming,
+        CallerUnit::ExchangePlan,
+        CallerUnit::ProviderGeneralPlan,
+    ] {
+        let owner = Owner::Caller(unit);
+        checked_work_prelude_scope(parsed.file(owner)?).map_err(|_error| shape(owner))?;
+    }
+    Ok(())
+}
+
+fn module_request_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
+    imports(
+        parsed,
+        Owner::Caller(CallerUnit::ExchangeModules),
+        &[
+            (
+                "GeneralExecution",
+                "crate::general::execution::GeneralExecution",
+            ),
+            (
+                "GeneralExecutionInput",
+                "crate::general::execution::GeneralExecutionInput",
+            ),
+            (
+                "execute_enrichment",
+                "crate::enrichment::execution::execute",
+            ),
+            ("resolve_tmax", "crate::tmax::resolve_tmax"),
+            (
+                "EnrichedConstruction",
+                "crate::module_timing::EnrichedConstruction",
+            ),
+            (
+                "request_stage_cutoff",
+                "crate::module_timing::request_stage_cutoff",
+            ),
+            ("BidderParticipation", "crate::split::BidderParticipation"),
+            (
+                "checked_allocation_capacity",
+                "auctioneer_runtime::checked_allocation_capacity",
+            ),
+            (
+                "HostRestrictionSource",
+                "auctioneer_privacy::HostRestrictionSource",
+            ),
+            ("HostRestrictions", "auctioneer_privacy::HostRestrictions"),
+            ("Component", "auctioneer_privacy::Component"),
+            ("Duration", "std::time::Duration"),
+        ],
+    )
+}
+
+fn module_execution_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
+    imports(
+        parsed,
+        Owner::Caller(CallerUnit::ExchangeGeneralExecution),
+        &[
+            ("processed_request", "super::blocking::processed_request"),
+            ("receiver_request", "super::blocking::receiver_request"),
+            ("RequestOutcome", "super::blocking::RequestOutcome"),
+            ("Commit", "super::blocking::Commit"),
+            ("ImpressionSlot", "super::blocking::ImpressionSlot"),
+            ("GeneralPlan", "auctioneer_provider::general::GeneralPlan"),
+            (
+                "GeneralRegistration",
+                "auctioneer_provider::general::GeneralRegistration",
+            ),
+            ("GeneralInstances", "super::instances::GeneralInstances"),
+            (
+                "construct_instances",
+                "super::instances::construct_instances",
+            ),
+            ("root_blocks", "super::root::root_blocks"),
+            ("impression_facts", "super::impression::impression_facts"),
+            ("build_data", "super::view::build_data"),
+            (
+                "BidRequest",
+                "auctioneer_openrtb::types::bid_request::BidRequest",
+            ),
+            (
+                "request_stage_cutoff",
+                "crate::module_timing::request_stage_cutoff",
+            ),
+            (
+                "RequestConstructionLimits",
+                "crate::context::RequestConstructionLimits",
+            ),
+        ],
+    )
+}
+
+#[rustfmt::skip]
+fn host_window_recipe() -> syn::ItemImpl {
+    syn::parse_quote! {
+impl<'a> HostReadWindow<'a> {
+    pub(super) fn new(
+        clock: &'a dyn Clock,
+        deadline: AuctionDeadline,
+        request_timing: Option<ModuleRequestTiming>,
+        maximum_sync_duration: Duration,
+    ) -> Result<Self, AuctionError> {
+        let now = clock.now_monotonic();
+        if maximum_sync_duration.is_zero() || now >= deadline.deadline_at {
+            return Err(unavailable());
+        }
+        let cutoff = match request_timing {
+            Some(timing) => request_stage_cutoff(
+                deadline.deadline_at,
+                now,
+                Duration::from_millis(timing.minimum_bidder_window_ms),
+                Duration::from_millis(timing.construction_allowance_ms),
+            )
+            .map_err(|_error| unavailable())?,
+            None => deadline.deadline_at,
+        };
+        Ok(Self {
+            clock,
+            cutoff,
+            last: now,
+            maximum_sync_duration,
+        })
+    }
+
+    fn sample(&mut self) -> Result<MonotonicInstant, AuctionError> {
+        let now = self.clock.now_monotonic();
+        if now < self.last || now >= self.cutoff {
+            return Err(unavailable());
+        }
+        self.last = now;
+        Ok(now)
+    }
+
+    fn read(
+        &mut self,
+        component: Component<'static>,
+        source: Option<&dyn HostRestrictionSource>,
+    ) -> Result<Option<HostRestrictions>, AuctionError> {
+        let started = self.sample()?;
+        let answer = source.and_then(|host| host.module_restrictions(component));
+        let finished = self.sample()?;
+        let elapsed = finished
+            .checked_duration_since(started)
+            .ok_or_else(unavailable)?;
+        if elapsed > self.maximum_sync_duration {
+            return Err(unavailable());
+        }
+        Ok(answer)
+    }
+}
+    }
+}
+fn general_plan_declaration_recipe() -> syn::File {
+    syn::parse_quote! {
+        use crate::ModuleConfigError;
+        use crate::general_contract::GeneralRegistration;
+        use auctioneer_config::modules::{GeneralStage, GeneralStages};
+        use std::fmt;
+        use validator::Validate as _;
+        #[derive(Clone)]
+        pub struct GeneralPlan {
+            processed_auction_request: Vec<&'static GeneralRegistration>,
+            bidder_request: Vec<&'static GeneralRegistration>,
+            raw_bidder_response: Vec<&'static GeneralRegistration>,
+            all_processed_bid_responses: Vec<&'static GeneralRegistration>,
+            auction_response: Vec<&'static GeneralRegistration>,
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn snapshot_recipe() -> syn::ItemImpl {
+    syn::parse_quote! {
+impl ModuleHostSnapshot {
+    pub(super) fn capture(
+        selection: &ModuleExecutionSelection<'_>,
+        source: Option<&dyn HostRestrictionSource>,
+        mut window: HostReadWindow<'_>,
+    ) -> Result<Self, AuctionError> {
+        let stages = [
+            GeneralStage::ProcessedAuctionRequest,
+            GeneralStage::BidderRequest,
+            GeneralStage::RawBidderResponse,
+            GeneralStage::AllProcessedBidResponses,
+            GeneralStage::AuctionResponse,
+        ];
+        let general = stages.iter().try_fold(0_usize, |sum, stage| {
+            sum.checked_add(
+                selection
+                    .general
+                    .map_or(0, |plan| plan.for_stage(*stage).len()),
+            )
+            .ok_or(ResourceError::CapacityOverflow)
+        })?;
+        let count = general
+            .checked_add(selection.enrichment.len())
+            .and_then(|sum| sum.checked_add(selection.analytics.len()))
+            .ok_or(ResourceError::CapacityOverflow)?;
+        ensure_slots::<(Component<'static>, Option<HostRestrictions>)>(count)?;
+        let mut snapshot = Self {
+            entries: Vec::with_capacity(count),
+        };
+        if let Some(plan) = selection.general {
+            for stage in stages {
+                for owner in plan.for_stage(stage) {
+                    snapshot.insert(Component::General(owner.key), source, &mut window)?;
+                }
+            }
+        }
+        for owner in selection.enrichment {
+            snapshot.insert(Component::Rtd(owner.key), source, &mut window)?;
+        }
+        for owner in selection.analytics {
+            snapshot.insert(Component::Analytics(owner.key), source, &mut window)?;
+        }
+        window.sample()?;
+        snapshot.log_general_host_answers();
+        Ok(snapshot)
+    }
+
+    fn log_general_host_answers(&self) {
+        if self.entries.iter().any(|(component, answer)| {
+            matches!(component, Component::General(_)) && answer.is_none()
+        }) {
+            log::warn!(target: "auctioneer::modules", "general_host_ceiling_unavailable");
+            return;
+        }
+        for (component, answer) in &self.entries {
+            if matches!(component, Component::General(_))
+                && answer.is_some_and(|ceilings| !ceilings.allow_fetch)
+            {
+                log::warn!(target: "auctioneer::modules", "general_host_execution_denied");
+            }
+        }
+    }
+
+    fn insert(
+        &mut self,
+        component: Component<'static>,
+        source: Option<&dyn HostRestrictionSource>,
+        window: &mut HostReadWindow<'_>,
+    ) -> Result<(), AuctionError> {
+        if self
+            .entries
+            .iter()
+            .any(|(earlier, _)| *earlier == component)
+        {
+            return Ok(());
+        }
+        let answer = window.read(component, source)?;
+        self.entries.push((component, answer));
+        Ok(())
+    }
+}
+    }
+}
+fn general_plan_checked_recipe() -> syn::ItemImpl {
+    syn::parse_quote! {
+        impl GeneralPlan {
+            pub fn try_new(stages: &GeneralStages, registrations: &'static [GeneralRegistration],)
+                -> Result<Self, ModuleConfigError> {
+                Self::validate_activation(stages, registrations)?;
+                let resolve =
+                    |names: &[String]| -> Result<Vec<&'static GeneralRegistration>, ModuleConfigError> {
+                        let mut ordered = Vec::with_capacity(names.len());
+                        for name in names {
+                            ordered.push(linked_registration(name, registrations)?);
+                        }
+                        Ok(ordered)
+                    };
+                Ok(Self {
+                    processed_auction_request: resolve(&stages.processed_auction_request)?,
+                    bidder_request: resolve(&stages.bidder_request)?,
+                    raw_bidder_response: resolve(&stages.raw_bidder_response)?,
+                    all_processed_bid_responses: resolve(&stages.all_processed_bid_responses)?,
+                    auction_response: resolve(&stages.auction_response)?,
+                })
+            }
+            pub fn validate_activation(
+                stages: &GeneralStages, registrations: &'static [GeneralRegistration],
+            ) -> Result<(), ModuleConfigError> {
+                stages.validate().map_err(|_error| ModuleConfigError {
+                    field: "modules.general", reason: "invalid",
+                })?;
+                let mut protected_reader = false;
+                let mut receiver_writer = false;
+                for (stage, names) in stages.entries() {
+                    for name in names {
+                        let owner = linked_registration(name, registrations)?;
+                        if !owner.stages.iter().any(|entry| entry.stage == stage) {
+                            return Err(ModuleConfigError {
+                                field: "modules.general", reason: "unsupported_stage",
+                            });
+                        }
+                        for capability in owner.stages {
+                            protected_reader |= !capability.facts.is_empty();
+                            receiver_writer |= capability.stage == GeneralStage::BidderRequest
+                                && capability.may_add_blocking;
+                        }
+                    }
+                }
+                if protected_reader && receiver_writer {
+                    return Err(ModuleConfigError {
+                        field: "modules.general",
+                        reason: "protected_reader_receiver_writer_conflict",
+                    });
+                }
+                Ok(())
+            }
+            #[must_use]
+            pub fn for_stage(&self, stage: GeneralStage) -> &[&'static GeneralRegistration] {
+                match stage {
+                    GeneralStage::ProcessedAuctionRequest => &self.processed_auction_request,
+                    GeneralStage::BidderRequest => &self.bidder_request,
+                    GeneralStage::RawBidderResponse => &self.raw_bidder_response,
+                    GeneralStage::AllProcessedBidResponses => &self.all_processed_bid_responses,
+                    GeneralStage::AuctionResponse => &self.auction_response,
+                }
+            }
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn snapshot_reader_recipe() -> syn::ItemImpl {
+    syn::parse_quote! {
+impl HostRestrictionSource for ModuleHostSnapshot {
+    fn restrictions(&self, _requested: &str, _canonical: &str) -> HostRestrictions {
+        HostRestrictions::default()
+    }
+
+    fn module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions> {
+        self.entries
+            .iter()
+            .find(|(original, _)| *original == component)
+            .and_then(|(_, answer)| *answer)
+    }
+}
+    }
+}
+fn general_plan_link_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+        fn linked_registration(
+            name: &str, registrations: &'static [GeneralRegistration],
+        ) -> Result<&'static GeneralRegistration, ModuleConfigError> {
+            registrations.iter().find(|owner| owner.key == name).ok_or(ModuleConfigError {
+                field: "modules.general", reason: "unknown_module",
+            })
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn capture_host_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+pub(super) fn capture_host(
+    ctx: &AuctionContext<'_>,
+    request: &BidRequest,
+) -> (Option<ModuleHostSnapshot>, bool) {
+    let result = ctx
+        .modules
+        .map(|input| {
+            let deadline = resolve_tmax(
+                request.tmax.and_then(|value| u64::try_from(value).ok()),
+                ctx.host,
+                ctx.request_start,
+            )?
+            .with_outer_deadline(ctx.outer_deadline)
+            .deadline;
+            let selection = input.selection();
+            let request_stage = !selection.enrichment.is_empty()
+                || selection.general.is_some_and(|checked| {
+                    [
+                        GeneralStage::ProcessedAuctionRequest,
+                        GeneralStage::BidderRequest,
+                    ]
+                    .iter()
+                    .any(|stage| !checked.for_stage(*stage).is_empty())
+                });
+            let timing = if request_stage {
+                Some(input.request_timing().ok_or_else(|| {
+                    AuctionError::Internal("module request window unavailable".into())
+                })?)
+            } else {
+                None
+            };
+            let window = HostReadWindow::new(
+                ctx.clock,
+                deadline,
+                timing,
+                input.resources().envelope().maximum_sync_duration,
+            )?;
+            ModuleHostSnapshot::capture(selection, ctx.host_restrictions, window)
+        })
+        .transpose();
+    match result {
+        Ok(snapshot) => (snapshot, false),
+        Err(_error) => (None, true),
+    }
+}
+    }
+}
+fn general_plan_debug_recipe() -> syn::ItemImpl {
+    syn::parse_quote! {
+        impl fmt::Debug for GeneralPlan {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_struct("GeneralPlan").field(
+                    "stage_entries",
+                    &[
+                        self.processed_auction_request.len(), self.bidder_request.len(),
+                        self.raw_bidder_response.len(), self.all_processed_bid_responses.len(),
+                        self.auction_response.len(),
+                    ],
+                ).finish_non_exhaustive()
+            }
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn processed_stage_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn processed(
+        &mut self,
+        input: &RequestModuleInput<'_, 'run, 'budget>,
+        state: &mut RequestModuleState<'_>,
+    ) -> Result<(), AuctionError> {
+        let Some(driver) = self.general.as_mut() else {
+            return Ok(());
+        };
+        state.participation.retain_receivers(state.live);
+        let scope = OriginalModuleScope::capture(state.participation)?;
+        let entries = scope.requested(&input.plan.aliases.map)?;
+        let processed = if let Some(restrictions) = input.host {
+            driver.processed(
+                state.root.as_deref_mut().ok_or_else(unavailable)?,
+                &entries,
+                input.privacy,
+                restrictions,
+            )
+        } else {
+            Err(GeneralExecutionError::Unavailable)
+        };
+        drop(entries);
+        let (processed_outcome, failure) = match processed {
+            Ok(outcome) => (Some(outcome), None),
+            Err(error) => (driver.take_processed_outcome(), Some(error)),
+        };
+        if let Some(outcome) = processed_outcome {
+            self.reject_general |= !matches!(outcome.decision, ProcessedDecision::Continue);
+            if matches!(outcome.decision, ProcessedDecision::Continue) {
+                state.participation.retain_entries(&outcome.keep)?;
+                state
+                    .live
+                    .retain(|name| state.participation.bidder_imps().contains_key(name));
+            }
+            if !matches!(outcome.decision, ProcessedDecision::HostUnavailable) {
+                append_warnings(
+                    &outcome.warnings,
+                    &scope,
+                    state.bookkeeping,
+                    state.bundles,
+                    &mut self.warnings,
+                )?;
+            }
+        }
+        self.reject_general |= failure.is_some_and(|error| error != GeneralExecutionError::Expired);
+        self.reads = driver.derived_reads();
+        self.scope = Some(Box::new(scope));
+        Ok(())
+    }
+    }
+}
+fn auction_plan_recipe() -> syn::File {
+    syn::parse_quote! {
+        use crate::alias::ResolvedAliases;
+        use crate::budgets::{BootEnvelope, ResolvedBudgets};
+        use auctioneer_provider::{BidderName, general::GeneralPlan};
+        use std::collections::{BTreeMap, BTreeSet};
+        #[derive(Clone, Debug)]
+        #[non_exhaustive]
+        pub struct AuctionPlan {
+            pub aliases: ResolvedAliases,
+            pub disabled_bidders: BTreeSet<BidderName>,
+            pub budgets: ResolvedBudgets,
+            pub boot_envelope: Option<BootEnvelope>,
+            pub bidder_sample_rates: BTreeMap<BidderName, f64>,
+            pub general: Option<Box<GeneralPlan>>,
+        }
+        impl AuctionPlan {
+            #[must_use]
+            pub fn new(
+                aliases: ResolvedAliases, disabled_bidders: BTreeSet<BidderName>,
+                budgets: ResolvedBudgets, bidder_sample_rates: BTreeMap<BidderName, f64>,
+            ) -> Self {
+                Self {
+                    aliases, disabled_bidders, budgets, boot_envelope: None,
+                    bidder_sample_rates, general: None,
+                }
+            }
+            #[must_use]
+            pub fn with_boot_envelope(mut self, envelope: BootEnvelope) -> Self {
+                self.boot_envelope = Some(envelope);
+                self
+            }
+            #[must_use]
+            pub fn with_general_plan(mut self, general: GeneralPlan) -> Self {
+                self.general = Some(Box::new(general));
+                self
+            }
+            #[must_use]
+            pub fn general_plan(&self) -> Option<&GeneralPlan> {
+                self.general.as_deref()
+            }
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn finish_enrichment_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+fn finish_enrichment(
+    ctx: &AuctionContext<'_>,
+    timing: ModuleRequestTiming,
+    resolved: &mut TmaxResolution,
+    outcome: EnrichmentOutcome,
+    bookkeeping: &mut BookkeepingBudget,
+    warnings: &mut Vec<ErrorEntry>,
+) -> Result<Option<EnrichedConstruction>, AuctionError> {
+    for _warning in outcome.warnings {
+        let message = "enrichment module contribution discarded";
+        bookkeeping.warning(message)?;
+        warnings.push(ErrorEntry {
+            code: 10999,
+            message: message.into(),
+        });
+    }
+    if outcome.failure == Some(EnrichmentExecutionError::ClockRegressed) {
+        return Err(unavailable());
+    }
+    if outcome.failure.is_some() && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
+        let message = "enrichment stage unavailable";
+        bookkeeping.warning(message)?;
+        warnings.push(ErrorEntry {
+            code: 10999,
+            message: message.into(),
+        });
+    }
+    if outcome.invoked && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
+        let stamp = EnrichedConstruction::at_entry(
+            resolved.deadline.deadline_at,
+            ctx.clock.now_monotonic(),
+            Duration::from_millis(timing.minimum_bidder_window_ms),
+            Duration::from_millis(timing.construction_allowance_ms),
+            resolved.bidder_visible_tmax_ms,
+        )
+        .map_err(|_error| unavailable())?;
+        resolved.bidder_visible_tmax_ms = stamp.bidder_visible_tmax_ms();
+        return Ok(Some(stamp));
+    }
+    Ok(None)
+}
+    }
+}
+fn qualified_prepare_prefix() -> syn::Block {
+    syn::parse_quote! {{
+        funding.ensure(services.resources).map_err(AuctionFailureReason::Resource)?;
+        if services.deadline_spent() { return Err(AuctionFailureReason::Deadline); }
+        if !services.bindings_match() {
+            return Err(AuctionFailureReason::Unavailable(
+                "bidder implementation bindings do not match registry",
+            ));
+        }
+        let modules_active = validate_modules(settings, services)?;
+        let limits = &services.resources.inputs().limits;
+        let host = resolve_policy_host(services.product_host, settings, limits);
+        let AdmittedInput { raw, account, original_ext, headers, } =
+            admit_input(settings, input, &host, services)?;
+        let request = prepare(raw, &headers, &normalization_limits(limits))
+            .map_err(|error| AuctionFailureReason::invalid(&error))?;
+    }}
+}
+
+#[rustfmt::skip]
+fn request_output_initial_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    pub(super) fn new() -> Self {
+        Self {
+            construction: None,
+            warnings: Vec::new(),
+            tmax: None,
+            general: None,
+            scope: None,
+            reads: DerivedReadSet::from_requirements([]),
+            reject_general: false,
+        }
+    }
+    }
+}
+fn module_validation_recipe() -> syn::Block {
+    syn::parse_quote! {{
+        let Some(policy) = settings.modules.as_deref() else { return Ok(false); };
+        let active = !policy.enrichment.is_empty() || !policy.analytics.is_empty()
+            || policy.general.entries().iter().any(|(_, names)| !names.is_empty());
+        let unavailable = || AuctionFailureReason::Unavailable("module execution is unavailable");
+        let resources = if active {
+            Some(services.resources.module_resources().ok_or_else(unavailable)?,)
+        } else { None };
+        if let Some(checked_resource) = resources {
+            let demand = ModuleDemand::measure(policy).map_err(|_error| unavailable())?;
+            checked_resource.admit_demand(&demand).map_err(|_error| unavailable())?;
+        }
+        policy.validate().map_err(|_error| unavailable())?;
+        module_settings::validate_config(policy).map_err(|_error| unavailable())?;
+        if (!policy.enrichment.is_empty() || !policy.analytics.is_empty())
+            && services.fanout.module_transport().is_none()
+        { return Err(unavailable()); }
+        if !policy.analytics.is_empty()
+            && (services.analytics_host.is_none()
+                || resources.and_then(QualifiedModuleResources::analytics_peak_bytes).is_none())
+        { return Err(unavailable()); }
+        if let Some(analytics_host) = services.analytics_host
+            .filter(|_| !policy.analytics.is_empty())
+        {
+            let transport = services.fanout.module_transport().ok_or_else(unavailable)?;
+            if !analytics_host.matches_request_owner(transport, services.clock) {
+                return Err(unavailable());
+            }
+        }
+        Ok(active)
+    }}
+}
+
+#[rustfmt::skip]
+fn request_general_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    pub(super) fn run_general(
+        &mut self,
+        input: &RequestModuleInput<'_, 'run, 'budget>,
+        state: &mut RequestModuleState<'_>,
+    ) -> Result<(), AuctionError> {
+        let active = input.plan.general_plan().is_some()
+            || input
+                .ctx
+                .modules
+                .is_some_and(|module| !module.selection().enrichment.is_empty());
+        if !active {
+            return Ok(());
+        }
+        let resolved = resolve_tmax(
+            input
+                .request
+                .tmax
+                .and_then(|value| u64::try_from(value).ok()),
+            input.ctx.host,
+            input.ctx.request_start,
+        )?
+        .with_outer_deadline(input.ctx.outer_deadline);
+        self.reject_general = input.host_failed && input.plan.general_plan().is_some();
+        match general_driver(input.ctx, input.plan, resolved.deadline) {
+            Ok(driver) => self.general = driver.map(Box::new),
+            Err(_error) => self.reject_general = true,
+        }
+        let underlying = input.request;
+        *state.root = Some(Box::new(underlying.clone()));
+        self.processed(input, state)?;
+        self.tmax = Some(resolved);
+        Ok(())
+    }
+    }
+}
+fn module_projection_recipe() -> syn::Block {
+    syn::parse_quote! {{
+        let modules = if let Some(policy) = settings.modules.as_deref().filter(|_| active) {
+            let unavailable = || AuctionFailureReason::Unavailable("module execution is unavailable");
+            let general = if policy.general.entries().iter().any(|(_, names)| !names.is_empty()) {
+                Some(GeneralPlan::try_new(&policy.general, general::registrations())
+                    .map_err(|_error| unavailable())?,)
+            } else { None };
+            let resolve_enrichment = |name: &String| {
+                enrichment::registrations().iter().find(|owner| owner.key == name.as_str())
+                    .ok_or_else(unavailable)
+            };
+            let resolve_analytics = |name: &String| {
+                analytics::registrations().iter().find(|owner| owner.key == name.as_str())
+                    .ok_or_else(unavailable)
+            };
+            let enrichment = policy.enrichment.iter().map(resolve_enrichment)
+                .collect::<Result<Vec<_>, _>>()?;
+            let analytics = policy.analytics.iter().map(resolve_analytics)
+                .collect::<Result<Vec<_>, _>>()?;
+            if let Some(checked_general) = general { plan = plan.with_general_plan(checked_general); }
+            Some(Box::new(PreparedModules {
+                settings: RuntimeModuleSettings::project(policy), enrichment, analytics,
+                request_timing: policy.request_timing, analytics_timing: policy.analytics_timing,
+            }))
+        } else { None };
+        Ok((plan, modules))
+    }}
+}
+
+// Draft source recipes only. Not applied, executed, or proof authority.
+
+#[rustfmt::skip]
+fn request_rejection_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    pub(super) fn rejection(&self, clock: &dyn Clock) -> Option<TmaxResolution> {
+        let resolved = self.tmax.as_ref()?;
+        if self.reject_general && clock.now_monotonic() < resolved.deadline.deadline_at {
+            // Copy timing scalars without borrowing the independently moved warnings.
+            return Some(TmaxResolution {
+                bidder_visible_tmax_ms: resolved.bidder_visible_tmax_ms,
+                deadline: resolved.deadline,
+            });
+        }
+        None
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn request_enrich_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    pub(super) async fn enrich(
+        &mut self,
+        input: &RequestModuleInput<'_, 'run, 'budget>,
+        call_budget: &CallBudget,
+        root: &mut Option<Box<BidRequest>>,
+        bookkeeping: &mut BookkeepingBudget,
+    ) -> Result<(), AuctionError> {
+        let ctx = input.ctx;
+        let Some(module) = ctx
+            .modules
+            .filter(|module| !module.selection().enrichment.is_empty())
+        else {
+            return Ok(());
+        };
+        let resolved = self.tmax.as_mut().ok_or_else(unavailable)?;
+        if ctx.clock.now_monotonic() >= resolved.deadline.deadline_at {
+            return Ok(());
+        }
+        let timing = module.request_timing().ok_or_else(unavailable)?;
+        let limits = ctx.construction_limits.ok_or_else(unavailable)?;
+        let request = root.as_deref_mut().ok_or_else(unavailable)?;
+        let outcome = match execute_enrichment(
+            request,
+            EnrichmentExecutionInput {
+                owners: module.selection().enrichment,
+                settings: module.selection().settings.enrichment,
+                privacy: input.privacy,
+                restrictions: input.host.ok_or_else(unavailable)?,
+                transport: ctx.fanout.module_transport().ok_or_else(unavailable)?,
+                clock: ctx.clock,
+                deadline: resolved.deadline,
+                timing,
+                limits,
+                call_budget,
+                maximum_sync_duration: module.resources().envelope().maximum_sync_duration,
+                max_transport_bytes: ctx.host.resource_limits.max_transport_bytes,
+                max_decoded_bytes: ctx.host.resource_limits.max_decoded_bytes,
+                max_outbound_raw_bytes: usize::try_from(
+                    ctx.host.resource_limits.max_outbound_raw_bytes,
+                )
+                .map_err(|_error| ResourceError::CapacityOverflow)?,
+                max_impressions: u16::try_from(input.request.imp.len())
+                    .map_err(|_error| ResourceError::CapacityOverflow)?,
+                max_outbound_request_bytes: ctx.host.resource_limits.max_outbound_request_bytes,
+                max_parsed_nodes: ctx.host.resource_limits.max_parsed_nodes,
+            },
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(
+                error @ (EnrichmentExecutionError::CapacityUnavailable
+                | EnrichmentExecutionError::WindowUnavailable
+                | EnrichmentExecutionError::Expired),
+            ) => EnrichmentOutcome {
+                failure: Some(error),
+                ..EnrichmentOutcome::default()
+            },
+            Err(
+                EnrichmentExecutionError::Unavailable
+                | EnrichmentExecutionError::InvalidInput
+                | EnrichmentExecutionError::ClockRegressed,
+            ) => return Err(unavailable()),
+        };
+        self.construction = finish_enrichment(
+            ctx,
+            timing,
+            resolved,
+            outcome,
+            bookkeeping,
+            &mut self.warnings,
+        )?;
+        Ok(())
+    }
+    }
+}
+
+fn request_output_recipe() -> syn::ItemImpl {
+    let initial = request_output_initial_recipe();
+    let general = request_general_recipe();
+    let processed = processed_stage_recipe();
+    let rejection = request_rejection_recipe();
+    let enrich = request_enrich_recipe();
+    syn::parse_quote! {
+        impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
+            #initial #general #processed #rejection #enrich
+        }
+    }
+}
+
+// Component checks are also composed into the original receipt below.
+fn qualified_module_admission_gate(
+    preparation: &syn::Block,
+    validation: &syn::Block,
+    projection: &syn::Block,
+    modules: &syn::File,
+) -> Result<(), Refusal> {
+    let anchor = caller_anchor(CallerUnit::CorePrepare, "prepare_state");
+    let mut expected = qualified_prepare_prefix();
+    expected.stmts.extend(qualified_prepare_middle().stmts);
+    expected.stmts.extend(qualified_prepare_tail().stmts);
+    same(anchor.owner, preparation, &expected)?;
+    same(anchor.owner, validation, &module_validation_recipe())?;
+    same(anchor.owner, projection, &module_projection_recipe())?;
+    initial_module_admission_recipe(modules).map_err(|_error| shape(anchor.owner))
+}
+
+#[rustfmt::skip]
+fn qualified_prepare_middle() -> syn::Block {
+    syn::parse_quote! {{
+        *debug_requested = DebugPermission::requested(&request, *debug_requested);
+        auctioneer_privacy::validate_wire_signal_input(&request).map_err(AuctionFailureReason::Privacy)?;
+        let disabled = disabled_from_overlay(settings, services.bidders);
+        let aliases = resolve_aliases(&request, services.bidders, &disabled, &host.aliases)
+            .map_err(AuctionFailureReason::Engine)?;
+        let requested = participating_bidders(&request, services.bidders, &aliases.map);
+        let needed = |name: &str| {
+            requested.iter().any(|candidate| {
+                candidate.as_str() == name || aliases.map.bases.get(candidate)
+                    .is_some_and(|base| base.as_str() == name)
+            })
+        };
+        let budgets = resolve_policy_budgets(settings, services.product_host,
+            &account.selection, services.bidders, &aliases,);
+        let sample_rates = settings.bidders.iter().filter(|(name, _)| needed(name))
+            .filter_map(|(name, row)| {
+                row.sample_rate.map(|rate| (BidderName::new(name.as_str()), rate))
+            }).collect();
+        let timeouts = settings.bidders.iter().filter(|(name, _)| needed(name))
+            .filter_map(|(name, row)| {
+                row.timeout_ms.map(|timeout| (BidderName::new(name.as_str()), timeout))
+            }).collect::<BTreeMap<_, _>>();
+        let bidder_settings = RuntimeBidderSettings::project(settings, &requested, &aliases.map);
+    }}
+}
+
+#[rustfmt::skip]
+fn qualified_prepare_tail() -> syn::Block {
+    syn::parse_quote! {{
+        let base_plan = AuctionPlan::new(aliases, disabled, budgets, sample_rates).with_boot_envelope(
+            BootEnvelope {
+                max_transport_bytes: limits.max_transport_bytes,
+                max_decoded_bytes: limits.max_decoded_bytes,
+                construction_costs: services.resources.inputs().construction_costs,
+            },
+        );
+        let (final_plan, modules) = prepare_modules(settings, modules_active, base_plan)?;
+        if services.deadline_spent() { return Err(AuctionFailureReason::Deadline); }
+        Ok(PreparedState {
+            request, host, account, plan: final_plan, settings: bidder_settings,
+            floor_currency: settings.floor_currency.as_ref().map(|snapshot| FloorCurrencyConfig {
+                expires_at: snapshot.expires_at, usd_per_unit: snapshot.usd_per_unit.clone(),
+            }),
+            timeouts, features: resolve::resolved_features(settings), original_ext,
+            debug_requested: *debug_requested, modules,
+        })
+    }}
+}
+
+fn initial_module_admission_recipe(modules: &syn::File) -> Result<(), Refusal> {
+    module_free_recipe(
+        modules,
+        CallerUnit::ExchangeModules,
+        "admit_execution",
+        &initial_admission_recipe(),
+    )?;
+    module_free_recipe(
+        modules,
+        CallerUnit::ExchangeModules,
+        "plans_match",
+        &plans_match_recipe(),
+    )
+}
+
+#[rustfmt::skip]
+fn plans_match_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+        fn plans_match(actual: Option<&GeneralPlan>, selected: Option<&GeneralPlan>) -> bool {
+            match (actual, selected) {
+                (None, None) => true,
+                (Some(actual_plan), Some(selected_plan)) => ptr::eq(actual_plan, selected_plan),
+                _ => false,
+            }
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn initial_admission_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+        pub(super) fn admit_execution(ctx: &AuctionContext<'_>, plan: &AuctionPlan)
+            -> Result<(), AuctionError> {
+            if !plans_match(
+                plan.general_plan(),
+                ctx.modules.and_then(|input| input.selection().general),
+            ) { return Err(unavailable()); }
+            if let Some(input) = ctx.modules {
+                input.resources().admit_execution(input.selection())
+                    .map_err(|_error| unavailable())?;
+                let receipt = ctx.projection_reservation.ok_or_else(unavailable)?;
+                if ctx.construction_limits.is_none() || ctx.response_reservation.is_none() {
+                    return Err(unavailable());
+                }
+                if ((!input.selection().enrichment.is_empty() || !input.selection().analytics.is_empty())
+                    && ctx.host_restrictions.is_none())
+                    || (!input.selection().enrichment.is_empty()
+                        && (ctx.fanout.module_transport().is_none() || input.request_timing().is_none()))
+                { return Err(unavailable()); }
+                receipt.ensure_capacity(ChargeKind::Projection,
+                    input.resources().catalog_costs().context_per_auction_bytes,)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn processed_enrichment_gate(block: &syn::Block, modules: &syn::File) -> Result<(), Refusal> {
+    let anchor = context_anchor(super::SourceRole::ExchangeRun, "run_auction");
+    prefix(block, anchor, request_prefix_recipe())?;
+    request_helper_recipes(modules).map_err(|_error| shape(anchor.owner))
+}
+
+fn request_prefix_recipe() -> syn::Block {
+    let mut block: syn::Block = syn::parse_quote!({});
+    for fragment in [
+        run_identity_prefix_gate(),
+        live_identity_gate(),
+        module_request_start_recipe(),
+        module_rejection_recipe(),
+        module_request_end_recipe(),
+        sampled_identity_gate(),
+        materialization_identity_gate(),
+    ] {
+        block.stmts.extend(fragment.stmts);
+    }
+    block
+}
+
+fn request_helper_recipes(modules: &syn::File) -> Result<(), Refusal> {
+    let unit = CallerUnit::ExchangeModules;
+    module_free_recipe(modules, unit, "capture_host", &capture_host_recipe())?;
+    module_impl_recipe(modules, unit, &host_window_recipe())?;
+    module_impl_recipe(modules, unit, &snapshot_recipe())?;
+    module_impl_recipe(modules, unit, &snapshot_reader_recipe())?;
+    module_impl_recipe(modules, unit, &request_output_recipe())?;
+    module_free_recipe(
+        modules,
+        unit,
+        "finish_enrichment",
+        &finish_enrichment_recipe(),
+    )
+}
+
+fn enriched_tmax_gate(
+    block: &syn::Block,
+    modules: &syn::File,
+    timing: &syn::File,
+) -> Result<(), Refusal> {
+    processed_enrichment_gate(block, modules)?;
+    let anchor = context_anchor(super::SourceRole::ExchangeRun, "run_auction");
+    timing_recipes(timing).map_err(|_error| shape(anchor.owner))?;
+    dispatch_fence_recipe(block)
+}
+
+fn timing_recipes(file: &syn::File) -> Result<(), Refusal> {
+    let mut expected: syn::File = syn::parse_quote! {
+        use auctioneer_runtime::MonotonicInstant;
+        use std::time::Duration;
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum ModuleTimingError {
+            Expired, InvalidSettings, WindowUnavailable, ClockRegressed,
+            ConstructionAllowanceExceeded, AdvertisedWindowExceeded,
+        }
+        #[must_use = "check the original batch stamp immediately before dispatch"]
+        pub struct EnrichedConstruction {
+            deadline: MonotonicInstant, started_at: MonotonicInstant,
+            construction_allowance: Duration, bidder_visible_tmax_ms: u32,
+        }
+    };
+    expected.items.push(syn::Item::Fn(stage_cutoff_recipe()));
+    expected
+        .items
+        .push(syn::Item::Impl(enriched_construction_recipe()));
+    expected
+        .items
+        .push(syn::Item::Fn(analytics_deadline_recipe()));
+    expected.items.extend(timing_remaining_recipe().items);
+    module_production_recipe(file, CallerUnit::ExchangeModuleTiming, &expected)
+}
+
+#[rustfmt::skip]
+fn stage_cutoff_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+        pub fn request_stage_cutoff(
+            deadline: MonotonicInstant, now: MonotonicInstant,
+            minimum_bidder_window: Duration, construction_allowance: Duration,
+        ) -> Result<MonotonicInstant, ModuleTimingError> {
+            let remaining = request_time(deadline, now, minimum_bidder_window, construction_allowance)?;
+            let stage_window = remaining.checked_sub(minimum_bidder_window)
+                .and_then(|window| window.checked_sub(construction_allowance))
+                .filter(|window| !window.is_zero()).ok_or(ModuleTimingError::WindowUnavailable)?;
+            now.checked_add(stage_window).ok_or(ModuleTimingError::WindowUnavailable)
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn enriched_construction_recipe() -> syn::ItemImpl {
+    syn::parse_quote! {
+        impl EnrichedConstruction {
+            pub fn at_entry(
+                deadline: MonotonicInstant, now: MonotonicInstant,
+                minimum_bidder_window: Duration, construction_allowance: Duration,
+                existing_bidder_visible_tmax_ms: u32,
+            ) -> Result<Self, ModuleTimingError> {
+                let remaining = request_time(deadline, now, minimum_bidder_window, construction_allowance)?;
+                let bidder_window = remaining.checked_sub(construction_allowance)
+                    .filter(|window| *window >= minimum_bidder_window)
+                    .ok_or(ModuleTimingError::WindowUnavailable)?;
+                let capped_ms = bidder_window.as_millis()
+                    .min(u128::from(existing_bidder_visible_tmax_ms));
+                let bidder_visible_tmax_ms = u32::try_from(capped_ms)
+                    .map_err(|_error| ModuleTimingError::WindowUnavailable)?;
+                if bidder_visible_tmax_ms == 0 { return Err(ModuleTimingError::WindowUnavailable); }
+                Ok(Self { deadline, started_at: now, construction_allowance, bidder_visible_tmax_ms, })
+            }
+            #[must_use]
+            pub fn bidder_visible_tmax_ms(&self) -> u32 { self.bidder_visible_tmax_ms }
+            pub fn check_dispatch(self, now: MonotonicInstant) -> Result<u32, ModuleTimingError> {
+                let remaining = remaining_time(self.deadline, now)?;
+                let elapsed = now.checked_duration_since(self.started_at)
+                    .ok_or(ModuleTimingError::ClockRegressed)?;
+                if elapsed > self.construction_allowance {
+                    return Err(ModuleTimingError::ConstructionAllowanceExceeded);
+                }
+                if Duration::from_millis(u64::from(self.bidder_visible_tmax_ms)) > remaining {
+                    return Err(ModuleTimingError::AdvertisedWindowExceeded);
+                }
+                Ok(self.bidder_visible_tmax_ms)
+            }
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn analytics_deadline_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+        pub fn analytics_deadline(
+            completed_at: MonotonicInstant, host_deadline: MonotonicInstant, total_lifetime: Duration,
+        ) -> Result<MonotonicInstant, ModuleTimingError> {
+            let host_remaining = remaining_time(host_deadline, completed_at)?;
+            if total_lifetime.is_zero() { return Err(ModuleTimingError::InvalidSettings); }
+            completed_at.checked_add(total_lifetime.min(host_remaining))
+                .ok_or(ModuleTimingError::WindowUnavailable)
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn timing_remaining_recipe() -> syn::File {
+    syn::parse_quote! {
+        fn remaining_time(deadline: MonotonicInstant, now: MonotonicInstant,)
+            -> Result<Duration, ModuleTimingError> {
+            deadline.checked_duration_since(now).filter(|remaining| !remaining.is_zero())
+                .ok_or(ModuleTimingError::Expired)
+        }
+        fn request_time(
+            deadline: MonotonicInstant, now: MonotonicInstant,
+            minimum_bidder_window: Duration, construction_allowance: Duration,
+        ) -> Result<Duration, ModuleTimingError> {
+            let remaining = remaining_time(deadline, now)?;
+            if minimum_bidder_window.is_zero() || construction_allowance.is_zero() {
+                return Err(ModuleTimingError::InvalidSettings);
+            }
+            Ok(remaining)
+        }
+    }
+}
+
+#[derive(Default)]
+struct ModuleTimingBindings {
+    names: Vec<syn::Ident>,
+}
+
+impl visit_mut::VisitMut for ModuleTimingBindings {
+    fn visit_pat_ident_mut(&mut self, i: &mut syn::PatIdent) {
+        self.names.push(i.ident.clone());
+        visit_mut::visit_pat_ident_mut(self, i);
+    }
+}
+
+fn dispatch_fence_recipe(block: &syn::Block) -> Result<(), Refusal> {
+    let owner = Owner::Context(super::SourceRole::ExchangeRun);
+    let mut syntax = block.clone();
+    let mut bindings = ModuleTimingBindings::default();
+    bindings.visit_block_mut(&mut syntax);
+    for name in ["deadline", "enriched_construction"] {
+        if bindings.names.iter().filter(|ident| *ident == name).count() != 1 {
+            return Err(shape(owner));
+        }
+    }
+    let expected = dispatch_pair_recipe();
+    let first = expected.stmts.first().ok_or_else(|| shape(owner))?;
+    let matches = block
+        .stmts
+        .windows(expected.stmts.len())
+        .filter(|window| {
+            window
+                .first()
+                .is_some_and(|statement| tokens(statement) == tokens(first))
+        })
+        .collect::<Vec<_>>();
+    let [actual] = matches.as_slice() else {
+        return Err(shape(owner));
+    };
+    let supported = &expected.stmts;
+    same(owner, &quote!(#(#actual)*), &quote!(#(#supported)*))
+}
+
+#[rustfmt::skip]
+fn dispatch_pair_recipe() -> syn::Block {
+    syn::parse_quote! {{
+        if let Some(stamp) = enriched_construction
+            && stamp.check_dispatch(ctx.clock.now_monotonic()).is_err()
+        {
+            drop(calls);
+            drop(slots);
+            let response = short_circuit_tmax_expired(
+                underlying,
+                &capped,
+                &[],
+                &[],
+                bundles,
+                construction_diagnostics,
+                seatnonbid,
+                bidder_visible_tmax_ms,
+                auction_timestamp_ms,
+                ctx.features,
+                prebid_warnings,
+            );
+            return finish_outcome(
+                underlying,
+                ctx,
+                aliases,
+                response,
+                None,
+                debug,
+                ModuleTerminal {
+                    privacy: &privacy,
+                    reads: general_reads,
+                    host: frozen_module_host,
+                    receivers: analytics_receivers.as_ref(),
+                    general_rejected: false,
+                },
+            );
+        }
+        let results = if calls.is_empty() { Vec::new() } else {
+            ctx.fanout.send_all(calls, deadline).await.map_err(|err| match err {
+                FanoutInternalError::NoOutboundCapability => AuctionError::FanoutUnavailable,
+                FanoutInternalError::Internal(msg) => AuctionError::Internal(msg),
+                FanoutInternalError::BatchContractViolation { .. } => {
+                    AuctionError::Internal("outbound batch contract violation".to_owned())
+                }
+            })?
+        };
+    }}
+}
+
+fn receiver_module_gate(
+    block: &syn::Block,
+    receiver: &syn::Block,
+    sink: &syn::Block,
+) -> Result<(), Refusal> {
+    let owner = Owner::Context(super::SourceRole::ExchangeRun);
+    let mut expected = request_key_prefix_gate();
+    expected.stmts.extend(request_key_suffix_gate().stmts);
+    same(owner, block, &expected)?;
+    same(owner, receiver, &receiver_invocation_recipe())?;
+    same(owner, sink, &bidder_sink_recipe())
+}
+
+fn core_gates(matched: &[Matched], parsed: &ParsedSources) -> Result<(), Refusal> {
     use CallerUnit::{CorePrepare, ImplicitFill, NormalizedPrepare};
     exact_body(
         matched,
@@ -2426,30 +4096,14 @@ fn core_gates(matched: &[Matched]) -> Result<(), Refusal> {
         &implicit_gate(),
     )?;
     let anchor = caller_anchor(CorePrepare, "prepare_state");
-    prefix(
+    qualified_module_admission_gate(
         body(matched, anchor)?,
-        anchor,
-        syn::parse_quote! {{
-            funding.ensure(services.resources).map_err(AuctionFailureReason::Resource)?;
-            if services.deadline_spent() { return Err(AuctionFailureReason::Deadline); }
-            if !services.bindings_match() {
-                return Err(AuctionFailureReason::Unavailable(
-                    "bidder implementation bindings do not match registry",
-                ));
-            }
-            if settings.modules.is_some() {
-                return Err(AuctionFailureReason::Unavailable(
-                    "module execution is unavailable",
-                ));
-            }
-            let limits = &services.resources.inputs().limits;
-            let host = resolve_policy_host(services.product_host, settings, limits);
-            let AdmittedInput { raw, account, original_ext, headers, } =
-                admit_input(settings, input, &host, services)?;
-            let request = prepare(raw, &headers, &normalization_limits(limits))
-                .map_err(|error| AuctionFailureReason::invalid(&error))?;
-        }},
-    )
+        body(matched, caller_anchor(CorePrepare, "validate_modules"))?,
+        body(matched, caller_anchor(CorePrepare, "prepare_modules"))?,
+        parsed.file(Owner::Caller(CallerUnit::ExchangeModules))?,
+    )?;
+    checked_plan_boundary(parsed)?;
+    module_seam_bindings(parsed)
 }
 
 fn normalization_limits_gate() -> syn::Block {
@@ -2614,18 +4268,7 @@ fn scope_gate() -> syn::Block {
             }
             let decision = decisions.get(&pbr.bidder)
                 .ok_or_else(|| AuctionError::Internal("missing survivor privacy decision".into()))?;
-            let (pass_id, pass_geo) = match decision.gdpr {
-                AuctionPermissions::AllowAll => (true, true),
-                AuctionPermissions::Partial { pass_id, pass_geo, .. } => (pass_id, pass_geo),
-                AuctionPermissions::DenyBidRequest => (false, false),
-            };
-            let disclosure = ScrubDecisions {
-                pass_id: pass_id && decision.allow_host_ids, pass_geo,
-                transmit_ufpd: decision.transmit_ufpd,
-                transmit_precise_geo: decision.transmit_precise_geo,
-                transmit_tid: decision.transmit_tid, ccpa: decision.ccpa,
-                lmt: decision.lmt, coppa: decision.coppa,
-            };
+            let disclosure = receiver_scrub_decisions(decision);
             match limits {
                 Some(scope_limits) => apply_classified_with_limits(
                     &mut pbr.request, disclosure, keep_bits, audit,
@@ -2638,6 +4281,51 @@ fn scope_gate() -> syn::Block {
     }}
 }
 
+fn scope_recipes(parsed: &ParsedSources, matched: &[Matched]) -> Result<(), Refusal> {
+    use super::SourceRole::ExchangeRun;
+    let source = context_anchor(ExchangeRun, "scrub_bidder_requests");
+    exact_body(matched, source, &scope_gate())?;
+    imports(
+        parsed,
+        source.owner,
+        &[
+            ("BidderDecision", "auctioneer_privacy::BidderDecision"),
+            (
+                "AuctionPermissions",
+                "auctioneer_privacy::AuctionPermissions",
+            ),
+            ("ScrubDecisions", "crate::scrub::ScrubDecisions"),
+        ],
+    )?;
+    let expected: syn::ItemFn = syn::parse_quote! {
+        fn receiver_scrub_decisions(decision: &BidderDecision) -> ScrubDecisions {
+            let (pass_id, pass_geo) = match decision.gdpr {
+                AuctionPermissions::AllowAll => (true, true),
+                AuctionPermissions::Partial { pass_id, pass_geo, .. } => (pass_id, pass_geo),
+                AuctionPermissions::DenyBidRequest => (false, false),
+            };
+            ScrubDecisions {
+                pass_id: pass_id && decision.allow_host_ids,
+                pass_geo,
+                transmit_ufpd: decision.transmit_ufpd,
+                transmit_precise_geo: decision.transmit_precise_geo,
+                transmit_tid: decision.transmit_tid,
+                ccpa: decision.ccpa,
+                lmt: decision.lmt,
+                coppa: decision.coppa,
+            }
+        }
+    };
+    let mut header = expected.clone();
+    header.block.stmts.clear();
+    let rule = free_rule(
+        context_anchor(ExchangeRun, "receiver_scrub_decisions"),
+        header.clone(),
+    );
+    let (_, actual) = match_free(parsed.file(source.owner)?, &rule, &header)?;
+    same(source.owner, &actual, expected.block.as_ref())
+}
+
 #[rustfmt::skip]
 fn run_identity_prefix_gate() -> syn::Block {
     syn::parse_quote! {{
@@ -2645,9 +4333,7 @@ fn run_identity_prefix_gate() -> syn::Block {
         let debug_permission = DebugPermission::resolve(underlying, ctx.debug_requested, ctx.account.config);
         let max_calls = u32::try_from(ctx.host.resource_limits.max_outbound_requests).unwrap_or(u32::MAX);
         if let Some(limits) = ctx.construction_limits { limits.ensure(underlying)?; }
-        if plan.general_plan().is_some() {
-            return Err(AuctionError::Internal("module execution is unavailable".into(),));
-        }
+        modules::admit_execution(ctx, plan)?;
         let ResolvedPrivacy { context: mut privacy, projection, } = resolve_privacy(ctx, underlying, plan)?;
         let mut bundles: BTreeMap<BidderName, BidderResultBundle> = BTreeMap::new();
         let mut seatnonbid: BTreeMap<BidderName, Vec<NonBidRow>> = BTreeMap::new();
@@ -2713,6 +4399,12 @@ fn live_identity_gate() -> syn::Block {
             }
             if decision.fetch_denial.is_none() { live.push(bidder.clone()); }
         }
+    }}
+}
+
+#[rustfmt::skip]
+fn sampled_identity_gate() -> syn::Block {
+    syn::parse_quote! {{
         let sampled = apply_sampling(live, aliases, &plan.bidder_sample_rates, ctx.rng, &mut bundles,);
         let cap = ctx.host.resource_limits.max_bidders_per_auction.max(1);
         let (survivors, bidder_cap_drops) = apply_max_bidder_names(sampled, cap);
@@ -2720,9 +4412,81 @@ fn live_identity_gate() -> syn::Block {
 }
 
 #[rustfmt::skip]
+fn module_request_start_recipe() -> syn::Block {
+    syn::parse_quote! {{
+        let mut module_root = None;
+        let (module_host, module_host_failed) = modules::capture_host(ctx, underlying);
+        let frozen_module_host = module_host.as_ref()
+            .map(|snapshot| -> &dyn HostRestrictionSource { snapshot });
+        let mut analytics_receivers = modules::capture_analytics(ctx, &live)?;
+        let mut request_modules = modules::RequestModuleOutput::new();
+        let call_budget = CallBudget::new(max_calls);
+        request_modules.run_general(
+            &modules::RequestModuleInput {
+                ctx, plan, request: underlying, privacy: &privacy,
+                host: frozen_module_host, host_failed: module_host_failed,
+            },
+            &mut modules::RequestModuleState {
+                root: &mut module_root, participation: &mut participation, live: &mut live,
+                bookkeeping: &mut bookkeeping, bundles: &mut bundles,
+            },
+        )?;
+    }}
+}
+
+#[rustfmt::skip]
+fn module_rejection_recipe() -> syn::Block {
+    syn::parse_quote! {{
+        if let Some(resolved) = request_modules.rejection(ctx.clock) {
+            let mut warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
+            warnings.append(&mut request_modules.warnings);
+            fold_prefanout_bookkeeping(
+                BTreeMap::new(), disabled_bidder_warnings, Vec::new(), Vec::new(), &mut bundles,
+            );
+            let response = ResponseInput {
+                bidder_visible_tmax_ms: resolved.bidder_visible_tmax_ms,
+                auction_timestamp_ms: auction_timestamp(ctx), return_all_bid_status, seatnonbid,
+                bundles, construction_diagnostics: BTreeMap::new(), prebid_errors: Vec::new(),
+                prebid_warnings: warnings,
+            };
+            let debug = AuctionDebug {
+                permission: debug_permission,
+                capture: (debug_permission == DebugPermission::Allowed)
+                    .then(|| Capture::new(max_calls)),
+                deadline_at: resolved.deadline.deadline_at,
+            };
+            return finish_outcome(underlying, ctx, aliases, response, None, debug,
+                ModuleTerminal {
+                    privacy: &privacy, reads: request_modules.reads, host: frozen_module_host,
+                    receivers: analytics_receivers.as_ref(), general_rejected: true,
+                },
+            )?.into_general_rejection();
+        }
+    }}
+}
+
+#[rustfmt::skip]
+fn module_request_end_recipe() -> syn::Block {
+    syn::parse_quote! {{
+        request_modules.enrich(
+            &modules::RequestModuleInput {
+                ctx, plan, request: underlying, privacy: &privacy,
+                host: frozen_module_host, host_failed: module_host_failed,
+            },
+            &call_budget, &mut module_root, &mut bookkeeping,
+        ).await?;
+        let modules::RequestModuleOutput {
+            reads: general_reads, scope: module_scope, mut general, tmax: module_tmax,
+            warnings: mut module_warnings, construction: enriched_construction, ..
+        } = request_modules;
+        let effective_request = module_root.as_deref().unwrap_or(underlying);
+    }}
+}
+
+#[rustfmt::skip]
 fn materialization_identity_gate() -> syn::Block {
     syn::parse_quote! {{
-        let grouped = capture_grouped_request(underlying, participation)?;
+        let grouped = capture_grouped_request(effective_request, participation)?;
         grouped.ensure_supplement_capacity(&survivors,
             ctx.host.resource_limits.max_parsed_nodes,
             usize::try_from(ctx.host.resource_limits.max_outbound_raw_bytes).unwrap_or(usize::MAX),)?;
@@ -2739,12 +4503,20 @@ fn materialization_identity_gate() -> syn::Block {
             let retained_growth = u64::try_from(survivors.len())
                 .map_err(|_overflow| ResourceError::CapacityOverflow)?
                 .checked_mul(retained_per_scope_bytes).ok_or(ResourceError::CapacityOverflow)?;
+            let legacy_context = construction_diagnostic_costs(
+                u32::try_from(survivors.len()).map_err(|_error| ResourceError::CapacityOverflow)?,
+            ).context_per_auction_bytes;
+            let complete_context = ctx.modules.map_or(legacy_context, |input| {
+                input.resources().catalog_costs().context_per_auction_bytes
+            });
+            if complete_context < legacy_context {
+                return Err(ResourceError::Exhausted { kind: ChargeKind::Projection, }.into());
+            }
             let charge = grouped.projection_charge(&survivors)?
                 .checked_add(retained_growth).ok_or(ResourceError::CapacityOverflow)?
-                .checked_add(reusable_scratch_bytes).and_then(|bytes| {
-                    bytes.checked_add(construction_diagnostic_costs(
-                        u32::try_from(survivors.len()).ok()?).context_per_auction_bytes,)
-                }).ok_or(ResourceError::CapacityOverflow)?;
+                .checked_add(reusable_scratch_bytes)
+                .and_then(|bytes| bytes.checked_add(complete_context))
+                .ok_or(ResourceError::CapacityOverflow)?;
             receipt.ensure_capacity(ChargeKind::Projection, charge)?;
         }
         let mut capped = materialize_per_bidder(&grouped, &survivors, aliases,
@@ -2752,11 +4524,12 @@ fn materialization_identity_gate() -> syn::Block {
         drop(survivors);
         drop(grouped);
         let mut prebid_warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
+        prebid_warnings.append(&mut module_warnings);
         if debug_permission == DebugPermission::AccountDenied {
             bookkeeping.warning("debug disabled for account")?;
             prebid_warnings.push(account_denied_warning());
         }
-        let bookkeeping_charge = bookkeeping.retained_peak()?;
+        let mut bookkeeping_charge = bookkeeping.retained_peak()?;
         if let Some(receipt) = ctx.response_reservation {
             receipt.ensure_capacity(ChargeKind::Response,
                 resource::with_debug(bookkeeping_charge, max_calls)?,)?;
@@ -2767,9 +4540,13 @@ fn materialization_identity_gate() -> syn::Block {
 #[rustfmt::skip]
 fn construction_identity_gate() -> syn::Block {
     syn::parse_quote! {{
-        let req_tmax_ms = underlying.tmax.and_then(|t| u64::try_from(t).ok());
-        let resolved = resolve_tmax(req_tmax_ms, ctx.host, ctx.request_start)?
-            .with_outer_deadline(ctx.outer_deadline);
+        let resolved = match module_tmax {
+            Some(resolved_module_tmax) => resolved_module_tmax,
+            None => resolve_tmax(
+                effective_request.tmax.and_then(|t| u64::try_from(t).ok()),
+                ctx.host, ctx.request_start,
+            )?.with_outer_deadline(ctx.outer_deadline),
+        };
         let bidder_visible_tmax_ms = resolved.bidder_visible_tmax_ms;
         let deadline = resolved.deadline;
         let mut debug = AuctionDebug {
@@ -2790,28 +4567,37 @@ fn construction_identity_gate() -> syn::Block {
             let response = short_circuit_tmax_expired(underlying, &capped, &disabled_bidder_warnings,
                 &bidder_cap_drops, bundles, BTreeMap::new(), seatnonbid, bidder_visible_tmax_ms,
                 auction_timestamp_ms, ctx.features, prebid_warnings,);
-            return finish_outcome(underlying, ctx, aliases, response, None, debug);
+            return finish_outcome(underlying, ctx, aliases, response, None, debug,
+                ModuleTerminal {
+                    privacy: &privacy, reads: general_reads, host: frozen_module_host,
+                    receivers: analytics_receivers.as_ref(), general_rejected: false,
+                },
+            );
         }
-        drop(decisions);
         let gpc = underlying.regs.as_ref().and_then(|r| r.ext.as_ref())
             .and_then(|e| e.gpc.as_deref());
         let mut make_requests_output = MakeRequestsOutput {
             bidder_pairs: Vec::new(), bidder_pre_errors: BTreeMap::new(),
             construction_diagnostics: BTreeMap::new(), timing: BTreeMap::new(),
-            budget: CallBudget::new(
-                u32::try_from(ctx.host.resource_limits.max_outbound_requests).unwrap_or(u32::MAX),),
+            budget: call_budget,
             outbound_drops: Vec::new(),
             schema_work: native_schema_work_budget(ctx.schema_scratch_bytes),
+            module_warnings: Vec::new(), module_drops: Vec::new(),
         };
         for pbr in &mut capped {
             if ctx.clock.now_monotonic() >= deadline.deadline_at { break; }
-            run_make_requests(ctx, underlying, pbr, gpc, &resolved, projection,
-                &mut make_requests_output,).await;
+            let receiver_stage = modules::receiver_stage(
+                general.as_deref_mut(), module_scope.as_deref(), plan, underlying,
+                &pbr.bidder, &decisions, ctx.account.config.ip_keep_bits(),
+            )?;
+            run_make_requests(ctx, effective_request, pbr, gpc, &resolved, projection,
+                &mut make_requests_output, receiver_stage,
+            ).await;
         }
     }}
 }
 
-fn run_locals(matched: &[Matched]) -> Result<(), Refusal> {
+fn run_locals(matched: &[Matched], parsed: &ParsedSources) -> Result<(), Refusal> {
     let anchor = context_anchor(super::SourceRole::ExchangeRun, "run_auction");
     let block = body(matched, anchor)?;
     let handoffs = block
@@ -2839,6 +4625,10 @@ fn run_locals(matched: &[Matched]) -> Result<(), Refusal> {
     let expected = [
         run_identity_prefix_gate(),
         live_identity_gate(),
+        module_request_start_recipe(),
+        module_rejection_recipe(),
+        module_request_end_recipe(),
+        sampled_identity_gate(),
         materialization_identity_gate(),
         construction_identity_gate(),
         syn::parse_quote!({
@@ -2848,8 +4638,20 @@ fn run_locals(matched: &[Matched]) -> Result<(), Refusal> {
                 construction_diagnostics,
                 mut timing,
                 outbound_drops,
+                module_warnings: receiver_warnings,
+                module_drops,
                 ..
             } = make_requests_output;
+            drop(decisions);
+            modules::receiver_warnings(
+                module_scope.as_deref(),
+                &receiver_warnings,
+                module_drops,
+                &mut bookkeeping,
+                &mut bundles,
+                &mut prebid_warnings,
+            )?;
+            bookkeeping_charge = bookkeeping.retained_peak()?;
             fold_prefanout_bookkeeping(
                 bidder_pre_errors,
                 disabled_bidder_warnings,
@@ -2869,7 +4671,12 @@ fn run_locals(matched: &[Matched]) -> Result<(), Refusal> {
         &quote::quote!(#(#actual)*),
         &quote::quote!(#(#expected)*),
     )?;
-    construction_reference_profile(block, anchor.owner)
+    construction_reference_profile(block, anchor.owner)?;
+    enriched_tmax_gate(
+        block,
+        parsed.file(Owner::Caller(CallerUnit::ExchangeModules))?,
+        parsed.file(Owner::Caller(CallerUnit::ExchangeModuleTiming))?,
+    )
 }
 
 #[derive(Default)]
@@ -3045,6 +4852,18 @@ fn schema_scope_gates(matched: &[Matched]) -> Result<Vec<GuardSource>, Refusal> 
         configuration_at
             .checked_add(3)
             .ok_or_else(|| shape(anchor.owner))?,
+        &syn::parse_quote! {
+            if !run_receiver_stage(
+                pbr, out, receiver_stage, ctx.clock, tmax.deadline.deadline_at,
+            ) { return; }
+        },
+    )?;
+    statement(
+        block,
+        anchor,
+        configuration_at
+            .checked_add(4)
+            .ok_or_else(|| shape(anchor.owner))?,
         &syn::parse_quote! { if !schema::admit(ctx, pbr, tmax, out) { return; } },
     )?;
     let admit = context_anchor(ExchangeSchema, "admit");
@@ -3084,7 +4903,12 @@ fn schema_scope_gates(matched: &[Matched]) -> Result<Vec<GuardSource>, Refusal> 
             .ok_or_else(|| shape(admit.owner))?,
         &returned,
     )?;
-    Ok(vec![
+    Ok(schema_scope_sources(anchor, admit))
+}
+
+fn schema_scope_sources(anchor: SourceAnchor, admit: SourceAnchor) -> Vec<GuardSource> {
+    use super::SourceRole::ExchangeRun;
+    vec![
         GuardSource {
             guard: ScopeGuard::DeadlineBeforeScope,
             source: context_anchor(ExchangeRun, "run_auction"),
@@ -3113,7 +4937,7 @@ fn schema_scope_gates(matched: &[Matched]) -> Result<Vec<GuardSource>, Refusal> 
             guard: ScopeGuard::RetainedNonemptyResult,
             source: admit,
         },
-    ])
+    ]
 }
 
 fn schema_error_reporting_gates(matched: &[Matched]) -> Result<(), Refusal> {
@@ -3222,6 +5046,9 @@ fn request_key_prefix_gate() -> syn::Block {
         };
         pbr.request.tmax = Some(i64::from(tmax.bidder_visible_tmax_ms));
         apply_legacy_projection(&mut pbr.request, projection, info.openrtb.gpp_supported);
+        if !run_receiver_stage(
+            pbr, out, receiver_stage, ctx.clock, tmax.deadline.deadline_at,
+        ) { return; }
         if !schema::admit(ctx, pbr, tmax, out) { return; }
     }}
 }
@@ -3240,10 +5067,17 @@ fn request_key_suffix_gate() -> syn::Block {
         };
         info_for_adapter.credentials = credentials.as_ref();
         let validator = BoundEndpointValidator::new(info, &info_for_adapter, has_configured_endpoint);
+        run_bidder_sink(ctx, pbr, adapter, &info_for_adapter, &validator, t_mr, out);
+    }}
+}
+
+#[rustfmt::skip]
+fn bidder_sink_recipe() -> syn::Block {
+    syn::parse_quote! {{
         let mut sink = OutboundRequestSink::new(SinkLimits::new(
             usize::try_from(ctx.host.resource_limits.max_outbound_raw_bytes).unwrap_or(usize::MAX),
-            u16::try_from(pbr.request.imp.len()).unwrap_or(u16::MAX),), &out.budget, &validator,);
-        let outcome = match adapter.make_requests(&pbr.request, &info_for_adapter, &mut sink) {
+            u16::try_from(pbr.request.imp.len()).unwrap_or(u16::MAX),), &out.budget, validator,);
+        let outcome = match adapter.make_requests(&pbr.request, info_for_adapter, &mut sink) {
             Ok(()) => sink.into_outcome(),
             Err(errs) => {
                 let outcome = sink.into_outcome_discarding_accepted();
@@ -3259,6 +5093,31 @@ fn request_key_suffix_gate() -> syn::Block {
     }}
 }
 
+#[rustfmt::skip]
+fn receiver_invocation_recipe() -> syn::Block {
+    syn::parse_quote! {{
+        if let Some(stage) = receiver_stage.as_mut() {
+            let (outcome, failure) = match stage.apply(&pbr.bidder, &mut pbr.request) {
+                Ok(outcome) => (Some(outcome), None),
+                Err(error) => (stage.driver.take_receiver_outcome(), Some(error)),
+            };
+            let mut rejected = failure.is_some();
+            if let Some(completed) = outcome {
+                rejected |= completed.decision == ReceiverDecision::RejectReceiver;
+                out.module_warnings.extend(completed.warnings);
+            }
+            if rejected {
+                if failure.is_some_and(|error| error != GeneralExecutionError::Expired)
+                    && clock.now_monotonic() < deadline {
+                    out.module_drops.push(pbr.bidder.clone());
+                }
+                return false;
+            }
+        }
+        true
+    }}
+}
+
 fn requested_key_writes(matched: &[Matched]) -> Result<(), Refusal> {
     use super::SourceRole::{ExchangeRun, ExchangeSplit};
     exact_body(
@@ -3266,12 +5125,10 @@ fn requested_key_writes(matched: &[Matched]) -> Result<(), Refusal> {
         context_anchor(ExchangeSplit, "materialize_per_bidder"),
         &materialized_keys_gate(),
     )?;
-    let mut expected = request_key_prefix_gate();
-    expected.stmts.extend(request_key_suffix_gate().stmts);
-    exact_body(
-        matched,
-        context_anchor(ExchangeRun, "run_make_requests"),
-        &expected,
+    receiver_module_gate(
+        body(matched, context_anchor(ExchangeRun, "run_make_requests"))?,
+        body(matched, context_anchor(ExchangeRun, "run_receiver_stage"))?,
+        body(matched, context_anchor(ExchangeRun, "run_bidder_sink"))?,
     )
 }
 
@@ -3393,7 +5250,19 @@ fn operation_gates(matched: &[Matched]) -> Result<(), Refusal> {
             .ok_or_else(|| shape(anchor.owner))?,
         &final_call,
     )?;
-    if position.checked_add(1) != Some(scope.block.stmts.len().saturating_sub(1)) {
+    statement(
+        &scope.block,
+        anchor,
+        position.checked_add(1).ok_or_else(|| shape(anchor.owner))?,
+        &syn::parse_quote!(context.modules = module_input.as_ref();),
+    )?;
+    statement(
+        &scope.block,
+        anchor,
+        position.checked_add(2).ok_or_else(|| shape(anchor.owner))?,
+        &syn::parse_quote!(context.analytics_admitted = analytics_admission.is_some();),
+    )?;
+    if position.checked_add(3) != Some(scope.block.stmts.len().saturating_sub(1)) {
         return Err(shape(anchor.owner));
     }
     Ok(())
@@ -3490,11 +5359,16 @@ fn inspect_caller_sources(
     _attempts: u64,
 ) -> Result<CallerInspection, Refusal> {
     super::context::check_sources(context).map_err(Refusal::Context)?;
-    let parsed = ParsedSources::new(context, sources)?;
-    core_bindings(&parsed)?;
-    runtime_bindings(&parsed)?;
-    bidder_identity_bindings(&parsed)?;
-    let matched = match_rules(&parsed)?;
+    let parsed = ParsedSources::new(context, sources)
+        .inspect_err(|_error| super::source_refusal("caller/parsed_sources", None))?;
+    core_bindings(&parsed)
+        .inspect_err(|_error| super::source_refusal("caller/core_bindings", None))?;
+    runtime_bindings(&parsed)
+        .inspect_err(|_error| super::source_refusal("caller/runtime_bindings", None))?;
+    bidder_identity_bindings(&parsed)
+        .inspect_err(|_error| super::source_refusal("caller/bidder_identity_bindings", None))?;
+    let matched = match_rules(&parsed)
+        .inspect_err(|_error| super::source_refusal("caller/match_rules", None))?;
     let mut functions = BTreeMap::new();
     for function in &matched {
         let identity = format!("{:?}::{}", function.anchor.owner, function.anchor.item);
@@ -4041,14 +5915,15 @@ fn checked_work_prelude_scope(file: &syn::File) -> Result<(), CallerStorageRefus
     Ok(())
 }
 fn checked_storage_recipe(ast: &CallerAst) -> Result<(), Refusal> {
-    core_gates(&ast.matched)?;
+    core_gates(&ast.matched, &ast.sources)?;
     policy_gates(&ast.matched)?;
     storage_gates(&ast.matched)?;
     operation_gates(&ast.matched)?;
     identity_helper_gates(&ast.matched)?;
     requested_key_writes(&ast.matched)?;
     split_gates(&ast.matched)?;
-    run_locals(&ast.matched)?;
+    run_locals(&ast.matched, &ast.sources)?;
+    scope_recipes(&ast.sources, &ast.matched)?;
     schema_scope_gates(&ast.matched)?;
     schema_error_reporting_gates(&ast.matched)?;
     Ok(())
@@ -5439,14 +7314,21 @@ fn derive_matched_caller(
     parsed: &ParsedSources,
     matched: &[Matched],
 ) -> Result<CallerContract, Refusal> {
-    core_gates(matched)?;
-    policy_gates(matched)?;
-    storage_gates(matched)?;
-    operation_gates(matched)?;
-    identity_helper_gates(matched)?;
-    requested_key_writes(matched)?;
-    split_gates(matched)?;
-    run_locals(matched)?;
+    core_gates(matched, parsed)
+        .inspect_err(|_error| super::source_refusal("caller/core_gates", None))?;
+    policy_gates(matched)
+        .inspect_err(|_error| super::source_refusal("caller/policy_gates", None))?;
+    storage_gates(matched)
+        .inspect_err(|_error| super::source_refusal("caller/storage_gates", None))?;
+    operation_gates(matched)
+        .inspect_err(|_error| super::source_refusal("caller/operation_gates", None))?;
+    identity_helper_gates(matched)
+        .inspect_err(|_error| super::source_refusal("caller/identity_helper_gates", None))?;
+    requested_key_writes(matched)
+        .inspect_err(|_error| super::source_refusal("caller/requested_key_writes", None))?;
+    split_gates(matched).inspect_err(|_error| super::source_refusal("caller/split_gates", None))?;
+    run_locals(matched, parsed)
+        .inspect_err(|_error| super::source_refusal("caller/run_locals", None))?;
     let reporting = context_anchor(super::SourceRole::ExchangeRun, "fold_prefanout_bookkeeping");
     // Ownership evidence only; schema-owned pricing stops at admission return.
     statement(
@@ -5459,11 +7341,8 @@ fn derive_matched_caller(
             }
         },
     )?;
-    exact_body(
-        matched,
-        context_anchor(super::SourceRole::ExchangeRun, "scrub_bidder_requests"),
-        &scope_gate(),
-    )?;
+    scope_recipes(parsed, matched)
+        .inspect_err(|_error| super::source_refusal("caller/scope_recipes", None))?;
     let scope_guards = schema_scope_gates(matched)?;
     schema_error_reporting_gates(matched)?;
     let (original_impressions_upper, effective_bidder_cap, scoped_nodes_upper) =
@@ -6333,7 +8212,7 @@ pub(super) mod tests {
         super::derive_caller_sources(context, &borrowed, attempts)
     }
 
-    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 21] = [
+    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 42] = [
         (
             CallerUnit::CorePrepare,
             "crates/auctioneer-core/src/auction/prepare.rs",
@@ -6439,6 +8318,111 @@ pub(super) mod tests {
             "crates/auctioneer-exchange/src/scrub/limits.rs",
             include_bytes!("../../../../../auctioneer-exchange/src/scrub/limits.rs"),
         ),
+        (
+            CallerUnit::ExchangeModules,
+            "crates/auctioneer-exchange/src/run/modules.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/run/modules.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneral,
+            "crates/auctioneer-exchange/src/general/mod.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/mod.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralExecution,
+            "crates/auctioneer-exchange/src/general/execution.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/execution.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralBlocking,
+            "crates/auctioneer-exchange/src/general/blocking.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/blocking.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralInstances,
+            "crates/auctioneer-exchange/src/general/instances.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/instances.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralView,
+            "crates/auctioneer-exchange/src/general/view.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/view.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralRoot,
+            "crates/auctioneer-exchange/src/general/root.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/root.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralImpression,
+            "crates/auctioneer-exchange/src/general/impression.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/impression.rs"),
+        ),
+        (
+            CallerUnit::ExchangeEnrichment,
+            "crates/auctioneer-exchange/src/enrichment/mod.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/enrichment/mod.rs"),
+        ),
+        (
+            CallerUnit::ExchangeEnrichmentExecution,
+            "crates/auctioneer-exchange/src/enrichment/execution.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/enrichment/execution.rs"),
+        ),
+        (
+            CallerUnit::ExchangeEnrichmentContextual,
+            "crates/auctioneer-exchange/src/enrichment/contextual.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/enrichment/contextual.rs"),
+        ),
+        (
+            CallerUnit::ExchangeModuleTiming,
+            "crates/auctioneer-exchange/src/module_timing.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/module_timing.rs"),
+        ),
+        (
+            CallerUnit::ProviderGeneral,
+            "crates/auctioneer-provider/src/general/mod.rs",
+            include_bytes!("../../../../src/general/mod.rs"),
+        ),
+        (
+            CallerUnit::ProviderGeneralContract,
+            "crates/auctioneer-provider/src/general_contract.rs",
+            include_bytes!("../../../../src/general_contract.rs"),
+        ),
+        (
+            CallerUnit::ProviderGeneralMembership,
+            "crates/auctioneer-provider/src/general_membership.rs",
+            include_bytes!("../../../../src/general_membership.rs"),
+        ),
+        (
+            CallerUnit::ProviderEnrichment,
+            "crates/auctioneer-provider/src/enrichment/mod.rs",
+            include_bytes!("../../../../src/enrichment/mod.rs"),
+        ),
+        (
+            CallerUnit::ProviderEnrichmentContract,
+            "crates/auctioneer-provider/src/enrichment_contract.rs",
+            include_bytes!("../../../../src/enrichment_contract.rs"),
+        ),
+        (
+            CallerUnit::ProviderModuleResources,
+            "crates/auctioneer-provider/src/module_resources.rs",
+            include_bytes!("../../../../src/module_resources.rs"),
+        ),
+        (
+            CallerUnit::ProviderModuleApplicability,
+            "crates/auctioneer-provider/src/module_applicability.rs",
+            include_bytes!("../../../../src/module_applicability.rs"),
+        ),
+        (
+            CallerUnit::ExchangePlan,
+            "crates/auctioneer-exchange/src/plan.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/plan.rs"),
+        ),
+        (
+            CallerUnit::ProviderGeneralPlan,
+            "crates/auctioneer-provider/src/general_plan.rs",
+            include_bytes!("../../../../src/general_plan.rs"),
+        ),
     ];
 
     fn digest(bytes: &[u8]) -> String {
@@ -6491,7 +8475,7 @@ pub(super) mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<(), &'static str> {
-        if inputs.source_count() != 45 {
+        if inputs.source_count() != 66 {
             return Err("exact caller/context source census");
         }
         for unknown in [
@@ -6670,6 +8654,8 @@ pub(super) mod tests {
             caller(CallerUnit::CorePrepare, "prepare_state"),
             caller(CallerUnit::CorePrepare, "admit_input"),
             caller(CallerUnit::CorePrepare, "normalization_limits"),
+            caller(CallerUnit::CorePrepare, "validate_modules"),
+            caller(CallerUnit::CorePrepare, "prepare_modules"),
             caller(CallerUnit::NormalizedPrepare, "prepare"),
             caller(CallerUnit::ImplicitFill, "run"),
             caller(CallerUnit::CoreServices, "AuctionFunding::ensure"),
@@ -6701,6 +8687,8 @@ pub(super) mod tests {
             existing(SourceRole::ExchangeSplit, "group_one_imp"),
             existing(SourceRole::ExchangeSplit, "materialize_per_bidder"),
             existing(SourceRole::ExchangeRun, "run_make_requests"),
+            existing(SourceRole::ExchangeRun, "run_receiver_stage"),
+            existing(SourceRole::ExchangeRun, "run_bidder_sink"),
             existing(SourceRole::ExchangeSchema, "admit"),
             existing(SourceRole::ExchangeSchema, "retain_valid"),
             existing(SourceRole::ExchangeSchema, "error"),
@@ -6910,7 +8898,8 @@ pub(super) mod tests {
         assert_eq!(bind_attempt_context(&binding, context).map(|_| ()), Ok(()));
         assert_eq!(
             rows.iter()
-                .filter(|row| !super::imp_support_unit(row.unit))
+                .filter(|row| !super::imp_support_unit(row.unit)
+                    && !super::module_support_unit(row.unit))
                 .count(),
             16
         );
@@ -6920,7 +8909,38 @@ pub(super) mod tests {
                 .count(),
             5
         );
-        assert_eq!(rows.len(), 21);
+        assert_eq!(
+            rows.iter()
+                .filter(|row| !super::module_support_unit(row.unit))
+                .count(),
+            21
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| super::module_support_unit(row.unit)
+                    && !matches!(
+                        row.unit,
+                        CallerUnit::ExchangePlan | CallerUnit::ProviderGeneralPlan
+                    ))
+                .count(),
+            19
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| matches!(
+                    row.unit,
+                    CallerUnit::ExchangePlan | CallerUnit::ProviderGeneralPlan
+                ))
+                .count(),
+            2
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| super::module_support_unit(row.unit))
+                .count(),
+            21
+        );
+        assert_eq!(rows.len(), 42);
         for (unit, path, bytes) in CALLER_SOURCES {
             let matching: Vec<_> = rows.iter().filter(|row| row.unit == unit).collect();
             assert_eq!(matching.len(), 1);
@@ -8466,6 +10486,7 @@ pub(super) mod tests {
         let context = context();
         let rows = sources();
         before(&context, &rows);
+        assert_receiver_scrub_helper_source(&context, &rows);
         assert_scope_entry_and_parameter_borrow(&context);
         let contract = expected();
         assert_scoped_ensure_source(&context, &rows);
@@ -8491,6 +10512,44 @@ pub(super) mod tests {
         assert_imp_preservation_drifts(&context, &rows);
         assert_imp_support_identity_receipts();
         assert_imp_support_namespace_and_signature_drifts(&context, &rows);
+    }
+
+    fn assert_receiver_scrub_helper_source(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let owner = Owner::Context(SourceRole::ExchangeRun);
+        let mut parsed = super::ParsedSources::new(context, &borrowed_sources(rows)).unwrap();
+        let matched = super::match_rules(&parsed).unwrap();
+        assert_eq!(super::scope_recipes(&parsed, &matched), Ok(()));
+        let original_file = parsed.file(owner).unwrap().clone();
+        for replacement in [
+            syn::parse_quote!(pass_id),
+            syn::parse_quote!(decision.allow_host_ids),
+        ] {
+            let changed = module_expression_control(
+                &original_file,
+                "receiver_scrub_decisions",
+                syn::parse_quote!(pass_id && decision.allow_host_ids),
+                replacement,
+            );
+            parsed
+                .files
+                .iter_mut()
+                .find(|(key, _)| *key == owner)
+                .unwrap()
+                .1 = changed;
+            assert_eq!(
+                super::scope_recipes(&parsed, &matched),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+        parsed
+            .files
+            .iter_mut()
+            .find(|(key, _)| *key == owner)
+            .unwrap()
+            .1 = original_file;
+        assert_eq!(super::scope_recipes(&parsed, &matched), Ok(()));
     }
 
     fn replace_function_body(file: &mut syn::File, name: &str, replacement: &syn::Block) {
@@ -9519,11 +11578,7 @@ pub(super) mod tests {
 
     fn assert_rehashed_module_execution_guard(context: &ContextSources<'_>, rows: &[CallerSource]) {
         let original: syn::Stmt = syn::parse_quote! {
-            if settings.modules.is_some() {
-                return Err(AuctionFailureReason::Unavailable(
-                    "module execution is unavailable",
-                ));
-            }
+            let modules_active = validate_modules(settings, services)?;
         };
         for attempts in [0, 1] {
             assert_eq!(
@@ -9536,32 +11591,20 @@ pub(super) mod tests {
             (
                 "inverted module execution predicate",
                 Some(syn::parse_quote! {
-                    if settings.modules.is_none() {
-                        return Err(AuctionFailureReason::Unavailable(
-                            "module execution is unavailable",
-                        ));
-                    }
+                    let modules_active = !validate_modules(settings, services)?;
                 }),
             ),
             (
                 "wrong module execution configuration field",
                 Some(syn::parse_quote! {
-                    if settings.floor_currency.is_some() {
-                        return Err(AuctionFailureReason::Unavailable(
-                            "module execution is unavailable",
-                        ));
-                    }
+                    let modules_active = settings.floor_currency.is_some();
                 }),
             ),
             (
                 "cfg-disabled module execution guard",
                 Some(syn::parse_quote! {
                     #[cfg(any())]
-                    if settings.modules.is_some() {
-                        return Err(AuctionFailureReason::Unavailable(
-                            "module execution is unavailable",
-                        ));
-                    }
+                    let modules_active = validate_modules(settings, services)?;
                 }),
             ),
         ];
@@ -9606,16 +11649,14 @@ pub(super) mod tests {
     fn assert_rehashed_general_plan_guard(context: &ContextSources<'_>, rows: &[CallerSource]) {
         let file = syntax(context.exchange_run);
         let original: syn::Stmt = syn::parse_quote! {
-            if plan.general_plan().is_some() {
-                return Err(AuctionError::Internal("module execution is unavailable".into(),));
-            }
+            modules::admit_execution(ctx, plan)?;
         };
         let controls: [(&str, Option<syn::Stmt>); 4] = [
             ("deleted General plan guard", None),
             (
                 "inverted General plan guard",
                 Some(syn::parse_quote! {
-                    if plan.general_plan().is_none() {
+                    if modules::admit_execution(ctx, plan).is_ok() {
                         return Err(AuctionError::Internal("module execution is unavailable".into(),));
                     }
                 }),
@@ -9632,9 +11673,7 @@ pub(super) mod tests {
                 "cfg-disabled General plan guard",
                 Some(syn::parse_quote! {
                     #[cfg(any())]
-                    if plan.general_plan().is_some() {
-                        return Err(AuctionError::Internal("module execution is unavailable".into(),));
-                    }
+                    modules::admit_execution(ctx, plan)?;
                 }),
             ),
         ];
@@ -9722,7 +11761,7 @@ pub(super) mod tests {
     ) -> Vec<(&'static str, SourceRole, syn::File)> {
         let original = function(run, "run_auction");
         let capture: syn::Stmt = syn::parse_quote! {
-            let grouped = capture_grouped_request(underlying, participation)?;
+            let grouped = capture_grouped_request(effective_request, participation)?;
         };
         let (capture_index, captured) = super::local(
             &original,
@@ -10172,7 +12211,15 @@ pub(super) mod tests {
             "caller calls require every selected source function"
         );
         let run = &inspected.functions["Context(ExchangeRun)::run_auction"];
-        assert!(run.iter().any(|call| call.callee == "entry"));
+        assert!(
+            run.iter()
+                .any(|call| call.callee == "fold_prefanout_bookkeeping")
+        );
+        assert!(
+            inspected.functions["Context(ExchangeRun)::fold_prefanout_bookkeeping"]
+                .iter()
+                .any(|call| call.callee == "entry")
+        );
         assert!(run.iter().any(|call| call.callee == "clone"));
         assert!(
             run.windows(2)
@@ -10886,6 +12933,1036 @@ pub(super) mod tests {
                 .iter()
                 .any(|site| site.source() == source && site.expression() == call.expression)
         );
+    }
+
+    const MODULE_TIMING_SOURCE: &[u8] =
+        include_bytes!("../../../../../auctioneer-exchange/src/module_timing.rs");
+    const MODULE_RUN_SOURCE: &[u8] =
+        include_bytes!("../../../../../auctioneer-exchange/src/run/modules.rs");
+    const MODULE_IMP_SOURCES: [&[u8]; 5] = [
+        EXCHANGE_SPLIT,
+        MODULE_RUN_SOURCE,
+        include_bytes!("../../../../../auctioneer-exchange/src/general/execution.rs"),
+        include_bytes!("../../../../../auctioneer-exchange/src/general/blocking.rs"),
+        include_bytes!("../../../../../auctioneer-exchange/src/enrichment/contextual.rs"),
+    ];
+
+    struct ModuleExpressionControl {
+        original: syn::Expr,
+        replacement: syn::Expr,
+        hits: usize,
+    }
+
+    impl VisitMut for ModuleExpressionControl {
+        fn visit_expr_mut(&mut self, i: &mut syn::Expr) {
+            if tokens(i) == tokens(&self.original) {
+                i.clone_from(&self.replacement);
+                self.hits = self.hits.checked_add(1).unwrap();
+            } else {
+                visit_mut::visit_expr_mut(self, i);
+            }
+        }
+    }
+
+    fn replace_module_body(file: &mut syn::File, name: &str, replacement: &syn::Block) {
+        let mut hits = 0_usize;
+        for item in &mut file.items {
+            if let syn::Item::Fn(definition) = item
+                && definition.sig.ident == name
+            {
+                definition.block.as_mut().clone_from(replacement);
+                hits = hits.checked_add(1).unwrap();
+            }
+            if let Some((owner, method)) = name.split_once("::")
+                && let syn::Item::Impl(implementation) = item
+                && let syn::Type::Path(ty) = implementation.self_ty.as_ref()
+                && ty.qself.is_none()
+                && ty
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == owner)
+            {
+                for member in &mut implementation.items {
+                    if let syn::ImplItem::Fn(definition) = member
+                        && definition.sig.ident == method
+                    {
+                        definition.block.clone_from(replacement);
+                        hits = hits.checked_add(1).unwrap();
+                    }
+                }
+            }
+        }
+        assert_eq!(hits, 1, "one original module fixture function: {name}");
+    }
+
+    fn module_expression_control(
+        file: &syn::File,
+        name: &str,
+        original: syn::Expr,
+        replacement: syn::Expr,
+    ) -> syn::File {
+        assert_ne!(tokens(&original), tokens(&replacement));
+        let before = tokens(file).into_bytes();
+        let mut block = function(file, name);
+        let mut control = ModuleExpressionControl {
+            original,
+            replacement,
+            hits: 0,
+        };
+        control.visit_block_mut(&mut block);
+        assert_eq!(control.hits, 1, "one original expression in {name}");
+        let mut changed = file.clone();
+        replace_module_body(&mut changed, name, &block);
+        let changed_bytes = tokens(&changed).into_bytes();
+        assert_ne!(before, changed_bytes);
+        assert_ne!(digest(&before), digest(&changed_bytes));
+        let reparsed = syntax(&changed_bytes);
+        assert_eq!(tokens(&function(&reparsed, name)), tokens(&block));
+        reparsed
+    }
+
+    fn module_call_expression(file: &syn::File, name: &str, callee: &syn::Expr) -> syn::Expr {
+        let calls = super::original_calls(name, &function(file, name));
+        let matching = calls
+            .iter()
+            .filter(|call| call.callee == tokens(callee))
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1);
+        syn::parse_str(&matching.first().unwrap().expression).unwrap()
+    }
+
+    fn module_argument_control(
+        file: &syn::File,
+        name: &str,
+        callee: &syn::Expr,
+        index: usize,
+        expected: &syn::Expr,
+        replacement: syn::Expr,
+    ) -> (syn::Expr, syn::Expr) {
+        let original = module_call_expression(file, name, callee);
+        let syn::Expr::Call(mut changed) = original.clone() else {
+            panic!("the original module operation must be a call");
+        };
+        let argument = changed.args.iter_mut().nth(index).unwrap();
+        assert_eq!(tokens(argument), tokens(expected));
+        *argument = replacement;
+        (original, syn::Expr::Call(changed))
+    }
+
+    fn module_call_position(block: &syn::Block, callee: &str) -> usize {
+        let calls = super::original_calls("module component setup", block);
+        assert_eq!(calls.iter().filter(|call| call.callee == callee).count(), 1);
+        calls.iter().position(|call| call.callee == callee).unwrap()
+    }
+
+    fn module_activation_control(
+        block: &syn::Block,
+        original: syn::Expr,
+        replacement: syn::Expr,
+    ) -> (syn::Expr, syn::Expr) {
+        let active = local(block, "active")
+            .init
+            .as_ref()
+            .unwrap()
+            .expr
+            .as_ref()
+            .clone();
+        let mut changed = active.clone();
+        let mut control = ModuleExpressionControl {
+            original,
+            replacement,
+            hits: 0,
+        };
+        control.visit_expr_mut(&mut changed);
+        assert_eq!(
+            control.hits, 1,
+            "one independently varied activation operand"
+        );
+        (active, changed)
+    }
+
+    #[test]
+    fn qualified_module_admission_preserves_profile_and_preparation_precedence() {
+        let rows = sources();
+        let source = rows
+            .iter()
+            .find(|row| row.unit == CallerUnit::CorePrepare)
+            .unwrap();
+        let file = syntax(&source.bytes);
+        let preparation = function(&file, "prepare_state");
+        let block = function(&file, "validate_modules");
+        let projection = function(&file, "prepare_modules");
+        let modules = syntax(MODULE_RUN_SOURCE);
+        assert_eq!(
+            super::qualified_module_admission_gate(&preparation, &block, &projection, &modules),
+            Ok(())
+        );
+        let admitted = module_call_position(&block, "admit_demand");
+        assert!(module_call_position(&block, "module_resources") < admitted);
+        assert!(admitted < module_call_position(&block, "module_settings :: validate_config"));
+        assert!(
+            module_call_position(&preparation, "validate_modules")
+                < module_call_position(&preparation, "admit_input")
+        );
+        assert!(
+            module_call_position(&preparation, "prepare")
+                < module_call_position(&preparation, "prepare_modules")
+        );
+        let controls = [
+            module_activation_control(
+                &block,
+                syn::parse_quote!(!policy.enrichment.is_empty()),
+                syn::parse_quote!(false),
+            ),
+            module_activation_control(
+                &block,
+                syn::parse_quote!(!policy.analytics.is_empty()),
+                syn::parse_quote!(false),
+            ),
+            module_activation_control(
+                &block,
+                syn::parse_quote!(
+                    policy
+                        .general
+                        .entries()
+                        .iter()
+                        .any(|(_, names)| !names.is_empty())
+                ),
+                syn::parse_quote!(false),
+            ),
+            (
+                module_call_expression(&file, "validate_modules", &syn::parse_quote!(Some)),
+                syn::parse_quote!(None),
+            ),
+            (
+                syn::parse_quote!(
+                    checked_resource
+                        .admit_demand(&demand)
+                        .map_err(|_error| unavailable())?
+                ),
+                syn::parse_quote!(checked_resource.admit_demand(&demand).unwrap_or(())),
+            ),
+        ];
+        for (original, replacement) in controls {
+            let changed =
+                module_expression_control(&file, "validate_modules", original, replacement);
+            assert_eq!(
+                super::qualified_module_admission_gate(
+                    &preparation,
+                    &function(&changed, "validate_modules"),
+                    &projection,
+                    &modules
+                ),
+                Err(Refusal::SourceShape(CallerUnit::CorePrepare))
+            );
+        }
+        assert_module_projection_refusals(&file, &modules);
+        assert_initial_plan_binding_refusal(&preparation, &block, &projection, &modules);
+        assert_checked_plan_boundaries(&rows);
+    }
+
+    fn assert_checked_plan_boundaries(rows: &[CallerSource]) {
+        let general = syntax(
+            &rows
+                .iter()
+                .find(|row| row.unit == CallerUnit::ProviderGeneralPlan)
+                .unwrap()
+                .bytes,
+        );
+        let auction = syntax(
+            &rows
+                .iter()
+                .find(|row| row.unit == CallerUnit::ExchangePlan)
+                .unwrap()
+                .bytes,
+        );
+        assert_eq!(super::checked_plan_gate(&general, &auction), Ok(()));
+        let controls = [
+            (
+                CallerUnit::ProviderGeneralPlan,
+                "GeneralPlan::try_new",
+                syn::parse_quote!(Self::validate_activation(stages, registrations)?),
+                syn::parse_quote!(()),
+            ),
+            (
+                CallerUnit::ProviderGeneralPlan,
+                "GeneralPlan::for_stage",
+                syn::parse_quote!(&self.processed_auction_request),
+                syn::parse_quote!(&self.bidder_request),
+            ),
+            (
+                CallerUnit::ProviderGeneralPlan,
+                "linked_registration",
+                syn::parse_quote!(owner.key == name),
+                syn::parse_quote!(true),
+            ),
+            (
+                CallerUnit::ExchangePlan,
+                "AuctionPlan::general_plan",
+                syn::parse_quote!(self.general.as_deref()),
+                syn::parse_quote!(None),
+            ),
+            (
+                CallerUnit::ExchangePlan,
+                "AuctionPlan::with_general_plan",
+                syn::parse_quote!(Some(Box::new(general))),
+                syn::parse_quote!(None),
+            ),
+        ];
+        for (unit, name, original, replacement) in controls {
+            let file = if unit == CallerUnit::ProviderGeneralPlan {
+                &general
+            } else {
+                &auction
+            };
+            let changed = module_expression_control(file, name, original, replacement);
+            let result = if unit == CallerUnit::ProviderGeneralPlan {
+                super::checked_plan_gate(&changed, &auction)
+            } else {
+                super::checked_plan_gate(&general, &changed)
+            };
+            assert_eq!(result, Err(Refusal::SourceShape(unit)), "{name}");
+        }
+        assert_checked_plan_storage_refusal(&general, &auction);
+    }
+
+    fn assert_checked_plan_storage_refusal(general: &syn::File, auction: &syn::File) {
+        let mut changed = auction.clone();
+        let structure = changed
+            .items
+            .iter_mut()
+            .find_map(|item| {
+                if let syn::Item::Struct(structure) = item
+                    && structure.ident == "AuctionPlan"
+                {
+                    Some(structure)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        let field = structure
+            .fields
+            .iter_mut()
+            .find(|field| field.ident.as_ref().is_some_and(|ident| ident == "general"))
+            .unwrap();
+        let expected: syn::Type = syn::parse_quote!(Option<Box<GeneralPlan>>);
+        assert_eq!(tokens(&field.ty), tokens(&expected));
+        field.ty = syn::parse_quote!(Option<GeneralPlan>);
+        assert_ne!(tokens(auction), tokens(&changed));
+        assert_eq!(
+            super::checked_plan_gate(general, &changed),
+            Err(Refusal::SourceShape(CallerUnit::ExchangePlan))
+        );
+    }
+
+    fn assert_module_projection_refusals(file: &syn::File, modules: &syn::File) {
+        for (name, original, replacement) in [
+            (
+                "prepare_state",
+                syn::parse_quote!(validate_modules(settings, services)?),
+                syn::parse_quote!(false),
+            ),
+            (
+                "prepare_modules",
+                syn::parse_quote!(settings.modules.as_deref().filter(|_| active)),
+                syn::parse_quote!(settings.modules.as_deref()),
+            ),
+        ] {
+            let changed = module_expression_control(file, name, original, replacement);
+            assert_eq!(
+                super::qualified_module_admission_gate(
+                    &function(&changed, "prepare_state"),
+                    &function(&changed, "validate_modules"),
+                    &function(&changed, "prepare_modules"),
+                    modules
+                ),
+                Err(Refusal::SourceShape(CallerUnit::CorePrepare))
+            );
+        }
+    }
+
+    fn assert_initial_plan_binding_refusal(
+        preparation: &syn::Block,
+        validation: &syn::Block,
+        projection: &syn::Block,
+        modules: &syn::File,
+    ) {
+        let unbound: syn::Block = syn::parse_quote!({
+            if plan.general_plan().is_some() && ctx.modules.is_none() {
+                return Err(unavailable());
+            }
+            if let Some(input) = ctx.modules {
+                input
+                    .resources()
+                    .admit_execution(input.selection())
+                    .map_err(|_error| unavailable())?;
+                let receipt = ctx.projection_reservation.ok_or_else(unavailable)?;
+                if ctx.construction_limits.is_none() || ctx.response_reservation.is_none() {
+                    return Err(unavailable());
+                }
+                if ((!input.selection().enrichment.is_empty()
+                    || !input.selection().analytics.is_empty())
+                    && ctx.host_restrictions.is_none())
+                    || (!input.selection().enrichment.is_empty()
+                        && (ctx.fanout.module_transport().is_none()
+                            || input.request_timing().is_none()))
+                {
+                    return Err(unavailable());
+                }
+                receipt.ensure_capacity(
+                    ChargeKind::Projection,
+                    input.resources().catalog_costs().context_per_auction_bytes,
+                )?;
+            }
+            Ok(())
+        });
+        let mut weaker = modules.clone();
+        replace_module_body(&mut weaker, "admit_execution", &unbound);
+        assert_eq!(
+            super::qualified_module_admission_gate(preparation, validation, projection, &weaker),
+            Err(Refusal::SourceShape(CallerUnit::CorePrepare))
+        );
+    }
+
+    #[test]
+    fn module_request_hooks_preserve_privacy_writer_snapshot_order() {
+        let file = syntax(EXCHANGE_RUN);
+        let block = function(&file, "run_auction");
+        let modules = syntax(MODULE_RUN_SOURCE);
+        assert_eq!(super::processed_enrichment_gate(&block, &modules), Ok(()));
+        let processed = function(&modules, "RequestModuleOutput::processed");
+        let filter = module_call_position(&processed, "retain_receivers");
+        assert!(
+            module_call_position(&block, "privacy_allows_bidder")
+                < module_call_position(&block, "modules :: capture_host")
+        );
+        assert!(
+            module_call_position(&block, "modules :: capture_host")
+                < module_call_position(&block, "run_general")
+        );
+        assert!(filter < module_call_position(&processed, "requested"));
+        assert!(
+            module_call_position(&block, "run_general") < module_call_position(&block, "enrich")
+        );
+        assert!(
+            module_call_position(&block, "enrich")
+                < module_call_position(&block, "capture_grouped_request")
+        );
+        let controls = [
+            (
+                syn::parse_quote!(module_root.as_deref().unwrap_or(underlying)),
+                syn::parse_quote!(underlying),
+            ),
+            (
+                syn::parse_quote!(capture_grouped_request(effective_request, participation)?),
+                syn::parse_quote!(capture_grouped_request(underlying, participation)?),
+            ),
+        ];
+        for (original, replacement) in controls {
+            let changed = module_expression_control(&file, "run_auction", original, replacement);
+            assert_eq!(
+                super::processed_enrichment_gate(&function(&changed, "run_auction"), &modules),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+        assert_processed_source_refusals(&block, &modules);
+        assert_host_read_window_refusals(&block, &modules);
+    }
+
+    fn assert_processed_source_refusals(block: &syn::Block, modules: &syn::File) {
+        let controls = [
+            (
+                syn::parse_quote!(state.participation.retain_receivers(state.live)),
+                syn::parse_quote!(()),
+            ),
+            (
+                syn::parse_quote!(state.participation.retain_entries(&outcome.keep)?),
+                syn::parse_quote!(()),
+            ),
+            (
+                syn::parse_quote!(
+                    state
+                        .live
+                        .retain(|name| state.participation.bidder_imps().contains_key(name))
+                ),
+                syn::parse_quote!(()),
+            ),
+        ];
+        for (original, replacement) in controls {
+            let changed = module_expression_control(
+                modules,
+                "RequestModuleOutput::processed",
+                original,
+                replacement,
+            );
+            assert_eq!(
+                super::processed_enrichment_gate(block, &changed),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+        let unfiltered = module_expression_control(
+            modules,
+            "RequestModuleOutput::processed",
+            syn::parse_quote!(state.participation.retain_receivers(state.live)),
+            syn::parse_quote!(()),
+        );
+        let late_filter = module_expression_control(
+            &unfiltered,
+            "RequestModuleOutput::processed",
+            syn::parse_quote!(OriginalModuleScope::capture(state.participation)?),
+            syn::parse_quote!({
+                let scope = OriginalModuleScope::capture(state.participation)?;
+                state.participation.retain_receivers(state.live);
+                scope
+            }),
+        );
+        assert_eq!(
+            super::processed_enrichment_gate(block, &late_filter),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    fn assert_host_read_window_refusals(block: &syn::Block, modules: &syn::File) {
+        let controls = [
+            (
+                "HostReadWindow::sample",
+                syn::parse_quote!(now < self.last || now >= self.cutoff),
+                syn::parse_quote!(now >= self.cutoff),
+            ),
+            (
+                "HostReadWindow::read",
+                syn::parse_quote!(elapsed > self.maximum_sync_duration),
+                syn::parse_quote!(false),
+            ),
+            (
+                "ModuleHostSnapshot::capture",
+                syn::parse_quote!(window.sample()?),
+                syn::parse_quote!(()),
+            ),
+            (
+                "ModuleHostSnapshot::insert",
+                syn::parse_quote!(window.read(component, source)?),
+                syn::parse_quote!(window.read(component, source).unwrap_or(None)),
+            ),
+        ];
+        for (name, original, replacement) in controls {
+            let changed = module_expression_control(modules, name, original, replacement);
+            assert_eq!(
+                super::processed_enrichment_gate(block, &changed),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+        let (original, replacement) = module_argument_control(
+            modules,
+            "capture_host",
+            &syn::parse_quote!(HostReadWindow::new),
+            2,
+            &syn::parse_quote!(timing),
+            syn::parse_quote!(None),
+        );
+        let changed = module_expression_control(modules, "capture_host", original, replacement);
+        assert_eq!(
+            super::processed_enrichment_gate(block, &changed),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    #[test]
+    fn enrichment_tmax_preserves_one_original_deadline_and_shared_stamp() {
+        let file = syntax(EXCHANGE_RUN);
+        let block = function(&file, "run_auction");
+        let modules = syntax(MODULE_RUN_SOURCE);
+        let timing = syntax(MODULE_TIMING_SOURCE);
+        assert_eq!(super::enriched_tmax_gate(&block, &modules, &timing), Ok(()));
+        let (original_stamp, fresh_deadline) = module_argument_control(
+            &modules,
+            "finish_enrichment",
+            &syn::parse_quote!(EnrichedConstruction::at_entry),
+            0,
+            &syn::parse_quote!(resolved.deadline.deadline_at),
+            syn::parse_quote!(ctx.clock.now_monotonic()),
+        );
+        let controls = [
+            (
+                syn::parse_quote!(
+                    outcome.invoked && ctx.clock.now_monotonic() < resolved.deadline.deadline_at
+                ),
+                syn::parse_quote!(ctx.clock.now_monotonic() < resolved.deadline.deadline_at),
+            ),
+            (original_stamp, fresh_deadline),
+            (
+                syn::parse_quote!(resolved.bidder_visible_tmax_ms = stamp.bidder_visible_tmax_ms()),
+                syn::parse_quote!(()),
+            ),
+        ];
+        for (original, replacement) in controls {
+            let changed =
+                module_expression_control(&modules, "finish_enrichment", original, replacement);
+            assert_eq!(
+                super::enriched_tmax_gate(&block, &changed, &timing),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+        assert_shared_stamp_refusals(&file, &modules, &timing);
+        assert_dispatch_stamp_refusals(&file, &modules, &timing);
+        let changed_timing = module_expression_control(
+            &timing,
+            "EnrichedConstruction::at_entry",
+            syn::parse_quote!(
+                bidder_window
+                    .as_millis()
+                    .min(u128::from(existing_bidder_visible_tmax_ms))
+            ),
+            syn::parse_quote!(bidder_window.as_millis()),
+        );
+        assert_eq!(
+            super::enriched_tmax_gate(&block, &modules, &changed_timing),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    fn assert_shared_stamp_refusals(run: &syn::File, modules: &syn::File, timing: &syn::File) {
+        let block = function(run, "run_auction");
+        let finish = module_call_expression(
+            modules,
+            "RequestModuleOutput::enrich",
+            &syn::parse_quote!(finish_enrichment),
+        );
+        let assignment: syn::Expr = syn::parse_quote!(self.construction = #finish?);
+        let lost_stamp = module_expression_control(
+            modules,
+            "RequestModuleOutput::enrich",
+            assignment,
+            syn::parse_quote!(()),
+        );
+        assert_eq!(
+            super::enriched_tmax_gate(&block, &lost_stamp, timing),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    fn assert_dispatch_stamp_refusals(run: &syn::File, modules: &syn::File, timing: &syn::File) {
+        let block = function(run, "run_auction");
+        let check = module_call_expression(run, "run_auction", &syn::parse_quote!(check_dispatch));
+        let original: syn::Expr = syn::parse_quote!(#check.is_err());
+        let unfenced =
+            module_expression_control(run, "run_auction", original, syn::parse_quote!(false));
+        assert_eq!(
+            super::enriched_tmax_gate(&function(&unfenced, "run_auction"), modules, timing),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+        let guard: syn::ExprIf = syn::parse_quote! {
+            if let Some(stamp) = enriched_construction && #check.is_err() {}
+        };
+        let mut candidates = block.stmts.iter().filter_map(|statement| {
+            if let syn::Stmt::Expr(syn::Expr::If(branch), None) = statement
+                && tokens(&branch.cond) == tokens(&guard.cond)
+            {
+                Some(branch)
+            } else {
+                None
+            }
+        });
+        let matched_guard = candidates.next().unwrap();
+        assert!(candidates.next().is_none());
+        let legacy: syn::Expr = syn::parse_quote! {
+            if let Some(stamp) = enriched_construction {
+                stamp.check_dispatch(ctx.clock.now_monotonic()).map_err(|_error| {
+                    AuctionError::Internal("module construction window unavailable".into())
+                })?;
+            }
+        };
+        let internal_failure = module_expression_control(
+            run,
+            "run_auction",
+            syn::Expr::If(matched_guard.clone()),
+            legacy,
+        );
+        assert_eq!(
+            super::enriched_tmax_gate(&function(&internal_failure, "run_auction"), modules, timing),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    #[test]
+    fn receiver_module_hook_precedes_schema_credentials_and_construction() {
+        let file = syntax(EXCHANGE_RUN);
+        let block = function(&file, "run_make_requests");
+        let receiver = function(&file, "run_receiver_stage");
+        let sink = function(&file, "run_bidder_sink");
+        assert_eq!(
+            super::receiver_module_gate(&block, &receiver, &sink),
+            Ok(())
+        );
+        let stage = module_call_position(&block, "run_receiver_stage");
+        assert!(
+            module_call_position(&receiver, "apply")
+                < module_call_position(&receiver, "take_receiver_outcome")
+        );
+        assert!(module_call_position(&block, "apply_legacy_projection") < stage);
+        assert!(stage < module_call_position(&block, "schema :: admit"));
+        assert!(
+            module_call_position(&block, "schema :: admit")
+                < module_call_position(&block, "credentials_for")
+        );
+        assert!(
+            module_call_position(&block, "credentials_for")
+                < module_call_position(&block, "run_bidder_sink")
+        );
+        assert!(
+            module_call_position(&sink, "make_requests")
+                < module_call_position(&sink, "record_construction_outcome")
+        );
+        assert_receiver_source_refusals(&file);
+        assert_receiver_order_refusal(&file);
+    }
+
+    fn assert_receiver_source_refusals(file: &syn::File) {
+        let controls = [
+            (
+                "run_receiver_stage",
+                syn::parse_quote!(receiver_stage.as_mut()),
+                syn::parse_quote!(None),
+            ),
+            (
+                "run_receiver_stage",
+                syn::parse_quote!(stage.apply(&pbr.bidder, &mut pbr.request)),
+                syn::parse_quote!(stage.apply(&pbr.base, &mut pbr.request)),
+            ),
+            (
+                "run_receiver_stage",
+                syn::parse_quote!(stage.driver.take_receiver_outcome()),
+                syn::parse_quote!(None),
+            ),
+            (
+                "run_receiver_stage",
+                syn::parse_quote!(out.module_warnings.extend(completed.warnings)),
+                syn::parse_quote!(()),
+            ),
+            (
+                "run_receiver_stage",
+                syn::parse_quote!(
+                    rejected |= completed.decision == ReceiverDecision::RejectReceiver
+                ),
+                syn::parse_quote!(()),
+            ),
+            (
+                "run_make_requests",
+                syn::parse_quote!(!schema::admit(ctx, pbr, tmax, out)),
+                syn::parse_quote!(false),
+            ),
+            (
+                "run_bidder_sink",
+                syn::parse_quote!(sink.into_outcome_discarding_accepted()),
+                syn::parse_quote!(sink.into_outcome()),
+            ),
+        ];
+        for (name, original, replacement) in controls {
+            let changed = module_expression_control(file, name, original, replacement);
+            assert_eq!(
+                super::receiver_module_gate(
+                    &function(&changed, "run_make_requests"),
+                    &function(&changed, "run_receiver_stage"),
+                    &function(&changed, "run_bidder_sink")
+                ),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+    }
+
+    fn assert_receiver_order_refusal(file: &syn::File) {
+        let no_schema = module_expression_control(
+            file,
+            "run_make_requests",
+            syn::parse_quote!(!schema::admit(ctx, pbr, tmax, out)),
+            syn::parse_quote!(false),
+        );
+        let early_schema = module_expression_control(
+            &no_schema,
+            "run_make_requests",
+            syn::parse_quote!(run_receiver_stage(
+                pbr,
+                out,
+                receiver_stage,
+                ctx.clock,
+                tmax.deadline.deadline_at,
+            )),
+            syn::parse_quote!({
+                if !schema::admit(ctx, pbr, tmax, out) {
+                    return;
+                }
+                run_receiver_stage(
+                    pbr,
+                    out,
+                    receiver_stage,
+                    ctx.clock,
+                    tmax.deadline.deadline_at,
+                )
+            }),
+        );
+        assert_eq!(
+            super::receiver_module_gate(
+                &function(&early_schema, "run_make_requests"),
+                &function(&early_schema, "run_receiver_stage"),
+                &function(&early_schema, "run_bidder_sink")
+            ),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    fn module_imp_gate(files: &[syn::File; 5]) -> Result<(), Refusal> {
+        let [split, modules, execution, blocking, contextual] = files;
+        super::imp_preservation::module_imp_handoff_gate(
+            split, modules, execution, blocking, contextual,
+        )
+    }
+
+    #[test]
+    fn module_original_roster_only_filters_before_original_identity_handoffs() {
+        let files = MODULE_IMP_SOURCES.map(syntax);
+        assert_eq!(module_imp_gate(&files), Ok(()));
+        let controls = [
+            (
+                0,
+                "BidderParticipation::retain_receivers",
+                syn::parse_quote!(permitted.contains(name)),
+                syn::parse_quote!(true),
+            ),
+            (
+                0,
+                "BidderParticipation::retain_entries",
+                syn::parse_quote!(count != keep.len()),
+                syn::parse_quote!(false),
+            ),
+            (
+                0,
+                "BidderParticipation::retain_entries",
+                syn::parse_quote!(entries.next().copied().unwrap_or(false)),
+                syn::parse_quote!(true),
+            ),
+            (
+                1,
+                "ReceiverStage::apply",
+                syn::parse_quote!(original.id == imp.id),
+                syn::parse_quote!(true),
+            ),
+            (
+                1,
+                "ReceiverStage::apply",
+                syn::parse_quote!(self.original.receiver(name, self.aliases)),
+                syn::parse_quote!(
+                    self.original
+                        .receiver(&BidderName::new("fake_foreign"), self.aliases)
+                ),
+            ),
+            (
+                3,
+                "RequestTransaction::stage",
+                syn::parse_quote!(self.apply(change)),
+                syn::parse_quote!({
+                    let duplicate = self
+                        .prospective
+                        .imp
+                        .first()
+                        .cloned()
+                        .ok_or(GeneralError::InvalidAction)?;
+                    self.prospective.imp.push(duplicate);
+                    self.apply(change)
+                }),
+            ),
+        ];
+        for (index, name, original, replacement) in controls {
+            let mut changed = files.clone();
+            let target = changed.get_mut(index).unwrap();
+            *target = module_expression_control(target, name, original, replacement);
+            assert_eq!(
+                module_imp_gate(&changed),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+    }
+
+    #[test]
+    fn module_request_commits_preserve_whole_request_capacity_before_visibility() {
+        assert_enrichment_execution_refusals();
+        let files = MODULE_IMP_SOURCES.map(syntax);
+        assert_eq!(module_imp_gate(&files), Ok(()));
+        let controls = [
+            (
+                1,
+                "general_driver",
+                syn::parse_quote!(limits.with_supplement(
+                    ctx.host.resource_limits.max_parsed_nodes,
+                    ctx.host.resource_limits.max_outbound_raw_bytes,
+                )?),
+                syn::parse_quote!(limits),
+            ),
+            (
+                2,
+                "GeneralExecution::invoke_receiver",
+                syn::parse_quote!(self.receiver_limits),
+                syn::parse_quote!(self.limits),
+            ),
+            (
+                3,
+                "RequestTransaction::begin",
+                syn::parse_quote!(
+                    limits
+                        .ensure(&prospective)
+                        .map_err(|_error| GeneralError::CapacityUnavailable)?
+                ),
+                syn::parse_quote!(()),
+            ),
+            (
+                3,
+                "RequestTransaction::stage",
+                syn::parse_quote!(
+                    self.limits
+                        .ensure(&self.prospective)
+                        .map_err(|_error| GeneralError::InvalidAction)
+                ),
+                syn::parse_quote!(Ok(())),
+            ),
+            (
+                3,
+                "RequestTransaction::finish",
+                syn::parse_quote!(
+                    self.limits
+                        .ensure(&self.prospective)
+                        .map_err(|_error| GeneralError::InvalidAction)?
+                ),
+                syn::parse_quote!(()),
+            ),
+            (
+                4,
+                "apply",
+                syn::parse_quote!(ensure_growth(request, limits, added_nodes, added_bytes)?),
+                syn::parse_quote!(()),
+            ),
+        ];
+        for (index, name, original, replacement) in controls {
+            let mut changed = files.clone();
+            let target = changed.get_mut(index).unwrap();
+            *target = module_expression_control(target, name, original, replacement);
+            assert_eq!(
+                module_imp_gate(&changed),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+    }
+
+    fn assert_enrichment_execution_refusals() {
+        let rows = sources();
+        let source = rows
+            .iter()
+            .find(|row| row.unit == CallerUnit::ExchangeEnrichmentExecution)
+            .unwrap();
+        let execution = syntax(&source.bytes);
+        assert_eq!(
+            super::imp_preservation::enrichment_execution_gate(&execution),
+            Ok(())
+        );
+        assert_enrichment_unchecked_root_writes(&execution);
+        assert_enrichment_unchecked_commits(&execution);
+    }
+
+    fn assert_enrichment_unchecked_root_writes(execution: &syn::File) {
+        for (name, mutation) in [
+            (
+                "execute",
+                syn::parse_quote!(request.imp.push(Default::default());),
+            ),
+            (
+                "execute_owner",
+                syn::parse_quote!(request.imp.push(Default::default());),
+            ),
+            (
+                "apply_responses",
+                syn::parse_quote!(prospective.imp.push(Default::default());),
+            ),
+        ] {
+            let mut changed = execution.clone();
+            let original = function(execution, name);
+            let mut unchecked = original.clone();
+            let terminal = unchecked
+                .stmts
+                .pop()
+                .expect("original return after request effects");
+            unchecked.stmts.push(mutation);
+            unchecked.stmts.push(terminal);
+            assert_ne!(tokens(&unchecked), tokens(&original), "{name}");
+            replace_module_body(&mut changed, name, &unchecked);
+            let before = execution.to_token_stream().to_string().into_bytes();
+            let after = changed.to_token_stream().to_string().into_bytes();
+            assert_ne!(after, before, "{name}");
+            assert_ne!(digest(&after), digest(&before), "{name}");
+            assert_eq!(
+                super::imp_preservation::enrichment_execution_gate(&syntax(&after)),
+                Err(Refusal::SourceShape(
+                    CallerUnit::ExchangeEnrichmentExecution
+                )),
+                "{name}"
+            );
+        }
+    }
+
+    fn assert_enrichment_unchecked_commits(execution: &syn::File) {
+        for (name, original, replacement) in [
+            (
+                "execute_owner",
+                syn::parse_quote!(*request = prospective),
+                syn::parse_quote!(*request = BidRequest::default()),
+            ),
+            (
+                "apply_responses",
+                syn::parse_quote!(input.limits.ensure(&prospective)),
+                syn::parse_quote!(Ok::<(), crate::AuctionError>(())),
+            ),
+            (
+                "apply_responses",
+                syn::parse_quote!(contextual::apply(&mut prospective, patch, input.limits)),
+                syn::parse_quote!(Ok::<(), contextual::ContextualError>(())),
+            ),
+        ] {
+            let changed = module_expression_control(execution, name, original, replacement);
+            assert_eq!(
+                super::imp_preservation::enrichment_execution_gate(&changed),
+                Err(Refusal::SourceShape(
+                    CallerUnit::ExchangeEnrichmentExecution
+                )),
+                "{name}"
+            );
+        }
     }
 
     fn assert_imp_support_refusal(context: &ContextSources<'_>, rows: &[CallerSource]) {

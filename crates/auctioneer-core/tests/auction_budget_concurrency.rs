@@ -225,6 +225,7 @@ mod tests {
                 gcl: Gcl::baked(),
                 restrictions: &UnrestrictedHostRestrictions,
                 credentials: None,
+                analytics_host: None,
                 request_start: self.clock.now_monotonic(),
                 outer_deadline: None,
                 now: self.clock.now(),

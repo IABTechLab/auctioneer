@@ -1708,7 +1708,7 @@ mod config_callbacks {
     }
 
     #[test]
-    fn effective_policy_refuses_linked_module_activation_until_executor_is_installed() {
+    fn effective_policy_accepts_linked_authoring_but_runtime_still_requires_qualification() {
         assert!(observations().is_empty());
         super::generated_general_modules::assert_catalog_membership();
         let before = auctioneer_provider::fake_synthetic::factory_calls();
@@ -1724,14 +1724,118 @@ mod config_callbacks {
                 auctioneer_config_data::product_account_default(),
                 &catalog,
             ),
-            Err(PolicyValidationError::ModulesUnavailable)
+            Ok(())
         );
+        assert_missing_runtime_module_qualification(&policy);
         assert!(observations().is_empty());
         assert_eq!(auctioneer_provider::fake_synthetic::factory_calls(), before);
     }
 
+    struct NoModuleDispatch;
+
+    #[async_trait::async_trait(?Send)]
+    impl auctioneer_exchange::BidderFanout for NoModuleDispatch {
+        async fn send_all(
+            &self,
+            _calls: Vec<auctioneer_exchange::BidderCall>,
+            _deadline: auctioneer_exchange::AuctionDeadline,
+        ) -> Result<
+            Vec<auctioneer_exchange::BidderCallResult>,
+            auctioneer_exchange::FanoutInternalError,
+        > {
+            panic!("missing module qualification must refuse before dispatch")
+        }
+    }
+
+    fn assert_missing_runtime_module_qualification(
+        policy: &auctioneer_core::config::AuctioneerAppConfig,
+    ) {
+        use auctioneer_core::auction::{
+            AuctionFailureReason, AuctionFunding, AuctionInput, AuctionResourceInputs,
+            AuctionResourceProfile, AuctionServices, SchemaAllowance, prepare_auction,
+        };
+        use auctioneer_runtime::{AdmissionGate, AuctionBudget, Clock as _, FakeClock, SeededRng};
+        use std::sync::Arc;
+        // Refusal-only: no module record is installed, executed or claimed qualified.
+        let row = auctioneer_core::test_support::boot_parity_fixture::profile_for_adapter(
+            "unequal_explicit_caps",
+            "axum",
+        );
+        let resources = AuctionResourceProfile::new(
+            AuctionResourceInputs {
+                limits: row.limits,
+                target: row.target,
+                outbound_meta_bytes: row.outbound_meta_bytes,
+                construction_costs: auctioneer_core::auction::audit::construction_costs(),
+                product_default_bytes: auctioneer_runtime::serialized_json_bytes(&(
+                    auctioneer_config_data::host_default(),
+                    auctioneer_config_data::account_default(),
+                ))
+                .unwrap(),
+                catalog_costs: row.catalog_costs,
+            },
+            SchemaAllowance::Disabled,
+        )
+        .unwrap();
+        assert!(resources.module_resources().is_none());
+        let budget = Arc::new(AuctionBudget::new(
+            resources.derived().auction_charges.total().unwrap(),
+        ));
+        let gate = AdmissionGate::new(1);
+        let funding =
+            AuctionFunding::prepay(&resources, &budget, gate.try_acquire().unwrap()).unwrap();
+        let registry = auctioneer_provider::BidderRegistry::new();
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let rng = SeededRng::new(17);
+        let request = serde_json::from_value(json!({"id": "fake_module_request", "site": {},
+            "imp": [{"id": "fake_module_imp", "banner": {"w": 300_i32, "h": 250_i32}}]}))
+        .unwrap();
+        let before = serde_json::to_value(policy).unwrap();
+        let failure = prepare_auction(
+            policy,
+            AuctionInput::Typed {
+                request: &request,
+                headers: auctioneer_openrtb::RequestHeaders::default(),
+            },
+            AuctionServices {
+                resources: &resources,
+                product_host: auctioneer_config_data::product_host_default(),
+                product_account: auctioneer_config_data::product_account_default(),
+                bidders: &registry,
+                bidder_bindings: &[],
+                fanout: &NoModuleDispatch,
+                clock: &clock,
+                rng: &rng,
+                gvl_store: auctioneer_privacy::gvl::GvlStore::baked(),
+                gcl: auctioneer_privacy::gcl::Gcl::baked(),
+                restrictions: &auctioneer_privacy::UnrestrictedHostRestrictions,
+                credentials: None,
+                analytics_host: None,
+                request_start: clock.now_monotonic(),
+                outer_deadline: None,
+                now: clock.now(),
+                debug_requested: false,
+                entry_point: auctioneer_provider::EntryPoint::Auction,
+            },
+            funding,
+        )
+        .expect_err("linked module activation needs an accepted record");
+        assert!(matches!(
+            failure.reason(),
+            AuctionFailureReason::Unavailable("module execution is unavailable")
+        ));
+        assert_eq!(serde_json::to_value(policy).unwrap(), before);
+        assert_eq!(gate.in_use(), 1);
+        assert!(budget.in_use() > 0);
+        assert!(gate.try_acquire().is_none());
+        drop(failure);
+        assert_eq!(gate.in_use(), 0);
+        assert_eq!(budget.in_use(), 0);
+    }
+
     #[test]
     fn effective_policy_refuses_linked_reader_writer_conflict_before_unavailable() {
+        use auctioneer_provider::general::{self, GeneralPlan};
         assert!(observations().is_empty());
         super::generated_general_modules::assert_catalog_membership();
         let before = auctioneer_provider::fake_synthetic::factory_calls();
@@ -1740,6 +1844,17 @@ mod config_callbacks {
             "processed_auction_request": ["fake_general_reader"],
             "bidder_request": ["fake_general_receiver_writer"]
         }));
+        assert_eq!(
+            GeneralPlan::try_new(
+                &policy.modules.as_deref().unwrap().general,
+                general::registrations(),
+            )
+            .unwrap_err(),
+            auctioneer_provider::ModuleConfigError {
+                field: "modules.general",
+                reason: "protected_reader_receiver_writer_conflict",
+            }
+        );
         assert_eq!(
             auctioneer_core::config::validation::validate_effective_operator_policy(
                 &policy,
