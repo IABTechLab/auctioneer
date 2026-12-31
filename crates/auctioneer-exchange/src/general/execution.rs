@@ -1326,9 +1326,10 @@ fn borrowed_strings<'a>(
     };
     let mut strings = slots(values.len())?;
     for value in values {
-        strings.push(match value {
-            Value::Null => "",
-            value => value.as_str().ok_or(GeneralError::InvalidAction)?,
+        strings.push(if value.is_null() {
+            ""
+        } else {
+            value.as_str().ok_or(GeneralError::InvalidAction)?
         });
     }
     Ok(Some(strings))
@@ -1408,9 +1409,10 @@ fn candidate_backing<'bid>(
             .map(|values| -> Result<Vec<i64>, GeneralError> {
                 let mut codes = slots(values.len())?;
                 for value in values {
-                    codes.push(match value {
-                        Value::Null => 0,
-                        value => value.as_i64().ok_or(GeneralError::InvalidAction)?,
+                    codes.push(if value.is_null() {
+                        0
+                    } else {
+                        value.as_i64().ok_or(GeneralError::InvalidAction)?
                     });
                 }
                 Ok(codes)

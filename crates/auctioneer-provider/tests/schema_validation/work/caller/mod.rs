@@ -3560,7 +3560,7 @@ fn module_validation_recipe() -> syn::Block {
         };
         let resources = if active {
             Some(services.resources.module_resources()
-                .ok_or_else(|| unavailable("module_qualification_unavailable"))?)
+                .ok_or_else(|| unavailable("module_qualification_unavailable"))?,)
         } else { None };
         if let Some(checked_resource) = resources {
             let demand = ModuleDemand::measure(policy).map_err(|_error| unavailable("module_demand_invalid"))?;
@@ -3786,10 +3786,15 @@ fn qualified_module_admission_gate(
     let mut expected = qualified_prepare_prefix();
     expected.stmts.extend(qualified_prepare_middle().stmts);
     expected.stmts.extend(qualified_prepare_tail().stmts);
-    same(anchor.owner, preparation, &expected)?;
-    same(anchor.owner, validation, &module_validation_recipe())?;
-    same(anchor.owner, projection, &module_projection_recipe())?;
-    initial_module_admission_recipe(modules).map_err(|_error| shape(anchor.owner))
+    same(anchor.owner, preparation, &expected)
+        .inspect_err(|_error| super::source_refusal("caller/module_preparation", None))?;
+    same(anchor.owner, validation, &module_validation_recipe())
+        .inspect_err(|_error| super::source_refusal("caller/module_validation", None))?;
+    same(anchor.owner, projection, &module_projection_recipe())
+        .inspect_err(|_error| super::source_refusal("caller/module_projection", None))?;
+    initial_module_admission_recipe(modules)
+        .map_err(|_error| shape(anchor.owner))
+        .inspect_err(|_error| super::source_refusal("caller/module_initial_admission", None))
 }
 
 #[rustfmt::skip]
