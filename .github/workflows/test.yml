@@ -407,6 +407,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Discovery also owns the hermetic compiler controls and default
+        # source lint, leaving this schema lane's existing time budget for
+        # real source replay and all normal/staged feature checks.
         lane: [schema, settings, exports, discovery]
     env:
       PREBID_SERVER_DIR: ${{ github.workspace }}/vendor/prebid-server

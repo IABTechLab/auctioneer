@@ -250,6 +250,16 @@ share a build lease; CI parallelizes those experiments on separate runners.
 Broad Clippy selection also omits these targets. Their mandatory owner jobs run
 strict explicit `cargo clippy --test NAME -- -D warnings` checks.
 
+Within the existing compiler matrix, the schema lane owns the real source
+suite and all secure/development normal/staged replays. The discovery lane
+owns `schema_build_controls`, `factory_binding_build` and `registry_build`,
+plus default-feature strict lint for those targets and
+`schema_source_conformance`. Development-feature source lint retains its
+existing schema owner. This separates the hermetic compiler work from the
+long source replay without changing any target, feature, assertion, fresh
+child process or timeout; the `all` script selection still runs every target
+and its explicit lint.
+
 The settings and synthetic-export suites select their own child features and
 clear inherited environment. Running them under all three parent scopes would
 repeat four fresh temporary build trees without testing a different contract.

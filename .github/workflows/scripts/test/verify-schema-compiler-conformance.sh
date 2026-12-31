@@ -10,10 +10,10 @@ case "$lane" in
   all)
     targets=(schema_build_controls schema_source_conformance factory_binding_build registry_build generated_settings insecure_bidders_snapshot response_body_is_sealed feature_exports_source_conformance)
     ;;
-  schema) targets=(schema_build_controls schema_source_conformance) ;;
+  schema) targets=(schema_source_conformance) ;;
   settings) targets=(generated_settings) ;;
   exports) targets=(insecure_bidders_snapshot response_body_is_sealed feature_exports_source_conformance) ;;
-  discovery) targets=(factory_binding_build registry_build) ;;
+  discovery) targets=(schema_build_controls schema_source_conformance factory_binding_build registry_build) ;;
   *)
     printf 'Usage: %s [all|schema|settings|exports|discovery]\n' "$0" >&2
     exit 2
@@ -60,7 +60,8 @@ if [[ "$lane" == all || "$lane" == exports ]]; then
 fi
 
 if [[ "$lane" == all || "$lane" == schema ]]; then
-  # Preserve the source failure while still executing controls and strict lint.
+  # Keep the real source replay in this lane. The existing discovery lane
+  # owns synthetic compiler controls and default-feature explicit lint.
   source_status=0
   cargo test --locked -p auctioneer-provider --test schema_source_conformance -- \
     --test-threads=1 --show-output \
@@ -73,7 +74,9 @@ if [[ "$lane" == all || "$lane" == schema ]]; then
     2>&1 | tee "$RUNNER_TEMP/schema-source-compiler.log" || source_status=$?
   record_status schema-source "$source_status"
   run_check schema-source-summary check_complete "$RUNNER_TEMP/schema-source-compiler.log" 6
+fi
 
+if [[ "$lane" == all || "$lane" == discovery ]]; then
   controls_status=0
   cargo test --locked -p auctioneer-provider --test schema_build_controls -- \
     --test-threads=1 2>&1 | tee "$RUNNER_TEMP/schema-controls.log" || controls_status=$?
@@ -92,9 +95,13 @@ if [[ "$lane" == all || "$lane" == discovery ]]; then
 fi
 
 # `test = false` also removes these targets from broad Clippy selection.
-clippy_targets=()
-for target in "${targets[@]}"; do
-  clippy_targets+=(--test "$target")
-done
-run_check conformance-clippy cargo clippy --locked -p auctioneer-provider "${clippy_targets[@]}" -- -D warnings
+# Default-feature source lint has one owner in discovery, independently of
+# the long source replay. Development-feature lint stays in its existing owner.
+if [[ "$lane" != schema ]]; then
+  clippy_targets=()
+  for target in "${targets[@]}"; do
+    clippy_targets+=(--test "$target")
+  done
+  run_check conformance-clippy cargo clippy --locked -p auctioneer-provider "${clippy_targets[@]}" -- -D warnings
+fi
 exit "$failed"
