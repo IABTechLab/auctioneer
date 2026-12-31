@@ -1,16 +1,16 @@
 {
   "manifest_version": 1,
-  "generated_at": "2026-12-25T16:36:18.553434517Z",
+  "generated_at": "2026-12-31T16:36:19.555217705Z",
   "retention": {
     "max_age_days": 180
   },
   "oversize_bundle_ack": false,
   "gcl": {
     "path": "gcl.json",
-    "sha256": "f1802c12f76c6bdc69e18cbd8dda599c01afd48b4d7d14483f8d7f465fcba396",
-    "last_updated": "2026-12-24T16:00:26Z",
-    "fetched_at": "2026-12-25T16:36:14.437544719Z",
-    "cache_max_age_secs": 516298
+    "sha256": "60cb436c6dcb69e3b9bc441fd9ed83a687b45a7bccbb0c1880a2312a48f395fb",
+    "last_updated": "2026-12-31T16:00:21Z",
+    "fetched_at": "2026-12-31T16:36:15.142795559Z",
+    "cache_max_age_secs": 604799
   },
   "entries": [
     {
@@ -23,13 +23,21 @@
     },
     {
       "spec": 3,
+      "vendor_list_version": 192,
+      "tcf_policy_version": 5,
+      "last_updated": "2026-12-31T16:00:18Z",
+      "path": "spec3/vendor-list-v192.json",
+      "sha256": "ae376f9197a3efadbfa18d008948fbb5d63d8871b344af9480cb115fbcbd59c3",
+      "fetched_at": "2026-12-31T16:36:14.531326468Z",
+      "cache_max_age_secs": 602681
+    },
+    {
+      "spec": 3,
       "vendor_list_version": 191,
       "tcf_policy_version": 5,
       "last_updated": "2026-12-24T16:00:21Z",
       "path": "spec3/vendor-list-v191.json",
-      "sha256": "e3eb82cc8f1df1676b780f0968eb3c22ee02a4b8b4ef6abf82612b901c1f6d12",
-      "fetched_at": "2026-12-25T16:36:14.123511532Z",
-      "cache_max_age_secs": 516288
+      "sha256": "e3eb82cc8f1df1676b780f0968eb3c22ee02a4b8b4ef6abf82612b901c1f6d12"
     },
     {
       "spec": 3,
@@ -182,14 +190,6 @@
       "last_updated": "2026-08-13T16:00:19Z",
       "path": "spec3/vendor-list-v172.json",
       "sha256": "eddc111be228ef5ea8eb20309dd2a28c06f50e7ea8b712851cd2e731700dbe20"
-    },
-    {
-      "spec": 3,
-      "vendor_list_version": 171,
-      "tcf_policy_version": 5,
-      "last_updated": "2026-08-06T16:00:19Z",
-      "path": "spec3/vendor-list-v171.json",
-      "sha256": "90d7c64650c4f57abd8c2400a5b4f9de87e167aceb4122d8fbb9b2a1c5437527"
     }
   ]
 }
