@@ -1345,6 +1345,12 @@ Codes use `i64` representation, not a new numerical range or protocol policy.
 Bid metadata accepts unknown integer enum values rather than reusing the
 stricter blocking-write allowlist. Wrong JSON types reject only the affected
 bid; null optional metadata is treated as absent for Prebid compatibility.
+Maintainer clarification, 2026-12-30: null elements inside bid `adomain` and
+`cat` arrays project as `""`, and null `attr` elements project as `0`, matching
+Prebid Server. Keep the bid's original JSON unchanged for the client. Other
+wrong element types still reject only that bid; a mixed null/real list must
+still expose its real value to blocking hooks. This coercion is bid-metadata
+only: request-side blocking lists retain their existing malformed-field rules.
 When a permitted General response reader causes wrong-typed metadata to be
 discarded, add one funded code-10999 warning, `general bid metadata invalid`,
 to that receiver's bundle and at most one fixed operator category per receiver.

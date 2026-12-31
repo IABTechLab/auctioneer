@@ -1787,10 +1787,10 @@ mod tests {
     };
     use auctioneer_provider::general::{
         AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts,
-        BlockingAddition, GeneralError, GeneralModule, GeneralPlan, GeneralRegistration,
-        GeneralStageRegistration, MalformedBlockingField, OwnBlockingState, Precision,
-        ProcessedActions, ProcessedFacts, RawResponseActions, RawResponseFacts, ReceiverDecision,
-        ReceiverFacts, RequestedEntryFacts,
+        BlockingAddition, CandidateFacts, GeneralError, GeneralModule, GeneralPlan,
+        GeneralRegistration, GeneralStageRegistration, MalformedBlockingField, OwnBlockingState,
+        Precision, ProcessedActions, ProcessedFacts, RawResponseActions, RawResponseFacts,
+        ReceiverDecision, ReceiverFacts, RequestedEntryFacts,
     };
     use auctioneer_provider::module_resources::{
         GeneralStageCounts, ModuleApplicabilityDomain, ModuleResourceEnvelope,
@@ -3085,6 +3085,131 @@ mod tests {
 
     fn continue_response(_settings: Option<&SettingsMap>) -> Box<dyn GeneralModule + '_> {
         create_general_with_program(FakeGeneralProgram::default())
+    }
+
+    #[test]
+    fn response_metadata_null_elements_are_view_only_pbs_values() {
+        for mixed in [false, true] {
+            let mut candidate = bid("fake_null_metadata");
+            candidate.bid.other.extend(
+                if mixed {
+                    json!({"adomain": [null, "fake_blocked.example"],
+                        "cat": [null, "fake_category"], "attr": [null, 9_i64]})
+                } else {
+                    json!({"adomain": [null], "cat": [null], "attr": [null]})
+                }
+                .as_object()
+                .unwrap()
+                .clone(),
+            );
+            let before = serde_json::to_value(&candidate.bid).unwrap();
+            assert!(super::candidate_metadata_supported(&candidate));
+            let scope = [scoped(7, &candidate)];
+            for ordered in [false, true] {
+                let backing = super::candidate_backing(&scope, None, ordered).unwrap();
+                let facts = super::candidates(&scope, &backing, &[true]).unwrap();
+                assert_eq!(facts.len(), 1);
+                let projected = facts.first().unwrap();
+                let domains: &[&str] = if mixed {
+                    &["", "fake_blocked.example"]
+                } else {
+                    &[""]
+                };
+                let categories: &[&str] = if mixed { &["", "fake_category"] } else { &[""] };
+                let attributes: &[i64] = if mixed { &[0, 9] } else { &[0] };
+                assert_eq!(projected.advertiser_domains, Some(domains));
+                assert_eq!(projected.categories, Some(categories));
+                assert_eq!(projected.attributes, Some(attributes));
+                assert_eq!(serde_json::to_value(&candidate.bid).unwrap(), before);
+            }
+        }
+    }
+
+    fn has_blocked_metadata(candidate: &CandidateFacts<'_>) -> bool {
+        candidate
+            .advertiser_domains
+            .is_some_and(|values| values.contains(&"fake_blocked.example"))
+            || candidate
+                .categories
+                .is_some_and(|values| values.contains(&"fake_category"))
+            || candidate
+                .attributes
+                .is_some_and(|values| values.contains(&9))
+    }
+
+    #[test]
+    fn response_metadata_mixed_nulls_remain_blockable_and_wrong_types_bid_local() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let checked = plan([&[], &[], &[2], &[2], &[]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        for (key, blocked) in [
+            ("adomain", json!("fake_blocked.example")),
+            ("cat", json!("fake_category")),
+            ("attr", json!(9_i64)),
+        ] {
+            for null_first in [false, true] {
+                let blocked_views = AtomicUsize::new(0);
+                let raw = |facts: &RawResponseFacts<'_>, actions: &mut dyn RawResponseActions| {
+                    for candidate in facts.candidates {
+                        if has_blocked_metadata(candidate) {
+                            blocked_views.fetch_add(1, Ordering::Relaxed);
+                            actions.exclude(&[candidate.original_index])?;
+                        }
+                    }
+                    Ok(())
+                };
+                let aggregate = |facts: &AggregateFacts<'_>, actions: &mut dyn AggregateActions| {
+                    for candidate in facts.candidates {
+                        if has_blocked_metadata(candidate) {
+                            blocked_views.fetch_add(1, Ordering::Relaxed);
+                            actions.exclude(&[candidate.original_index])?;
+                        }
+                    }
+                    Ok(())
+                };
+                let instances = GeneralInstances::component_control(
+                    &OWNERS[2],
+                    Box::new(FakeGeneral {
+                        raw_response: Some(&raw),
+                        aggregate: Some(&aggregate),
+                        ..FakeGeneral::default()
+                    }),
+                );
+                let mut execution =
+                    component_driver(&checked, &clock, future(&clock), true, instances);
+                let mut mixed = bid("fake_mixed_null");
+                mixed.bid.other.insert(
+                    key.into(),
+                    if null_first {
+                        json!([null, blocked])
+                    } else {
+                        json!([blocked, null])
+                    },
+                );
+                let mut wrong = bid("fake_wrong_element");
+                wrong
+                    .bid
+                    .other
+                    .insert(key.into(), json!([null, {"fake_wrong_type": true}]));
+                let sibling = bid("fake_valid_sibling");
+                let before = [
+                    serde_json::to_value(&mixed.bid).unwrap(),
+                    serde_json::to_value(&wrong.bid).unwrap(),
+                ];
+                let scope = [scoped(2, &mixed), scoped(7, &wrong), scoped(11, &sibling)];
+                assert_eq!(
+                    execution.raw(&receiver(), &scope).unwrap().keep,
+                    [false, false, true]
+                );
+                assert_eq!(
+                    execution.aggregate(&scope).unwrap().keep,
+                    [false, false, true]
+                );
+                assert_eq!(blocked_views.load(Ordering::Relaxed), 2, "{key}");
+                assert_eq!(serde_json::to_value(&mixed.bid).unwrap(), before[0]);
+                assert_eq!(serde_json::to_value(&wrong.bid).unwrap(), before[1]);
+            }
+        }
     }
 
     #[test]

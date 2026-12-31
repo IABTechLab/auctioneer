@@ -2444,6 +2444,7 @@ mod tests {
     use auctioneer_runtime::SeededRng;
     use serde_json::Value;
     use std::collections::BTreeMap;
+    use std::iter::empty;
     use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
     use std::time::Duration;
 
@@ -2454,7 +2455,6 @@ mod tests {
             BidderRequestInfo, CallBudget, EntryPoint, OutboundRequestSink, SinkLimits,
         };
         use serde_json::json;
-        use std::io::Write as _;
 
         let endpoint = "https://bidder.example/auction";
         let bidder = BidderInfo {
@@ -2509,14 +2509,7 @@ mod tests {
             capture.prepare_request(&request, DebugBodySchema::OpenRtb, 16, &clock, deadline);
         assert!(tentative.is_some());
         assert_eq!(
-            capture.commit_request(
-                0,
-                "fake_bidder",
-                tentative,
-                std::iter::empty(),
-                &clock,
-                deadline
-            ),
+            capture.commit_request(0, "fake_bidder", tentative, empty(), &clock, deadline),
             Some(0)
         );
         let mut debug = AuctionDebug {

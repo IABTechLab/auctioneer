@@ -28,6 +28,12 @@ without skipping unrelated mask/reject hooks, and existing `R` as an additional
 enrichment timeout-completion guard band. General's reserve stays `M+R`;
 enrichment's earlier cutoff reserves `M+2R`. No new knob or default is added.
 
+2026-12-30 maintainer decision: bid-metadata null elements project as `""` for
+`adomain`/`cat` and `0` for `attr`, without changing the client bid. Add `[null]`,
+mixed-list blocking, wrong-element bid-local rejection, original-bid identity
+and unchanged malformed request-list controls. This does not extend coercion
+to request-side blocking lists.
+
 Complete the role-local host-read and optional-enrichment controls, atomic
 finalization/refund controls, original response-tmax echo, non-vetoing response
 diagnostics, account-debug warning/funding parity, terminal analytics statuses,

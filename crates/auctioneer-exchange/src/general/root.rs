@@ -210,6 +210,9 @@ mod tests {
                 json!({"fake_key": "fake_value"}),
                 json!(["fake_valid", 7_i64]),
                 json!(["fake_valid", ""]),
+                json!([null]),
+                json!([null, "fake_valid"]),
+                json!(["fake_valid", null]),
             ] {
                 let mut document = json!({});
                 document[field] = malformed;

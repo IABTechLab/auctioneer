@@ -1525,13 +1525,15 @@ mod tests {
     use crate::{AuctionDeadline, AuctionError};
     use auctioneer_config_data::modules::{GeneralStage, GeneralStages, ModuleRequestTiming};
     use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions};
-    use auctioneer_provider::general::GeneralPlan;
+    use auctioneer_provider::analytics::AnalyticsRegistration;
+    use auctioneer_provider::general::{GeneralPlan, GeneralRegistration};
     use auctioneer_provider::module_resources::ModuleExecutionSelection;
     use auctioneer_provider::module_settings::SettingsView;
     use auctioneer_runtime::{Clock as _, FakeClock};
     use std::cell::Cell;
     use std::collections::BTreeMap;
     use std::ptr;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
     use time::OffsetDateTime;
 
@@ -1853,14 +1855,18 @@ mod tests {
     }
 
     fn host_log_registrations() -> (
-        &'static [auctioneer_provider::general::GeneralRegistration],
-        &'static auctioneer_provider::analytics::AnalyticsRegistration,
+        &'static [GeneralRegistration],
+        &'static AnalyticsRegistration,
+        &'static AtomicU32,
     ) {
         use auctioneer_config_data::modules::{Access, DataAccess, RecipientRequirements};
-        use auctioneer_provider::analytics::{AnalyticsProvider, AnalyticsRegistration};
-        use auctioneer_provider::general::{GeneralRegistration, GeneralStageRegistration};
+        use auctioneer_provider::analytics::AnalyticsProvider;
+        use auctioneer_provider::general::GeneralStageRegistration;
         use auctioneer_provider::module_settings::analytics::SettingsMap;
+        use auctioneer_provider::test_support::fake_general::create_general;
         use auctioneer_provider::{ConfiguredEndpoint, ModuleError};
+
+        static ENDPOINT_CALLS: AtomicU32 = AtomicU32::new(0);
 
         fn forbidden_factory(_settings: Option<&SettingsMap>) -> Box<dyn AnalyticsProvider + '_> {
             panic!("host lookup must not construct analytics");
@@ -1868,7 +1874,8 @@ mod tests {
         fn forbidden_endpoint(
             _settings: Option<&SettingsMap>,
         ) -> Result<ConfiguredEndpoint<'_>, ModuleError> {
-            panic!("host lookup must not resolve endpoints");
+            ENDPOINT_CALLS.fetch_add(1, Ordering::Relaxed);
+            Err(ModuleError::Unsupported)
         }
         static GENERAL: [GeneralRegistration; 1] = [GeneralRegistration {
             key: "fake_host_general",
@@ -1878,7 +1885,7 @@ mod tests {
                 facts: &[],
                 may_add_blocking: false,
             }],
-            factory: auctioneer_provider::test_support::fake_general::create_general,
+            factory: create_general,
         }];
         static ANALYTICS: AnalyticsRegistration = AnalyticsRegistration {
             key: "fake_host_analytics",
@@ -1897,20 +1904,20 @@ mod tests {
             endpoint: forbidden_endpoint,
             factory: forbidden_factory,
         };
-        (&GENERAL, &ANALYTICS)
+        (&GENERAL, &ANALYTICS, &ENDPOINT_CALLS)
     }
 
     struct WindowedHostSource<'a> {
         clock: &'a FakeClock,
         case: u8,
-        calls: Cell<usize>,
+        calls: Cell<u32>,
     }
     impl HostRestrictionSource for WindowedHostSource<'_> {
         fn restrictions(&self, _requested: &str, _canonical: &str) -> HostRestrictions {
             panic!("module host reads must remain role-specific");
         }
         fn module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions> {
-            self.calls.set(self.calls.get().checked_add(1).unwrap());
+            self.calls.set(next_timed_host_call(self.calls.get()));
             if self.case == 1 || self.case == 2 && matches!(component, Component::Analytics(_)) {
                 self.clock.advance(Duration::from_millis(100));
             }
@@ -1926,7 +1933,8 @@ mod tests {
     }
     #[test]
     fn host_capability_logs_distinguish_missing_answers_from_exhausted_windows() {
-        let (general, analytics_owner) = host_log_registrations();
+        let (general, analytics_owner, endpoint_calls) = host_log_registrations();
+        endpoint_calls.store(0, Ordering::Relaxed);
         for case in 0_u8..6 {
             testing_logger::setup();
             let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
@@ -1978,6 +1986,7 @@ mod tests {
                 }),
             )
             .unwrap();
+            assert_eq!(endpoint_calls.load(Ordering::Relaxed), 0);
             assert_eq!(
                 source.calls.get(),
                 if case == 0 {
