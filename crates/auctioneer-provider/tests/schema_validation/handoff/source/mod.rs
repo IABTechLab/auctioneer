@@ -552,9 +552,9 @@ mod tests {
     }
 
     fn append_byte(source: &mut SourceData, byte: u8) {
-        let mut bytes = source.bytes.to_vec();
-        bytes.push(byte);
-        source.bytes = bytes.into();
+        let mut replacement = source.bytes.to_vec();
+        replacement.push(byte);
+        source.bytes = replacement.into();
     }
 
     #[test]
@@ -582,10 +582,10 @@ mod tests {
             assert_eq!(source, original);
             assert!(Rc::ptr_eq(&source.bytes, &original.bytes));
         }
-        let observed = first.sources(Phase::Before).unwrap();
-        assert_eq!(observed, data.sources);
+        let returned_sources = first.sources(Phase::Before).unwrap();
+        assert_eq!(returned_sources, data.sources);
         assert!(Rc::ptr_eq(
-            &observed.first().unwrap().bytes,
+            &returned_sources.first().unwrap().bytes,
             &original.bytes
         ));
         assert_eq!(
