@@ -46,6 +46,8 @@ pub enum PolicyValidationError {
     CurrencyExpired,
     #[error("operator policy bidder activation invalid")]
     Activation,
+    #[error("operator policy module timing infeasible")]
+    ModuleTiming,
     #[error(transparent)]
     Module(#[from] auctioneer_provider::ModuleConfigError),
     #[error(transparent)]
@@ -193,6 +195,12 @@ fn validate_policy(
         {
             return Err(PolicyValidationError::ResourceLimits);
         }
+    }
+    if policy.modules.as_deref().is_some_and(|modules| {
+        !u64::try_from(host.resource_limits.max_tmax_ms)
+            .is_ok_and(|maximum| modules.request_window_fits(maximum))
+    }) {
+        return Err(PolicyValidationError::ModuleTiming);
     }
     for (name, entry) in &policy.bidders {
         if entry.enabled == Some(true) {

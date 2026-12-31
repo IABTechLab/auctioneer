@@ -577,11 +577,21 @@ mod tests {
 
     // Only these crates supply leaves/algorithms used by the finite native
     // storage ledger. The full lock still identifies the actual child build.
-    const LAYOUT_DEPENDENCIES: [(&str, &str, &str); 6] = [
+    const LAYOUT_DEPENDENCIES: [(&str, &str, &str); 10] = [
         (
             "bytes",
             "1.12.1",
             "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04",
+        ),
+        (
+            "futures-executor",
+            "0.3.34",
+            "031b47cf1a3c6cc8bc2fc76cd437f521619387907d469316e7c0bc278f1f5432",
+        ),
+        (
+            "hashbrown",
+            "0.17.1",
+            "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a",
         ),
         (
             "http",
@@ -599,9 +609,19 @@ mod tests {
             "cf370abdafd54d13e54a620e8c3e1145f28e46cc9d704bc6d94414559df41763",
         ),
         (
+            "lru",
+            "0.19.1",
+            "83be4da409554841af087163ad187608824ad8ca8713d8e124c8e0f704a2f92f",
+        ),
+        (
             "percent-encoding",
             "2.3.2",
             "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220",
+        ),
+        (
+            "serde_json",
+            "1.0.150",
+            "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
         ),
         (
             "url",

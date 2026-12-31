@@ -1225,6 +1225,19 @@ mod tests {
             ])
         }
 
+        pub(super) fn enrichment_warning_storage(rows: &[NativeLeaf]) -> Result<u64, Failure> {
+            let model = Layouts { rows };
+            // An invoked owner can lose both its stage and the bidder window:
+            // retain its controller warning and both distinct terminal warnings.
+            // Charge every existing warning destination for all three entries.
+            add([
+                times(4, model.amortized("ErrorEntry", 3)?)?,
+                length("enrichment module contribution discarded")?,
+                length("enrichment stage unavailable")?,
+                length("enrichment bidder window unavailable")?,
+            ])
+        }
+
         fn enrichment_auction(
             model: &Layouts<'_>,
             wire: u64,
@@ -1235,15 +1248,7 @@ mod tests {
                 length("content")?,
                 length("context")?,
             ])?;
-            let message = length("enrichment module contribution discarded")?
-                .max(length("enrichment stage unavailable")?);
-            // One owner yields at most one controller warning plus one stage failure.
-            // The existing General warning destinations can each grow by these two
-            // entries; charge all four destinations and both fixed strings again.
-            let warning_growth = add([
-                times(4, model.amortized("ErrorEntry", 2)?)?,
-                times(2, message)?,
-            ])?;
+            let warning_growth = enrichment_warning_storage(model.rows)?;
             add([
                 length(ENRICHMENT_ENDPOINT)?,
                 model.collect("EnrichmentRegistrationRef", 1)?,
@@ -2333,6 +2338,22 @@ mod tests {
         );
         assert_eq!(formula.diagnostic_context, 200_704);
         assert_eq!(formula.complete_general_context, 203_387 + sibling_slots);
+        // Literal component oracles cannot be masked by unrelated Context terms.
+        let mut warning_rows = arithmetic_leaves();
+        assert_eq!(
+            finite_fixture::enrichment_warning_storage(&warning_rows),
+            Ok(168)
+        );
+        let warning_leaf = warning_rows
+            .iter_mut()
+            .find(|row| row.name == "ErrorEntry")
+            .unwrap();
+        warning_leaf.bytes = 32;
+        warning_leaf.alignment = 8;
+        assert_eq!(
+            finite_fixture::enrichment_warning_storage(&warning_rows),
+            Ok(1640)
+        );
         assert_eq!(
             (
                 formula.endpoints.authoring,
@@ -3098,10 +3119,9 @@ mod tests {
                 assert_eq!(ledger.in_use(), total);
                 assert_eq!(gate.in_use(), 1);
                 let growth = preparation_peak.checked_add(execution_peak).unwrap();
-                // Stronger than the original whole-auction checks below: no
-                // Config/Ingress/Privacy/Outbound/Response charge can conceal a
-                // missing Context reserve. The bound is the source ledger, not
-                // a fitted multiple of this observation.
+                // This is an upper bound for the whole Context charge, including
+                // its separately funded enrichment storage. Print the General-
+                // only source bound independently; neither is fitted to growth.
                 assert!(growth > 0);
                 assert!(
                     growth
@@ -3112,7 +3132,7 @@ mod tests {
                             .context_per_auction_bytes
                 );
                 println!(
-                    "finite General allocation: growth={growth}; non_context={}; context={}",
+                    "finite General allocation: growth={growth}; non_context={}; context={}; complete_general_context={}",
                     total
                         .checked_sub(
                             self.profile
@@ -3125,6 +3145,12 @@ mod tests {
                         .inputs()
                         .catalog_costs
                         .context_per_auction_bytes,
+                    measure(
+                        &super::finite_fixture::native_leaves(Some(reviewed_binding().ip_network))
+                            .unwrap()
+                    )
+                    .unwrap()
+                    .complete_general_context,
                 );
                 (completed, growth)
             }
@@ -3218,9 +3244,11 @@ mod tests {
             use auctioneer_provider::test_support::fake_general::settings_constructions;
             use auctioneer_runtime::ChargeKind;
             use std::collections::{BTreeMap, BTreeSet};
-            for with_host in [false, true] {
+            for (with_host, with_analytics) in
+                [(false, false), (true, false), (false, true), (true, true)]
+            {
                 let logs = super::finite_tcf::LogScope::new();
-                let corpus = GeneralCorpus::new(Case::Receiver).unwrap();
+                let corpus = GeneralCorpus::with_recipients(Case::Receiver).unwrap();
                 corpus.admit().unwrap();
                 let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
                 let host = Host::new(profile);
@@ -3260,16 +3288,26 @@ mod tests {
                     construction_costs: host.profile.inputs().construction_costs,
                 })
                 .with_general_plan(checked);
+                let analytics = policy
+                    .analytics
+                    .iter()
+                    .map(|key| {
+                        auctioneer_provider::analytics::registrations()
+                            .iter()
+                            .find(|owner| owner.key == key.as_str())
+                            .unwrap()
+                    })
+                    .collect::<Vec<_>>();
                 let input = ModuleExecutionInput::try_new(
                     host.profile.module_resources().unwrap(),
                     ModuleExecutionSelection::new(
                         settings.as_view(),
                         plan.general_plan(),
                         &[],
-                        &[],
+                        if with_analytics { &analytics } else { &[] },
                     ),
                     policy.request_timing,
-                    None,
+                    policy.analytics_timing,
                 )
                 .unwrap();
                 let charges = host.profile.derived().auction_charges;
@@ -4082,6 +4120,7 @@ mod tests {
         #[derive(Clone, Copy)]
         enum BoundaryRead {
             Ready,
+            DeniedGeneral,
             MissingEnrichment,
             SlowEnrichment,
             SlowAnalytics,
@@ -4117,6 +4156,12 @@ mod tests {
                     _ => {}
                 }
                 let mut answer = UnrestrictedHostRestrictions.module_restrictions(component)?;
+                if matches!(
+                    (self.boundary_read, component),
+                    (BoundaryRead::DeniedGeneral, Component::General(_))
+                ) {
+                    answer.allow_fetch = false;
+                }
                 if let HostMode::ConstructionAdvance { enrichment } = self.mode
                     && matches!(component, Component::Rtd("fake_enrichment_recipient"))
                 {
@@ -4222,6 +4267,14 @@ mod tests {
                 &self,
                 corpus: GeneralCorpus,
             ) -> (CompletedResponse, Arc<AuctionBudget>, Arc<AdmissionGate>) {
+                self.run_owned_debug(corpus, false)
+            }
+
+            fn run_owned_debug(
+                &self,
+                corpus: GeneralCorpus,
+                debug_requested: bool,
+            ) -> (CompletedResponse, Arc<AuctionBudget>, Arc<AdmissionGate>) {
                 corpus.admit().unwrap();
                 assert_eq!(corpus.host_mode(), self.mode);
                 let fence_refusal = matches!(
@@ -4229,7 +4282,12 @@ mod tests {
                     HostMode::ConstructionAdvance { enrichment: true }
                 );
                 let (request, policy) = corpus.into_parts();
-                let settings = direct_config(policy);
+                let mut settings = direct_config(policy);
+                // These existing inline booleans add no settings heap. Debug
+                // warnings retain the existing bookkeeping/Response funding.
+                if debug_requested {
+                    settings.account_defaults.debug_allow = Some(true);
+                }
                 let original_request = to_value(&request).unwrap();
                 let original_settings = to_value(&settings).unwrap();
                 let total = self.profile.derived().auction_charges.total().unwrap();
@@ -4240,13 +4298,15 @@ mod tests {
                         .unwrap();
                 assert_eq!(ledger.in_use(), total);
                 let baseline = alloc_track::reset_peak();
+                let mut services = self.services();
+                services.debug_requested = debug_requested;
                 let prepared = prepare_auction(
                     &settings,
                     AuctionInput::Typed {
                         request: &request,
                         headers: RequestHeaders::default(),
                     },
-                    self.services(),
+                    services,
                     funding,
                 )
                 .unwrap();
@@ -4310,6 +4370,102 @@ mod tests {
             (Fixture::new(profile, case), corpus)
         }
 
+        fn admission_limits(binding: &NativeBinding<'_>) {
+            use auctioneer_core::auction::AuctionFailureReason;
+            use auctioneer_provider::module_settings;
+            for enrichment in [false, true] {
+                for fits in [false, true] {
+                    let case = Case::Processed {
+                        writer_first: false,
+                        raw: Action::Continue,
+                        aggregate: Action::Continue,
+                        final_selected: 1,
+                    };
+                    let (host, corpus) = fixture(binding, case);
+                    let (request, mut policy) = corpus.into_parts();
+                    policy.analytics.clear();
+                    if enrichment {
+                        policy.general = Default::default();
+                    } else {
+                        policy.enrichment.clear();
+                    }
+                    let mut settings = direct_config(policy);
+                    let maximum = if enrichment { 75_i64 } else { 46_i64 } + i64::from(fits);
+                    settings.host.resource_limits.max_tmax_ms = Some(maximum);
+                    settings.host.resource_limits.default_tmax_ms = Some(maximum);
+                    let total = host.profile.derived().auction_charges.total().unwrap();
+                    let ledger = Arc::new(AuctionBudget::new(total));
+                    let gate =
+                        AdmissionGate::new(host.profile.inputs().limits.max_concurrent_auctions);
+                    let funding =
+                        AuctionFunding::prepay(&host.profile, &ledger, gate.try_acquire().unwrap())
+                            .unwrap();
+                    let logs = super::finite_tcf::LogScope::new();
+                    let result = prepare_auction(
+                        &settings,
+                        AuctionInput::Typed {
+                            request: &request,
+                            headers: RequestHeaders::default(),
+                        },
+                        host.services(),
+                        funding,
+                    );
+                    if fits {
+                        drop(result.expect("one millisecond remains at the effective host cap"));
+                    } else {
+                        let failure = result.expect_err(
+                            "an impossible installed timing policy must refuse at admission",
+                        );
+                        assert!(matches!(
+                            failure.reason(),
+                            AuctionFailureReason::Unavailable("module execution is unavailable")
+                        ));
+                        drop(failure);
+                    }
+                    assert_eq!(logs.counts().timing_infeasible, usize::from(!fits));
+                    assert_eq!(logs.counts().other, 0);
+                    assert_eq!(host.script.counts().bidder_calls, 0);
+                    assert_eq!(ledger.in_use(), 0);
+                    assert_eq!(gate.in_use(), 0);
+                }
+            }
+            let (host, corpus) = fixture(binding, Case::Receiver);
+            let (request, mut policy) = corpus.into_parts();
+            policy
+                .general
+                .processed_auction_request
+                .push("fake_general_writer".into());
+            module_settings::validate_config(&policy).unwrap();
+            let settings = direct_config(policy);
+            let total = host.profile.derived().auction_charges.total().unwrap();
+            let ledger = Arc::new(AuctionBudget::new(total));
+            let gate = AdmissionGate::new(host.profile.inputs().limits.max_concurrent_auctions);
+            let funding =
+                AuctionFunding::prepay(&host.profile, &ledger, gate.try_acquire().unwrap())
+                    .unwrap();
+            let logs = super::finite_tcf::LogScope::new();
+            let failure = prepare_auction(
+                &settings,
+                AuctionInput::Typed {
+                    request: &request,
+                    headers: RequestHeaders::default(),
+                },
+                host.services(),
+                funding,
+            )
+            .expect_err("a valid linked selection still needs its larger qualified domain");
+            assert!(matches!(
+                failure.reason(),
+                AuctionFailureReason::Unavailable("module execution is unavailable")
+            ));
+            assert_eq!(logs.counts().demand_exceeded, 1);
+            assert_eq!(logs.counts().other, 0);
+            assert_eq!(host.script.counts().bidder_calls, 0);
+            drop(failure);
+            assert_eq!(ledger.in_use(), 0);
+            assert_eq!(gate.in_use(), 0);
+        }
+
         fn construction_pair(binding: &NativeBinding<'_>) {
             // Execute the unchanged non-invoked positive before the intended fence RED.
             for enrichment in [false, true] {
@@ -4338,7 +4494,28 @@ mod tests {
                     i64::from(advertised),
                 ));
                 host.mode = mode;
-                let (mut response, ledger, gate) = host.run_owned(corpus);
+                let (mut response, ledger, gate) = host.run_owned_debug(corpus, true);
+                let wire = to_value(response.response()).unwrap();
+                let debug_warnings = wire["ext"]["warnings"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|warnings| warnings.values())
+                    .filter_map(serde_json::Value::as_array)
+                    .flatten()
+                    .filter(|warning| warning["code"] == json!(10003_u32))
+                    .count();
+                assert_eq!(debug_warnings, if enrichment { 0 } else { 2 });
+                if enrichment {
+                    assert!(
+                        wire["ext"]["debug"].is_null(),
+                        "unsent calls cannot escape as debug rows"
+                    );
+                } else {
+                    assert!(
+                        wire["ext"]["debug"].is_object(),
+                        "the paired real-dispatch case keeps debug enabled"
+                    );
+                }
                 let elapsed = advance.checked_mul(2).unwrap();
                 assert_eq!(
                     host.clock.now_monotonic(),
@@ -4376,6 +4553,7 @@ mod tests {
                 aggregate: Action::Continue,
                 final_selected: 1,
             };
+            let mut checked_warning_rows = 0_usize;
             for (read, general, enrichment, tmax, late, expected_tmax, sends, bidders) in [
                 (
                     BoundaryRead::Ready,
@@ -4519,6 +4697,34 @@ mod tests {
                     .expect("a recipient-local refusal is not an Internal error");
                 assert!(!completed.outcome().is_general_rejected());
                 assert_eq!(completed.outcome().selected_bid(0).is_some(), bidders != 0);
+                let expected_warnings: Option<&[&str]> = match (enrichment, tmax, late) {
+                    (true, 40, None) => Some(&["enrichment stage unavailable"]),
+                    (true, 100, Some(0)) => Some(&[
+                        "enrichment module contribution discarded",
+                        "enrichment stage unavailable",
+                    ]),
+                    (true, 100, Some(30)) => Some(&[
+                        "enrichment module contribution discarded",
+                        "enrichment stage unavailable",
+                        "enrichment bidder window unavailable",
+                    ]),
+                    _ => None,
+                };
+                if let Some(expected) = expected_warnings {
+                    checked_warning_rows = checked_warning_rows.checked_add(1).unwrap();
+                    let actual: Vec<_> = completed
+                        .outcome()
+                        .response_material()
+                        .prebid_warnings
+                        .iter()
+                        .map(|warning| (warning.code, warning.message.as_str()))
+                        .collect();
+                    let expected: Vec<_> = expected
+                        .iter()
+                        .map(|message| (10999_u32, *message))
+                        .collect();
+                    assert_eq!(actual, expected);
+                }
                 assert_eq!(
                     host.script.counts(),
                     native_script::Counts {
@@ -4541,6 +4747,7 @@ mod tests {
                 assert_eq!(host.aux_work.in_use(), 0);
                 assert_eq!(host.aux_gate.in_use(), 0);
             }
+            assert_eq!(checked_warning_rows, 4);
         }
 
         fn response_metadata_siblings(binding: &NativeBinding<'_>) {
@@ -4550,12 +4757,16 @@ mod tests {
                 aggregate: Action::Continue,
                 final_selected: 1,
             };
-            for stage in ["raw", "aggregate", "final"] {
+            for stage in ["raw", "aggregate", "final", "none", "denied"] {
                 for malformed in [false, true] {
                     let corpus = GeneralCorpus::with_recipients(case).unwrap();
                     corpus.admit().unwrap();
                     let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
-                    let host = Fixture::new(profile, Case::Receiver);
+                    let mut host = Fixture::new(profile, Case::Receiver);
+                    if stage == "denied" {
+                        host.boundary_read = BoundaryRead::DeniedGeneral;
+                    }
+                    let logs = super::finite_tcf::LogScope::new();
                     host.script.boundary_case(None, None);
                     let mut replies = Vec::new();
                     for invalid_receiver in [true, false] {
@@ -4576,6 +4787,9 @@ mod tests {
                         }
                         let mut bids = vec![bid];
                         if invalid_receiver {
+                            if malformed {
+                                bids.push(bids[0].clone());
+                            }
                             bids.push(sibling);
                         }
                         replies.push(BidderCallResult {
@@ -4597,7 +4811,7 @@ mod tests {
                     policy.analytics.clear();
                     policy.general.processed_auction_request.clear();
                     policy.general.bidder_request.clear();
-                    if stage != "raw" {
+                    if !matches!(stage, "raw" | "denied") {
                         policy.general.raw_bidder_response.clear();
                     }
                     if stage != "aggregate" {
@@ -4628,11 +4842,26 @@ mod tests {
                     assert!(!completed.outcome().is_general_rejected());
                     assert_eq!(host.script.counts().bidder_calls, 2);
                     let bundles = completed.outcome().bidders();
-                    assert_eq!(
-                        bundles["fake_aaa"].bids.len(),
-                        1 + usize::from(!malformed),
-                        "{stage}"
-                    );
+                    let discarded = malformed && !matches!(stage, "none" | "denied");
+                    let expected_count = if discarded {
+                        1
+                    } else {
+                        2 + usize::from(malformed)
+                    };
+                    assert_eq!(bundles["fake_aaa"].bids.len(), expected_count, "{stage}");
+                    let diagnostics: Vec<_> = bundles["fake_aaa"]
+                        .warnings
+                        .iter()
+                        .map(|warning| (warning.code, warning.message.as_str()))
+                        .collect();
+                    let expected: &[(u32, &str)] = if discarded {
+                        &[(10999, "general bid metadata invalid")]
+                    } else {
+                        &[]
+                    };
+                    assert_eq!(diagnostics, expected, "{stage}");
+                    assert!(bundles["fake_alias"].warnings.is_empty());
+                    assert_eq!(logs.counts().metadata_invalid, usize::from(discarded));
                     assert_eq!(bundles["fake_alias"].bids.len(), 1, "{stage}");
                     assert!(bundles["fake_alias"].dispatched);
                     assert!(completed.outcome().selected_bid(0).is_some());
@@ -4690,6 +4919,7 @@ mod tests {
                 assert_eq!(host.aux_gate.in_use(), 0);
                 assert_eq!(response.response().id, "fake_module_auction");
             }
+            admission_limits(binding);
             construction_pair(binding);
             timing_and_role_boundaries();
             response_metadata_siblings(binding);
@@ -5374,14 +5604,18 @@ mod tests {
             active: bool,
             pub(super) missing: usize,
             denied: usize,
-            other: usize,
+            pub(super) other: usize,
             pub(super) started: usize,
             pub(super) acknowledged: usize,
             pub(super) uncompleted: usize,
             enrichment: usize,
+            analytics_denied: usize,
+            pub(super) metadata_invalid: usize,
+            pub(super) timing_infeasible: usize,
+            pub(super) demand_exceeded: usize,
         }
         thread_local! { static LOGS: Cell<Logs> = const { Cell::new(Logs {
-            active: false, missing: 0, denied: 0, other: 0, started: 0, acknowledged: 0, uncompleted: 0, enrichment: 0,
+            active: false, missing: 0, denied: 0, other: 0, started: 0, acknowledged: 0, uncompleted: 0, enrichment: 0, analytics_denied: 0, metadata_invalid: 0, timing_infeasible: 0, demand_exceeded: 0,
         }) }; }
         struct Logger;
         impl log::Log for Logger {
@@ -5399,19 +5633,25 @@ mod tests {
                     }
                     use std::io::Write as _;
                     let mut message = std::io::Cursor::new(
-                        [0_u8; "enrichment_contribution_discarded: StageWindowUnavailable".len()],
+                        [0_u8; "enrichment_contribution_discarded: ActivityExecutionDenied; owner=fake_enrichment_recipient".len()],
                     );
                     let complete = write!(&mut message, "{}", record.args()).is_ok();
                     let length = usize::try_from(message.position()).unwrap();
-                    let code = complete.then_some(&message.get_ref()[..length]);
+                    let code = complete.then(|| message.get_ref()[..length].split(|byte| *byte == b';').next().unwrap());
                     let counter = match code {
                         Some(b"general_host_ceiling_unavailable") => &mut state.missing,
                         Some(b"general_host_execution_denied") => &mut state.denied,
                         Some(b"analytics_started") => &mut state.started,
                         Some(b"analytics_delivery_acknowledged") => &mut state.acknowledged,
                         Some(b"analytics_response_not_completed") => &mut state.uncompleted,
+                        Some(b"analytics_recipient_denied") => &mut state.analytics_denied,
+                        Some(b"general_bid_metadata_invalid") => &mut state.metadata_invalid,
+                        Some(b"module_timing_infeasible") => &mut state.timing_infeasible,
+                        Some(b"module_demand_exceeded") => &mut state.demand_exceeded,
                         Some(
                             b"enrichment_contribution_discarded: HostExecutionDenied"
+                            | b"enrichment_contribution_discarded: ActivityExecutionDenied"
+                            | b"enrichment_contribution_discarded: ConsentExecutionDenied"
                             | b"enrichment_contribution_discarded: RecipientUnavailable"
                             | b"enrichment_contribution_discarded: RequiredAccessDenied"
                             | b"enrichment_contribution_discarded: InvalidEndpoint"
@@ -5961,6 +6201,10 @@ mod tests {
             assert_eq!(recorded.denied, usize::from(role == Role::General));
             assert_eq!(recorded.other, 0);
             assert_eq!(recorded.enrichment, usize::from(role == Role::Enrichment));
+            assert_eq!(
+                recorded.analytics_denied,
+                usize::from(role == Role::Analytics)
+            );
             if role == Role::General {
                 assert_eq!(denied.warnings, 0);
             }

@@ -251,7 +251,11 @@ impl AnalyticsStart {
     }
 
     pub(super) fn record(self) {
-        log::info!(target: "auctioneer::modules", "{}", self.diagnostic());
+        if self == Self::Started {
+            log::info!(target: "auctioneer::modules", "{}", self.diagnostic());
+        } else {
+            log::warn!(target: "auctioneer::modules", "{}", self.diagnostic());
+        }
     }
 }
 
@@ -369,6 +373,48 @@ impl AnalyticsDelivery {
     }
 }
 
+#[derive(Clone, Copy)]
+enum RecipientDelivery {
+    Delivered,
+    NoRequests,
+}
+
+#[derive(Clone, Copy)]
+enum DeliveryFailure {
+    WindowUnavailable,
+    CapacityUnavailable,
+    AccessDenied,
+    EndpointInvalid,
+    WorkLimitExceeded,
+    ConstructionDiscarded,
+    TransportFailed,
+    TransportCountInvalid,
+    AcknowledgementFailed,
+}
+
+impl DeliveryFailure {
+    fn record(self) {
+        let diagnostic = match self {
+            Self::WindowUnavailable => "analytics_window_unavailable",
+            Self::CapacityUnavailable => "analytics_capacity_unavailable",
+            Self::AccessDenied => "analytics_access_denied",
+            Self::EndpointInvalid => "analytics_endpoint_invalid",
+            Self::WorkLimitExceeded => "analytics_work_limit_exceeded",
+            Self::ConstructionDiscarded => "analytics_construction_discarded",
+            Self::TransportFailed => "analytics_transport_failed",
+            Self::TransportCountInvalid => "analytics_transport_count_invalid",
+            Self::AcknowledgementFailed => "analytics_acknowledgement_failed",
+        };
+        log::warn!(target: "auctioneer::modules", "{diagnostic}");
+    }
+}
+
+fn record_failed_recipients(view: &AnalyticsView<'_>, failure: DeliveryFailure) {
+    for _recipient in view.recipients {
+        failure.record();
+    }
+}
+
 struct AnalyticsWindow<'clock> {
     clock: &'clock dyn Clock,
     deadline: MonotonicInstant,
@@ -421,12 +467,15 @@ async fn deliver(operation: &AnalyticsOperation) -> AnalyticsDelivery {
     };
     let view = operation.as_view();
     if view.peak_bytes == 0 {
+        record_failed_recipients(&view, DeliveryFailure::CapacityUnavailable);
         return delivery;
     }
     let Some(mut window) = AnalyticsWindow::new(&view) else {
+        record_failed_recipients(&view, DeliveryFailure::WindowUnavailable);
         return delivery;
     };
     let Ok(max_outbound_raw_bytes) = usize::try_from(view.limits.max_outbound_raw_bytes) else {
+        record_failed_recipients(&view, DeliveryFailure::CapacityUnavailable);
         return delivery;
     };
     let sink_limits = SinkLimits::new(
@@ -435,7 +484,7 @@ async fn deliver(operation: &AnalyticsOperation) -> AnalyticsDelivery {
     );
     let budget = CallBudget::new(view.limits.max_outbound_requests);
     for recipient in view.recipients {
-        if deliver_recipient(
+        let result = deliver_recipient(
             &view,
             recipient,
             &budget,
@@ -443,16 +492,23 @@ async fn deliver(operation: &AnalyticsOperation) -> AnalyticsDelivery {
             &mut window,
             &mut delivery,
         )
-        .await
-        .is_none()
-        {
-            break;
+        .await;
+        // One fixed terminal status per admitted recipient, including recipients
+        // not invoked after shared capacity or time is exhausted.
+        match result {
+            Ok(RecipientDelivery::Delivered) => {
+                log::info!(target: "auctioneer::modules", "analytics_recipient_delivered");
+            }
+            Ok(RecipientDelivery::NoRequests) => {
+                log::info!(target: "auctioneer::modules", "analytics_recipient_no_requests");
+            }
+            Err(failure) => failure.record(),
         }
     }
     delivery
 }
 
-// None ends this operation; a recipient failure otherwise leaves siblings eligible.
+// Every return carries a terminal disposition; failures never cancel siblings.
 async fn deliver_recipient(
     view: &AnalyticsView<'_>,
     recipient: &AnalyticsRecipient,
@@ -460,69 +516,82 @@ async fn deliver_recipient(
     sink_limits: SinkLimits,
     window: &mut AnalyticsWindow<'_>,
     delivery: &mut AnalyticsDelivery,
-) -> Option<()> {
-    window.fence()?;
+) -> Result<RecipientDelivery, DeliveryFailure> {
+    window.fence().ok_or(DeliveryFailure::WindowUnavailable)?;
     let registration = recipient.registration();
     // Derived-data authorization was sealed before constructing this payload.
     if !recipient.grants().satisfies(&registration.data_access) {
-        return Some(());
+        return Err(DeliveryFailure::AccessDenied);
     }
     // A refundable preflight prevents factory work on an exhausted serial budget.
     // The sink still owns the real per-request reservation and commit.
-    let preflight = budget.try_reserve()?;
+    let preflight = budget
+        .try_reserve()
+        .ok_or(DeliveryFailure::CapacityUnavailable)?;
     drop(preflight);
-    let (endpoint_started, _) = window.sample()?;
+    let (endpoint_started, _) = window.sample().ok_or(DeliveryFailure::WindowUnavailable)?;
     let resolved_endpoint = (registration.endpoint)(view.settings);
-    if !window.finished(endpoint_started)? {
-        return Some(());
+    if !window
+        .finished(endpoint_started)
+        .ok_or(DeliveryFailure::WindowUnavailable)?
+    {
+        return Err(DeliveryFailure::WorkLimitExceeded);
     }
     let Ok(endpoint) = resolved_endpoint else {
-        return Some(());
+        return Err(DeliveryFailure::EndpointInvalid);
     };
-    let (factory_started, _) = window.sample()?;
+    let (factory_started, _) = window.sample().ok_or(DeliveryFailure::WindowUnavailable)?;
     let provider = (registration.factory)(view.settings);
-    if !window.finished(factory_started)? {
-        return Some(());
+    if !window
+        .finished(factory_started)
+        .ok_or(DeliveryFailure::WindowUnavailable)?
+    {
+        return Err(DeliveryFailure::WorkLimitExceeded);
     }
     let validator = BoundModuleEndpointValidator::new(endpoint);
     let mut construction = ModuleRequestConstruction::new(sink_limits, budget, &validator);
-    let (request_started, request_remaining) = window.sample()?;
-    delivery.callbacks = delivery.callbacks.checked_add(1)?;
+    let (request_started, request_remaining) =
+        window.sample().ok_or(DeliveryFailure::WindowUnavailable)?;
+    delivery.callbacks = delivery
+        .callbacks
+        .checked_add(1)
+        .ok_or(DeliveryFailure::CapacityUnavailable)?;
     let constructed =
         provider.make_requests(view.summary, request_remaining, &mut construction.as_sink());
-    if !window.finished(request_started)? || constructed.is_err() {
-        log::warn!(target: "auctioneer::modules", "analytics_construction_discarded");
+    if !window
+        .finished(request_started)
+        .ok_or(DeliveryFailure::WindowUnavailable)?
+        || constructed.is_err()
+    {
         drop(construction.into_outcome_discarding_accepted());
-        return Some(());
+        return Err(DeliveryFailure::ConstructionDiscarded);
     }
     let Some(mut calls) = finalize_calls(view, window, construction) else {
-        window.fence()?;
-        log::warn!(target: "auctioneer::modules", "analytics_construction_discarded");
-        return Some(());
+        window.fence().ok_or(DeliveryFailure::WindowUnavailable)?;
+        return Err(DeliveryFailure::ConstructionDiscarded);
     };
     if calls.is_empty() {
-        return Some(());
+        return Ok(RecipientDelivery::NoRequests);
     }
-    let (_, dispatch_remaining) = window.sample()?;
+    let (_, dispatch_remaining) = window.sample().ok_or(DeliveryFailure::WindowUnavailable)?;
     for call in &mut calls {
         call.timeout = dispatch_remaining;
     }
     let expected_results = calls.len();
-    window.fence()?;
+    window.fence().ok_or(DeliveryFailure::WindowUnavailable)?;
     let returned = view
         .transport
         .send_all(Role::Analytics, registration.key, calls, view.deadline)
         .await;
-    window.fence()?;
+    window.fence().ok_or(DeliveryFailure::WindowUnavailable)?;
     let Ok(results) = returned else {
-        log::warn!(target: "auctioneer::modules", "analytics_transport_failed");
-        return Some(());
+        return Err(DeliveryFailure::TransportFailed);
     };
     if results.len() != expected_results {
-        log::warn!(target: "auctioneer::modules", "analytics_transport_count_invalid");
-        return Some(());
+        return Err(DeliveryFailure::TransportCountInvalid);
     }
-    read_acknowledgements(view, window, provider.as_ref(), results, delivery)
+    read_acknowledgements(view, window, provider.as_ref(), results, delivery)?;
+    Ok(RecipientDelivery::Delivered)
 }
 
 fn finalize_calls(
@@ -556,26 +625,34 @@ fn read_acknowledgements(
     provider: &dyn AnalyticsProvider,
     results: Vec<BidderCallResult>,
     delivery: &mut AnalyticsDelivery,
-) -> Option<()> {
+) -> Result<(), DeliveryFailure> {
+    let mut failure = None;
     for completed in results {
-        window.fence()?;
+        window.fence().ok_or(DeliveryFailure::WindowUnavailable)?;
         let Ok(response) = completed.result else {
-            log::warn!(target: "auctioneer::modules", "analytics_transport_failed");
+            failure.get_or_insert(DeliveryFailure::TransportFailed);
             continue;
         };
         let bounded = response.within_node_budget(view.limits.max_parsed_nodes);
-        let (status_started, remaining) = window.sample()?;
+        let (status_started, remaining) =
+            window.sample().ok_or(DeliveryFailure::WindowUnavailable)?;
         let status = provider.read_status(&bounded, remaining);
-        if !window.finished(status_started)? {
-            return Some(());
+        if !window
+            .finished(status_started)
+            .ok_or(DeliveryFailure::WindowUnavailable)?
+        {
+            return Err(DeliveryFailure::WorkLimitExceeded);
         }
         if status.is_ok() {
-            delivery.acknowledgements = delivery.acknowledgements.checked_add(1)?;
+            delivery.acknowledgements = delivery
+                .acknowledgements
+                .checked_add(1)
+                .ok_or(DeliveryFailure::CapacityUnavailable)?;
         } else {
-            log::warn!(target: "auctioneer::modules", "analytics_acknowledgement_failed");
+            failure.get_or_insert(DeliveryFailure::AcknowledgementFailed);
         }
     }
-    Some(())
+    failure.map_or(Ok(()), Err)
 }
 
 /// Run only on the admitted post-egress lane while retaining both owned receipts.

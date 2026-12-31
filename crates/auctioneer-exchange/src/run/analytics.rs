@@ -157,6 +157,7 @@ fn authorized_recipients(
     let source = input
         .host_restrictions
         .ok_or(AnalyticsProjectionError::HostUnavailable)?;
+    let mut denied = false;
     for (index, &owner) in input.selected.iter().enumerate() {
         if input
             .selected
@@ -179,7 +180,12 @@ fn authorized_recipients(
         };
         if derived_analytics_allowed(input.reads, &owner.data_access, &grants) {
             recipients.push((owner, grants));
+        } else {
+            denied = true;
         }
+    }
+    if denied {
+        log::info!(target: "auctioneer::modules", "analytics_recipient_denied");
     }
     Ok(recipients)
 }

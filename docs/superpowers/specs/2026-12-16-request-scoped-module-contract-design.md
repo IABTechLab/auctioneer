@@ -1345,6 +1345,11 @@ Codes use `i64` representation, not a new numerical range or protocol policy.
 Bid metadata accepts unknown integer enum values rather than reusing the
 stricter blocking-write allowlist. Wrong JSON types reject only the affected
 bid; null optional metadata is treated as absent for Prebid compatibility.
+When a permitted General response reader causes wrong-typed metadata to be
+discarded, add one funded code-10999 warning, `general bid metadata invalid`,
+to that receiver's bundle and at most one fixed operator category per receiver.
+Do not include the rejected value or discard valid sibling bids. If optional
+diagnostic funding is exhausted, retain the bid-local refusal and valid results.
 Empty arrays and correctly typed strings are not whole-auction failures.
 This follows OpenRTB 2.6 section 2.6's unknown-enum tolerance; malformed-type
 recovery and null compatibility are the maintainer-approved local policy,
@@ -1971,7 +1976,8 @@ Pure policy validation constructs neither
 runtime plan/settings storage nor providers. Retain funding for its existing
 structural-validation error scratch; do not claim zero allocation on all
 validation/error paths. Add
-`prepared_general_modules_outlive_authoring_settings` to the copied-core
+`finite_general_live_processed_orders_outlive_authoring_policy` and
+`finite_general_live_receiver_writes_remain_scoped` to the copied-core
 cases: prepare inside a settings scope, drop that scope, then execute and
 observe the original configured effects/cleanup with independently retained
 host services. Do not change the public settings-first preparation API.
@@ -2002,10 +2008,11 @@ no host query is reached for that invalid combination. Preserve independent vali
 RTD's no-invocation/no-new-tmax behavior.
 Required copied-core cases, added to the existing `EXPECTED_TESTS` census:
 
-- `direct_general_plan_refuses_reader_receiver_writer` calls the public
+- `effective_policy_refuses_linked_reader_writer_conflict_before_unavailable` calls the public
   `GeneralPlan::try_new` with the known child reader and receiver writer,
   asserting the exact field/reason and no factory/host query. Its paired
-  `direct_general_plan_allows_reader_mask_only_writer` uses the processed
+  `auction_plan_retains_checked_general_order_and_selected_settings_after_policy_drop`
+  positive uses the processed
   writer's non-writing receiver stage and must return the checked plan.
   Core's independent policy negative matches `PolicyValidationError::Module`
   carrying that same pair, not merely any rejection such as
@@ -2019,7 +2026,7 @@ Required copied-core cases, added to the existing `EXPECTED_TESTS` census:
   `general_host_ceiling_unavailable` WARN, zero
   `general_host_execution_denied`, fixed no-bid and no factories/dispatch.
   Vary answer order without changing that result.
-- `general_host_fetch_controls_same_program` pairs false/true answers using
+- `module_host_fetch_controls_same_programs` pairs false/true answers using
   the identical General constructor-sentinel program: false completes
   normally and true catches the exact sentinel. A separate identical
   `Always` processed-rejection program pair proves true rejects while false
@@ -2417,7 +2424,8 @@ from data values. A denied declaration, a denied effective grant and a
 coarse-only grant each suppress summary construction independently; an
 authorized positive must first prove the other declared routing domains
 are permitted too. The reported packet approval, not the earlier abstract
-channel-gate approval alone, covers this binding; no implementation is claimed.
+channel-gate approval alone, covers this binding. The implementation is recorded
+below; approval alone is not implementation or qualification evidence.
 Independently pair an active ID reader with an analytics recipient whose
 `ufpd` declaration is optional and whose user FPD is permitted but IDs are
 denied only by that recipient's host `allow_ids = false`. Keep General's own
@@ -2565,6 +2573,7 @@ by name; this contract does not amend them:
 | Valid explicit processed-request rejection, engine-owned fail-closed whole-auction capacity/window failure, or missing General host-ceiling capability | `200` | `[]` | Unknown Error (`0`) | omitted | Ordinary permitted response metadata and independently truthful prior diagnostics only; no General reason text, fabricated upstream row or winner-only output. Missing host capability additionally emits the fixed operator-only log specified above, never a new wire reason. |
 | General masks/receiver drops leave no dispatch: E.5 "No live bidders (all dropped by split / privacy / limits before dispatch)" | `200` | `[]` | `NoBidInvalidRequest` | omitted | `ext.warnings` per dropped bidder, using a fixed bounded engine-owned General-policy rejection classification for General drops; ordinary permitted metadata remains. |
 | Valid response masks/drop actions leave no bids after dispatch: E.5 "Live bidders, responded with no bids" | `200` | `[]` | unset | omitted | No General diagnostic row; retain independently truthful prior errors/warnings and ordinary permitted metadata under their existing rules. |
+| Wrong-typed optional bid metadata with a permitted General response reader | Existing engine outcome | Valid sibling bids remain eligible | Existing engine reason | Existing engine currency | One funded code-10999 `general bid metadata invalid` warning per offending receiver; no rejected values. No metadata filtering when response readers are absent or host-denied. |
 | Engine-owned fail-closed receiver-scope capacity failure leaves no bids after dispatch: same E.5 "Live bidders, responded with no bids" shape | `200` | `[]` | unset | omitted | Fixed bounded engine-owned per-receiver warning plus ordinary truthful permitted metadata/prior diagnostics; no fabricated upstream seatnonbid. |
 | Callback error/timeout, or a discarded/uninvoked hook under cases (a)/(c) | Existing engine outcome | Existing engine result | Existing engine reason | Existing engine currency | Fixed bounded warning only; preserve the current input and any earlier committed hook effects. No implicit auction/candidate rejection. |
 | Host-denied General owner (`allow_fetch = false`) | Existing engine outcome | Existing engine result | Existing engine reason | Existing engine currency | Unchanged ordinary response metadata/diagnostics; no wire warning for this skip. Emit only the fixed operator-log WARN after confirming all General answers are present, as specified above. |

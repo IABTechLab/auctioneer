@@ -2028,7 +2028,7 @@ fn core_rules() -> Vec<Rule> {
         free_rule(
             caller_anchor(CorePrepare, "validate_modules"),
             syn::parse_quote! {
-                fn validate_modules(settings: &AuctioneerAppConfig, services: &AuctionServices<'_>)
+                fn validate_modules(settings: &AuctioneerAppConfig, services: &AuctionServices<'_>, host: &HostConfig)
                     -> Result<bool, AuctionFailureReason> {}
             },
         ),
@@ -3114,6 +3114,7 @@ fn snapshot_capture_recipe() -> syn::ImplItemFn {
             entries: Vec::with_capacity(count),
         };
         let original_deadline = window.cutoff;
+        let mut general_window_available = true;
         if let Some(plan) = selection.general {
             for stage in stages {
                 for owner in plan.for_stage(stage) {
@@ -3128,7 +3129,7 @@ fn snapshot_capture_recipe() -> syn::ImplItemFn {
                     } else {
                         Some(original_deadline)
                     };
-                    snapshot.capture_entry(Component::General(owner.key), source, &mut window, cutoff,)?;
+                    general_window_available &= snapshot.capture_entry(Component::General(owner.key), source, &mut window, cutoff,)?;
                 }
             }
         }
@@ -3139,7 +3140,12 @@ fn snapshot_capture_recipe() -> syn::ImplItemFn {
         for owner in selection.analytics {
             snapshot.capture_entry(Component::Analytics(owner.key), source, &mut window, Some(original_deadline),)?;
         }
-        snapshot.log_general_host_answers();
+        window.cutoff = original_deadline;
+        match window.sample() {
+            Ok(_) if general_window_available => snapshot.log_general_host_answers(),
+            Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
+            Ok(_) | Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {}
+        }
         Ok(snapshot)
     }
     }
@@ -3155,20 +3161,20 @@ impl ModuleHostSnapshot {
         source: Option<&dyn HostRestrictionSource>,
         window: &mut HostReadWindow<'_>,
         cutoff: Option<MonotonicInstant>,
-    ) -> Result<(), AuctionError> {
+    ) -> Result<bool, AuctionError> {
         if self.entries.iter().any(|(earlier, _)| *earlier == component) {
-            return Ok(());
+            return Ok(true);
         }
         if let Some(active_cutoff) = cutoff {
             window.cutoff = active_cutoff;
             match self.insert(component, source, window) {
-                Ok(()) => return Ok(()),
+                Ok(()) => return Ok(true),
                 Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
                 Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {}
             }
         }
         self.entries.push((component, None));
-        Ok(())
+        Ok(false)
     }
 
     fn log_general_host_answers(&self) {
@@ -3465,7 +3471,7 @@ fn finish_enrichment(
     warnings: &mut Vec<ErrorEntry>,
 ) -> Result<EnrichmentConstruction, AuctionError> {
     for warning in outcome.warnings {
-        log::warn!(target: warning.owner, "enrichment_contribution_discarded: {:?}", warning.kind);
+        log::warn!(target: "auctioneer::modules", "enrichment_contribution_discarded: {:?}; owner={}", warning.kind, warning.owner);
         let message = "enrichment module contribution discarded";
         bookkeeping.warning(message)?;
         warnings.push(ErrorEntry {
@@ -3517,9 +3523,9 @@ fn qualified_prepare_prefix() -> syn::Block {
                 "bidder implementation bindings do not match registry",
             ));
         }
-        let modules_active = validate_modules(settings, services)?;
         let limits = &services.resources.inputs().limits;
         let host = resolve_policy_host(services.product_host, settings, limits);
+        let modules_active = validate_modules(settings, services, &host)?;
         let AdmittedInput { raw, account, original_ext, headers, } =
             admit_input(settings, input, &host, services)?;
         let request = prepare(raw, &headers, &normalization_limits(limits))
@@ -3874,7 +3880,12 @@ fn initial_admission_recipe() -> syn::ItemFn {
                     return Err(unavailable());
                 }
                 if ((!input.selection().enrichment.is_empty() || !input.selection().analytics.is_empty())
-                    && ctx.host_restrictions.is_none())
+                    && ctx.host_restrictions.is_none()
+                    && input.selection().general.is_none_or(|general| {
+                        [GeneralStage::ProcessedAuctionRequest, GeneralStage::BidderRequest,
+                         GeneralStage::RawBidderResponse, GeneralStage::AllProcessedBidResponses,
+                         GeneralStage::AuctionResponse].iter().all(|stage| general.for_stage(*stage).is_empty())
+                    }))
                     || (!input.selection().enrichment.is_empty()
                         && (ctx.fanout.module_transport().is_none() || input.request_timing().is_none()))
                 { return Err(unavailable()); }
@@ -11638,7 +11649,7 @@ pub(super) mod tests {
 
     fn assert_rehashed_module_execution_guard(context: &ContextSources<'_>, rows: &[CallerSource]) {
         let original: syn::Stmt = syn::parse_quote! {
-            let modules_active = validate_modules(settings, services)?;
+            let modules_active = validate_modules(settings, services, &host)?;
         };
         for attempts in [0, 1] {
             assert_eq!(
@@ -11651,7 +11662,7 @@ pub(super) mod tests {
             (
                 "inverted module execution predicate",
                 Some(syn::parse_quote! {
-                    let modules_active = !validate_modules(settings, services)?;
+                    let modules_active = !validate_modules(settings, services, &host)?;
                 }),
             ),
             (
@@ -11664,7 +11675,7 @@ pub(super) mod tests {
                 "cfg-disabled module execution guard",
                 Some(syn::parse_quote! {
                     #[cfg(any())]
-                    let modules_active = validate_modules(settings, services)?;
+                    let modules_active = validate_modules(settings, services, &host)?;
                 }),
             ),
         ];
@@ -13321,7 +13332,7 @@ pub(super) mod tests {
         for (name, original, replacement) in [
             (
                 "prepare_state",
-                syn::parse_quote!(validate_modules(settings, services)?),
+                syn::parse_quote!(validate_modules(settings, services, &host)?),
                 syn::parse_quote!(false),
             ),
             (

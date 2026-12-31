@@ -334,8 +334,11 @@ returnallbidstatus_default = false
 # settings maps use their generated concrete fields beneath <owner>.settings.
 # Each list accepts at most 128 entries. Modules have no aliases or instances.
 # Request-stage activation requires modules.request_timing with positive
-# minimum_bidder_window_ms and construction_allowance_ms. Analytics activation
-# requires modules.analytics_timing with positive total_lifetime_ms. There are
+# minimum_bidder_window_ms and construction_allowance_ms.
+# General request stages reserve M + R; enrichment reserves M + 2R, where M is
+# minimum_bidder_window_ms and R is construction_allowance_ms. The second R
+# protects timeout completion before construction, not additional bidder time.
+# Analytics requires modules.analytics_timing with positive total_lifetime_ms. There are
 # no timing defaults: choose independently reviewed values for the actual host.
 # Configuration alone supplies neither host capabilities nor qualified funding.
 [modules]

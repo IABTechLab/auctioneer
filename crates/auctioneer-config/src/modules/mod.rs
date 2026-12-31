@@ -226,8 +226,21 @@ impl<E: Validate, A: Validate, G: Validate> ModulePolicy<E, A, G> {
     /// Whether an active request stage has any time at the effective maximum.
     /// This checks timing feasibility only, not host or resource admission.
     #[must_use]
-    pub fn request_window_fits(&self, _max_tmax_ms: u64) -> bool {
-        true
+    pub fn request_window_fits(&self, max_tmax_ms: u64) -> bool {
+        let enrichment = !self.enrichment.is_empty();
+        let general = !self.general.processed_auction_request.is_empty()
+            || !self.general.bidder_request.is_empty();
+        if !enrichment && !general {
+            return true;
+        }
+        let Some(timing) = self.request_timing else {
+            return false;
+        };
+        timing
+            .construction_allowance_ms
+            .checked_mul(if enrichment { 2 } else { 1 })
+            .and_then(|allowance| allowance.checked_add(timing.minimum_bidder_window_ms))
+            .is_some_and(|reserved| reserved < max_tmax_ms)
     }
 }
 
@@ -340,7 +353,9 @@ mod tests {
                     document["general"][role] = json!(["fake_general"]);
                 }
                 let policy: Policy = serde_json::from_value(document).unwrap();
-                assert!(policy.validate().is_ok());
+                policy
+                    .validate()
+                    .expect("the timing fixture is structurally valid");
                 assert!(
                     policy.request_window_fits(reserve + 1),
                     "{role}: one millisecond remains"

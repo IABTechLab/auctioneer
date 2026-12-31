@@ -4,7 +4,9 @@ use crate::object::{ObjectFields, deserialize_fields};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use validator::Validate;
 
-/// Explicit request-stage protection and one whole-batch construction allowance.
+/// Explicit bidder window M and whole-batch construction allowance R.
+/// General request stages reserve M + R; enrichment reserves M + 2R,
+/// including a guard band for timeout completion before construction.
 /// Neither value is a default, measured latency or proof of sufficient resources.
 #[derive(Clone, Copy, Deserialize, Serialize, Validate)]
 #[serde(remote = "Self", deny_unknown_fields)]

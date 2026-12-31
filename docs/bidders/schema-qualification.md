@@ -1020,7 +1020,8 @@ source-bound, target-specific C/I/V/K and concurrency proofs remain open. No
 threshold, SDK/compiler pin, production descriptor, workload or bidder status
 changes in this increment.
 
-Reproduce the native observations with:
+Historical command (the named test is retired; this is not a current
+reproduction command, and a zero-match Cargo run is not evidence):
 
 ```sh
 CARGO_INCREMENTAL=0 cargo test --offline --locked -j2 -p auctioneer-provider --test schema_build_controls native_generated_callbacks_have_isolated_cold_and_repeat_allocation_reports -- --nocapture
@@ -1837,7 +1838,8 @@ membership, population sizes and full measured lifetime balance are asserted.
 The allocator's positive, zero, release and cross-thread controls run in this
 artifact too. Native-only source guards exclude the meter from guest builds.
 
-Reproduce the observation, not a resource qualification:
+Historical command (the named test is retired; do not use a zero-match Cargo
+run to claim reproduction or resource qualification):
 
 ```sh
 CARGO_INCREMENTAL=0 cargo test --offline --locked -j2 -p auctioneer-provider --test schema_build_controls explicit_cache_measurements_separate_construction_growth_reuse_and_release -- --test-threads=1 --nocapture

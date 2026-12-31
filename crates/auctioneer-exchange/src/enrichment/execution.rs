@@ -7,7 +7,9 @@ use crate::module_timing::{ModuleTimingError, request_stage_cutoff};
 use crate::module_transport::ModuleTransport;
 use auctioneer_config_data::modules::{ModuleRequestTiming, Role};
 use auctioneer_openrtb::types::bid_request::BidRequest;
-use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions, PrivacyContext};
+use auctioneer_privacy::{
+    Activity, Component, HostRestrictionSource, HostRestrictions, PrivacyContext,
+};
 use auctioneer_provider::enrichment::{
     ContextualFacts, EnrichmentProvider, EnrichmentRegistration,
 };
@@ -44,6 +46,8 @@ pub(crate) struct EnrichmentExecutionInput<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EnrichmentWarningKind {
     HostExecutionDenied,
+    ActivityExecutionDenied,
+    ConsentExecutionDenied,
     RecipientUnavailable,
     RequiredAccessDenied,
     InvalidEndpoint,
@@ -323,7 +327,17 @@ async fn execute_owner(
         })?
         .map_err(|_error| Stop::Warning(EnrichmentWarningKind::RecipientUnavailable))?;
     if !grants.allow_work() {
-        return Err(Stop::Warning(EnrichmentWarningKind::HostExecutionDenied));
+        let reason = if !ceilings.allow_fetch {
+            EnrichmentWarningKind::HostExecutionDenied
+        } else if !input
+            .privacy
+            .activity_allow(Activity::EnrichUfpd, Component::Rtd(owner.key))
+        {
+            EnrichmentWarningKind::ActivityExecutionDenied
+        } else {
+            EnrichmentWarningKind::ConsentExecutionDenied
+        };
+        return Err(Stop::Warning(reason));
     }
     if !grants.satisfies(&owner.data_access) {
         return Err(Stop::Warning(EnrichmentWarningKind::RequiredAccessDenied));

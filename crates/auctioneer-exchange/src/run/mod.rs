@@ -635,6 +635,9 @@ pub async fn run_auction(
         .check_dispatch(ctx.clock.now_monotonic())
         .is_err()
     {
+        // These finalized calls never reached fanout. Do not publish their
+        // tentative debug rows or bidder-capture refusal warnings as dispatches.
+        debug.discard_unsent(&mut bundles);
         drop(calls);
         drop(slots);
         let response = short_circuit_tmax_expired(
@@ -926,6 +929,13 @@ struct AuctionDebug {
 }
 
 impl AuctionDebug {
+    fn discard_unsent(&mut self, bundles: &mut BTreeMap<BidderName, BidderResultBundle>) {
+        self.capture = None;
+        for bundle in bundles.values_mut() {
+            bundle.warnings.retain(|warning| warning.code != 10003);
+        }
+    }
+
     fn prepare_request(
         &mut self,
         request: &BidderHttpRequest,
@@ -2436,6 +2446,109 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
     use std::time::Duration;
+
+    fn unsent_control_request() -> auctioneer_provider::BidderHttpRequest {
+        use crate::validate_endpoint::ExchangeEndpointValidator;
+        use auctioneer_config_data::types::BidderInfo;
+        use auctioneer_provider::{
+            BidderRequestInfo, CallBudget, EntryPoint, OutboundRequestSink, SinkLimits,
+        };
+        use serde_json::json;
+        use std::io::Write as _;
+
+        let endpoint = "https://bidder.example/auction";
+        let bidder = BidderInfo {
+            endpoint: Some(endpoint.into()),
+            ..BidderInfo::default()
+        };
+        let info = BidderRequestInfo::new(
+            BidderName::new("fake_bidder"),
+            BidderName::new("fake_bidder"),
+            "fake_account",
+            None,
+            endpoint,
+            &[],
+            None,
+            None,
+            EntryPoint::Auction,
+            &[],
+        );
+        let budget = CallBudget::new(1);
+        let validator = ExchangeEndpointValidator::new(&bidder);
+        let mut sink = OutboundRequestSink::new(SinkLimits::new(4096, 1), &budget, &validator);
+        let body = serde_json::to_vec(&json!({"id": "fake_request"})).unwrap();
+        sink.push_request(
+            &info,
+            |meta| {
+                meta.set_method("POST")?;
+                meta.set_url(endpoint)?;
+                meta.header("Content-Type", "application/json")
+            },
+            |writer| writer.write_all(&body),
+        )
+        .unwrap();
+        sink.into_outcome().accepted.pop().unwrap()
+    }
+
+    #[test]
+    fn unsent_batch_discards_real_debug_rows_and_only_bidder_capture_warnings() {
+        use super::{AuctionDebug, Capture, DebugPermission};
+        use crate::debug::bidder_denied_warning;
+        use crate::response::ErrorEntry;
+        use auctioneer_provider::DebugBodySchema;
+        use auctioneer_runtime::{Clock as _, FakeClock};
+
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let deadline = clock
+            .now_monotonic()
+            .checked_add(Duration::from_secs(1))
+            .unwrap();
+        let request = unsent_control_request();
+        let mut capture = Capture::new(1);
+        let tentative =
+            capture.prepare_request(&request, DebugBodySchema::OpenRtb, 16, &clock, deadline);
+        assert!(tentative.is_some());
+        assert_eq!(
+            capture.commit_request(
+                0,
+                "fake_bidder",
+                tentative,
+                std::iter::empty(),
+                &clock,
+                deadline
+            ),
+            Some(0)
+        );
+        let mut debug = AuctionDebug {
+            permission: DebugPermission::Allowed,
+            capture: Some(capture),
+            deadline_at: deadline,
+        };
+        let mut bundles = BTreeMap::from([(
+            BidderName::new("fake_bidder"),
+            BidderResultBundle {
+                warnings: vec![
+                    bidder_denied_warning(),
+                    ErrorEntry {
+                        code: 10999,
+                        message: "fake retained warning".into(),
+                    },
+                ],
+                ..BidderResultBundle::default()
+            },
+        )]);
+        assert_eq!(bundles["fake_bidder"].warnings[0].code, 10003);
+        debug.discard_unsent(&mut bundles);
+        assert!(clock.now_monotonic() < deadline);
+        assert!(debug.capture.is_none());
+        assert_eq!(debug.permission, DebugPermission::Allowed);
+        assert_eq!(bundles["fake_bidder"].warnings.len(), 1);
+        assert_eq!(bundles["fake_bidder"].warnings[0].code, 10999);
+        assert_eq!(
+            bundles["fake_bidder"].warnings[0].message,
+            "fake retained warning"
+        );
+    }
 
     #[test]
     fn browser_configurations_require_request_and_exact_nonempty_call_coverage() {

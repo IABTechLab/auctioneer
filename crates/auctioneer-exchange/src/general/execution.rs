@@ -448,7 +448,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
                 warnings: Vec::new(),
             });
         }
-        let backing = candidate_backing(selected, None)?;
+        let backing = candidate_backing(selected, None, false)?;
         let valid: Vec<_> = backing.iter().map(Option::is_some).collect();
         let selected_facts = candidates(selected, &backing, &valid)?;
         let mut warnings = Vec::new();
@@ -810,7 +810,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
                 warnings: Vec::new(),
             });
         }
-        let backing = candidate_backing(bids, receiver)?;
+        let backing = candidate_backing(bids, receiver, true)?;
         let mut outcome = SelectionOutcome {
             keep: backing.iter().map(Option::is_some).collect(),
             warnings: Vec::new(),
@@ -1359,21 +1359,34 @@ pub(crate) fn candidate_metadata_supported(bid: &TypedBid) -> bool {
 fn candidate_backing<'bid>(
     bids: &[ScopedBid<'bid>],
     receiver: Option<&ReceiverFacts<'_>>,
+    ordered: bool,
 ) -> Result<Vec<Option<CandidateBacking<'bid>>>, GeneralError> {
     let mut backing = slots(bids.len())?;
     for (index, scoped) in bids.iter().enumerate() {
-        if receiver.is_some_and(|header| !same_receiver(header, &scoped.receiver))
-            || bids.iter().take(index).any(|earlier| {
+        // Raw/aggregate candidates retain collection order, including receiver
+        // runs. Winners instead arrive in bounded impression order.
+        let invalid_identity = if ordered {
+            index.checked_sub(1).is_some_and(|previous| {
+                let earlier = &bids[previous];
+                earlier.original_index >= scoped.original_index
+                    || earlier.receiver.original_index > scoped.receiver.original_index
+                    || (earlier.receiver.original_index == scoped.receiver.original_index
+                        && !same_receiver(&earlier.receiver, &scoped.receiver))
+            })
+        } else {
+            bids.iter().take(index).any(|earlier| {
                 earlier.original_index == scoped.original_index
                     || (earlier.receiver.original_index == scoped.receiver.original_index
                         && !same_receiver(&earlier.receiver, &scoped.receiver))
             })
+        };
+        if receiver.is_some_and(|header| !same_receiver(header, &scoped.receiver))
+            || invalid_identity
         {
             return Err(GeneralError::InvalidAction);
         }
         let fields = &scoped.bid.bid.other;
         if !candidate_metadata_supported(scoped.bid) {
-            log::warn!(target: "auctioneer::modules", "general_bid_metadata_invalid");
             backing.push(None);
             continue;
         }
@@ -2616,34 +2629,132 @@ mod tests {
     }
 
     #[test]
+    fn response_identity_refusal_precedes_even_a_forbidden_factory() {
+        let checked = plan([&[], &[], &[3], &[3], &[]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let values = [bid("fake_first_bid"), bid("fake_second_bid")];
+        for raw in [false, true] {
+            let mut execution = ready_driver(&checked, &clock, future(&clock));
+            let bids = [scoped(7, &values[0]), scoped(2, &values[1])];
+            let result = if raw {
+                execution.raw(&receiver(), &bids)
+            } else {
+                execution.aggregate(&bids)
+            };
+            assert_eq!(result, Err(GeneralExecutionError::InvalidInput));
+        }
+    }
+
+    #[test]
+    fn final_winners_may_retain_impression_order_instead_of_candidate_id_order() {
+        let checked = plan([&[], &[], &[], &[], &[5]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let mut execution = ready_driver(&checked, &clock, future(&clock));
+        let values = [bid("fake_first_winner"), bid("fake_second_winner")];
+        let selected = [scoped(11, &values[0]), scoped(7, &values[1])];
+        assert_eq!(selected[0].original_index, 11);
+        assert_eq!(selected[1].original_index, 7);
+        assert!(
+            execution
+                .final_response(&selected)
+                .unwrap()
+                .warnings
+                .is_empty()
+        );
+        assert_eq!(selected[0].original_index, 11);
+        assert_eq!(selected[1].original_index, 7);
+    }
+
+    #[test]
+    fn response_candidate_identity_checks_order_receiver_runs_and_final_exemption() {
+        let values = [bid("fake_first_bid"), bid("fake_second_bid")];
+        drop(
+            super::candidate_backing(&[scoped(2, &values[0]), scoped(7, &values[1])], None, true)
+                .expect("ordered distinct candidates are admitted"),
+        );
+        assert_eq!(
+            super::candidate_backing(&[scoped(7, &values[0]), scoped(2, &values[1])], None, true)
+                .err(),
+            Some(GeneralError::InvalidAction)
+        );
+        assert_eq!(
+            super::candidate_backing(&[scoped(2, &values[0]), scoped(2, &values[1])], None, true)
+                .err(),
+            Some(GeneralError::InvalidAction)
+        );
+        for foreign in [
+            ReceiverFacts {
+                original_index: 3,
+                requested: "fake_other",
+                canonical: "fake_bidder",
+            },
+            ReceiverFacts {
+                original_index: 3,
+                requested: "fake_first",
+                canonical: "fake_other",
+            },
+            ReceiverFacts {
+                original_index: 2,
+                requested: "fake_other",
+                canonical: "fake_other",
+            },
+        ] {
+            let mut second = scoped(7, &values[1]);
+            second.receiver = foreign;
+            assert_eq!(
+                super::candidate_backing(&[scoped(2, &values[0]), second], None, true).err(),
+                Some(GeneralError::InvalidAction)
+            );
+        }
+        drop(
+            super::candidate_backing(&[scoped(7, &values[0]), scoped(2, &values[1])], None, false)
+                .expect("final winners retain impression order"),
+        );
+        assert_eq!(
+            super::candidate_backing(&[scoped(2, &values[0]), scoped(2, &values[1])], None, false)
+                .err(),
+            Some(GeneralError::InvalidAction)
+        );
+    }
+
+    fn assert_receiver_blocking_state(state: &OwnBlockingState<'_>) {
+        match state.receiver_index {
+            3 => {
+                assert_eq!(state.root.advertiser_domains, Ok(Some(&["fake_first"][..])));
+                assert_eq!(state.root.app_bundles, Ok(Some(&[][..])));
+                assert_eq!(state.root.categories, Ok(None));
+                assert_eq!(state.root.taxonomy, Err(MalformedBlockingField));
+            }
+            8 => {
+                assert_eq!(
+                    state.root.advertiser_domains,
+                    Ok(Some(&["fake_second"][..]))
+                );
+                assert_eq!(state.root.app_bundles, Err(MalformedBlockingField));
+                assert_eq!(state.root.categories, Ok(Some(&[][..])));
+                assert_eq!(state.root.taxonomy, Ok(None));
+            }
+            _ => panic!("foreign receiver state"),
+        }
+        assert_eq!(state.impressions.len(), 1);
+        assert_eq!(state.impressions[0].original_index, 0);
+    }
+
+    fn second_receiver_bid(original_index: usize, value: &TypedBid) -> ScopedBid<'_> {
+        let [_, second] = entries();
+        ScopedBid {
+            receiver: second.receiver,
+            ..scoped(original_index, value)
+        }
+    }
+
+    #[test]
     fn response_stages_read_their_own_receiver_blocks_and_field_states() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let checked = plan([&[], &[7], &[7], &[7], &[]]);
         let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
         let raw_calls = AtomicUsize::new(0);
         let aggregate_calls = AtomicUsize::new(0);
-        let assert_state = |state: &OwnBlockingState<'_>| {
-            match state.receiver_index {
-                3 => {
-                    assert_eq!(state.root.advertiser_domains, Ok(Some(&["fake_first"][..])));
-                    assert_eq!(state.root.app_bundles, Ok(Some(&[][..])));
-                    assert_eq!(state.root.categories, Ok(None));
-                    assert_eq!(state.root.taxonomy, Err(MalformedBlockingField));
-                }
-                8 => {
-                    assert_eq!(
-                        state.root.advertiser_domains,
-                        Ok(Some(&["fake_second"][..]))
-                    );
-                    assert_eq!(state.root.app_bundles, Err(MalformedBlockingField));
-                    assert_eq!(state.root.categories, Ok(Some(&[][..])));
-                    assert_eq!(state.root.taxonomy, Ok(None));
-                }
-                _ => panic!("foreign receiver state"),
-            }
-            assert_eq!(state.impressions.len(), 1);
-            assert_eq!(state.impressions[0].original_index, 0);
-        };
         let bidder = |facts: &BidderFacts<'_>, actions: &mut dyn BidderActions| {
             actions.add_blocking(BlockingAddition::AdvertiserDomains(&[facts
                 .receiver
@@ -2655,7 +2766,7 @@ mod tests {
                 .blocking_state
                 .expect("the module retained its request state");
             assert_eq!(state.receiver_index, facts.receiver.original_index);
-            assert_state(state);
+            assert_receiver_blocking_state(state);
             raw_calls.fetch_add(1, Ordering::Relaxed);
             Ok(())
         };
@@ -2664,7 +2775,7 @@ mod tests {
             assert_eq!(facts.blocking_states[0].receiver_index, 3);
             assert_eq!(facts.blocking_states[1].receiver_index, 8);
             for state in facts.blocking_states {
-                assert_state(state);
+                assert_receiver_blocking_state(state);
             }
             aggregate_calls.fetch_add(1, Ordering::Relaxed);
             Ok(())
@@ -2687,11 +2798,8 @@ mod tests {
         let mut second = request();
         second.other.insert("bapp".into(), json!("fake_wrong_type"));
         second.other.insert("bcat".into(), json!([]));
-        let second_receiver = ReceiverFacts {
-            original_index: 8,
-            requested: "fake_second",
-            canonical: "fake_bidder",
-        };
+        let [_, second_entry] = entries();
+        let second_receiver = second_entry.receiver;
         for (input, recipient) in [(&mut first, receiver()), (&mut second, second_receiver)] {
             let result = execution
                 .receiver(input, &recipient, &[0], disclosure(GeoMode::Pass))
@@ -2701,12 +2809,7 @@ mod tests {
         }
         let bids = [bid("fake_first_bid"), bid("fake_second_bid")];
         let first_scoped = scoped(7, &bids[0]);
-        let mut second_scoped = scoped(11, &bids[1]);
-        second_scoped.receiver = ReceiverFacts {
-            original_index: 8,
-            requested: "fake_second",
-            canonical: "fake_bidder",
-        };
+        let second_scoped = second_receiver_bid(11, &bids[1]);
         assert!(
             execution
                 .raw(&first_scoped.receiver, &[scoped(7, &bids[0])])
@@ -2718,16 +2821,7 @@ mod tests {
             execution
                 .raw(
                     &second_scoped.receiver,
-                    &[ScopedBid {
-                        original_index: 11,
-                        receiver: ReceiverFacts {
-                            original_index: 8,
-                            requested: "fake_second",
-                            canonical: "fake_bidder"
-                        },
-                        impression_index: 0,
-                        bid: &bids[1],
-                    }]
+                    &[second_receiver_bid(11, &bids[1])]
                 )
                 .unwrap()
                 .warnings
@@ -2762,10 +2856,10 @@ mod tests {
         let raw = execution
             .raw(
                 &receiver(),
-                &[original, scoped(2, &bids[1]), scoped(11, &bids[2])],
+                &[scoped(2, &bids[1]), original, scoped(11, &bids[2])],
             )
             .unwrap();
-        assert_eq!(raw.keep, [false, true, true]);
+        assert_eq!(raw.keep, [true, false, true]);
         assert!(raw.warnings.is_empty());
         let aggregate = execution
             .aggregate(&[scoped(2, &bids[1]), scoped(11, &bids[2])])
@@ -3325,13 +3419,13 @@ mod tests {
             .raw(
                 &receiver(),
                 &[
-                    scoped(7, &bids[0]),
                     scoped(2, &bids[1]),
+                    scoped(7, &bids[0]),
                     scoped(11, &bids[2]),
                 ],
             )
             .unwrap();
-        assert_eq!(raw.keep, [false, true, true]);
+        assert_eq!(raw.keep, [true, false, true]);
         assert!(raw.warnings.is_empty());
         let aggregate = execution
             .aggregate(&[scoped(2, &bids[1]), scoped(11, &bids[2])])

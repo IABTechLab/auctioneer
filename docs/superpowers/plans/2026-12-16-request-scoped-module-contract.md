@@ -2130,7 +2130,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   `general_host_mixed_denied_missing_prefers_unavailable` uses a valid reader/
   processed-writer policy, A denied and B missing, in both answer orders:
   exactly one missing-capability WARN, no skip WARN, fixed no-bid and no
-  factory/dispatch. `general_host_fetch_controls_same_program` keeps the
+  factory/dispatch. `module_host_fetch_controls_same_programs` keeps the
   identical General constructor sentinel for false/true, expecting normal
   completion versus the exact caught payload. Its separate identical
   Always processed-rejection pair expects true to reject and false to skip

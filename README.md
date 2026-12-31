@@ -149,6 +149,9 @@ preserve TID permission. Those bidder-policy switches cannot relax module
 data restrictions. Ordered module execution requires discovered owners,
 explicit applicable timing, accepted resource facts and host capabilities;
 the reference leaves every module list empty and supplies no timing defaults.
+General request stages reserve `M + R`; enrichment reserves `M + 2R`, where
+`M` is `minimum_bidder_window_ms` and `R` is `construction_allowance_ms`.
+The additional enrichment allowance protects timeout completion before construction.
 Native acceptance does not certify a physical adapter.
 Typed validate/diff/push checks module declarations, not adapter execution
 qualification. Selecting linked modules without accepted target resource facts

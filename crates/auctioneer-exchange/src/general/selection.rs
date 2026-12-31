@@ -90,11 +90,7 @@ impl<'scope, 'scratch> Selection<'scope, 'scratch> {
         if keep.len() != scope.len() {
             return Err(GeneralError::CapacityUnavailable);
         }
-        if scope
-            .iter()
-            .enumerate()
-            .any(|(index, value)| scope.iter().take(index).any(|earlier| earlier == value))
-        {
+        if scope.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(GeneralError::InvalidAction);
         }
         keep.fill(true);
@@ -189,7 +185,7 @@ mod tests {
     use std::ptr;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    const SCOPE: [usize; 4] = [7, 2, 11, 4];
+    const SCOPE: [usize; 4] = [1, 2, 11, 14];
 
     #[derive(Clone, Copy)]
     enum ResponseStage {
@@ -220,15 +216,15 @@ mod tests {
     }
 
     fn candidates() -> [CandidateFacts<'static>; 4] {
-        [candidate(7), candidate(2), candidate(11), candidate(4)]
+        [candidate(1), candidate(2), candidate(11), candidate(14)]
     }
 
     fn assert_original_candidates(input: &[CandidateFacts<'_>]) {
         assert_eq!(input.len(), 4);
-        assert_eq!(input[0].original_index, 7);
+        assert_eq!(input[0].original_index, 1);
         assert_eq!(input[1].original_index, 2);
         assert_eq!(input[2].original_index, 11);
-        assert_eq!(input[3].original_index, 4);
+        assert_eq!(input[3].original_index, 14);
     }
 
     fn invoke_response<'scratch>(
@@ -289,7 +285,7 @@ mod tests {
             let mut scratch = [false; 4];
             let result = Selection::new(&scope, &mut scratch);
             if scope == [2, 7, 11, 14] {
-                assert!(result.is_ok());
+                result.expect("strictly increasing sparse scope is admitted");
             } else {
                 assert_eq!(result.err(), Some(GeneralError::InvalidAction));
             }
@@ -308,7 +304,7 @@ mod tests {
         let mut scratch = [false; 4];
         Selection::new(&SCOPE, &mut scratch).expect("the adjacent unique scope is admitted");
         assert_eq!(
-            Selection::new(&[7, 2, 7, 4], &mut scratch).err(),
+            Selection::new(&[1, 2, 1, 14], &mut scratch).err(),
             Some(GeneralError::InvalidAction)
         );
     }
@@ -317,14 +313,14 @@ mod tests {
     fn repeated_restrictions_intersect_without_reordering_or_resurrection() {
         let mut scratch = [false; 4];
         let mut selection = Selection::new(&SCOPE, &mut scratch).unwrap();
-        selection.restrict(&[11, 7]).unwrap();
-        selection.exclude_indices(&[7]).unwrap();
-        selection.restrict(&[4, 11, 7]).unwrap();
+        selection.restrict(&[11, 1]).unwrap();
+        selection.exclude_indices(&[1]).unwrap();
+        selection.restrict(&[14, 11, 1]).unwrap();
         assert_eq!(
             selection.finish(Ok(())).unwrap(),
             [false, false, true, false]
         );
-        assert_eq!(SCOPE, [7, 2, 11, 4]);
+        assert_eq!(SCOPE, [1, 2, 11, 14]);
     }
 
     #[test]
@@ -334,18 +330,18 @@ mod tests {
             let mut selection = Selection::new(&SCOPE, &mut scratch).unwrap();
             if aggregate {
                 let sink: &mut dyn AggregateActions = &mut selection;
-                sink.restrict_to(&[11, 7, 7, 11]).unwrap();
-                sink.exclude(&[7, 7]).unwrap();
+                sink.restrict_to(&[11, 1, 1, 11]).unwrap();
+                sink.exclude(&[1, 1]).unwrap();
             } else {
                 let sink: &mut dyn RawResponseActions = &mut selection;
-                sink.restrict_to(&[11, 7, 7, 11]).unwrap();
-                sink.exclude(&[7, 7]).unwrap();
+                sink.restrict_to(&[11, 1, 1, 11]).unwrap();
+                sink.exclude(&[1, 1]).unwrap();
             }
             assert_eq!(
                 selection.finish(Ok(())).unwrap(),
                 [false, false, true, false]
             );
-            assert_eq!(SCOPE, [7, 2, 11, 4]);
+            assert_eq!(SCOPE, [1, 2, 11, 14]);
         }
     }
 
@@ -355,9 +351,9 @@ mod tests {
             let mut scratch = [false; 4];
             let mut selection = Selection::new(&SCOPE, &mut scratch).unwrap();
             let result = if restrict {
-                selection.restrict(&[7, 7, 7, 7, 7])
+                selection.restrict(&[1, 1, 1, 1, 1])
             } else {
-                selection.exclude_indices(&[7, 7, 7, 7, 7])
+                selection.exclude_indices(&[1, 1, 1, 1, 1])
             };
             assert_eq!(result, Err(GeneralError::InvalidAction));
             assert_eq!(
@@ -365,13 +361,13 @@ mod tests {
                 Some(GeneralError::InvalidAction)
             );
             assert_eq!(scratch, [false; 4]);
-            assert_eq!(SCOPE, [7, 2, 11, 4]);
+            assert_eq!(SCOPE, [1, 2, 11, 14]);
         }
     }
 
     #[test]
     fn ignored_invalid_restriction_taints_the_whole_transaction() {
-        for invalid in [&[11, 99][..], &[7, 7, 7, 7, 7][..]] {
+        for invalid in [&[11, 99][..], &[1, 1, 1, 1, 1][..]] {
             let mut scratch = [false; 4];
             let mut selection = Selection::new(&SCOPE, &mut scratch).unwrap();
             selection.exclude_indices(&[2]).unwrap();
@@ -390,10 +386,10 @@ mod tests {
 
     #[test]
     fn ignored_invalid_exclusion_taints_even_after_a_valid_restriction() {
-        for invalid in [&[7, 99][..], &[2, 2, 2, 2, 2][..]] {
+        for invalid in [&[1, 99][..], &[2, 2, 2, 2, 2][..]] {
             let mut scratch = [false; 4];
             let mut selection = Selection::new(&SCOPE, &mut scratch).unwrap();
-            selection.restrict(&[7, 11]).unwrap();
+            selection.restrict(&[1, 11]).unwrap();
             assert_eq!(
                 selection.exclude_indices(invalid),
                 Err(GeneralError::InvalidAction)
@@ -414,13 +410,13 @@ mod tests {
     fn callback_failure_discards_a_valid_staged_mask() {
         let mut scratch = [false; 4];
         let mut selection = Selection::new(&SCOPE, &mut scratch).unwrap();
-        selection.exclude_indices(&[2, 4]).unwrap();
+        selection.exclude_indices(&[2, 14]).unwrap();
         assert_eq!(
             selection.finish(Err(GeneralError::TaxonomyConflict)).err(),
             Some(GeneralError::TaxonomyConflict)
         );
         assert_eq!(scratch, [false; 4]);
-        assert_eq!(SCOPE, [7, 2, 11, 4]);
+        assert_eq!(SCOPE, [1, 2, 11, 14]);
     }
 
     #[test]
@@ -437,14 +433,14 @@ mod tests {
         let mut raw_scratch = [false; 4];
         let mut raw = Selection::new(&SCOPE, &mut raw_scratch).unwrap();
         let raw_sink: &mut dyn RawResponseActions = &mut raw;
-        raw_sink.restrict_to(&[11, 7]).unwrap();
-        raw_sink.exclude(&[7]).unwrap();
+        raw_sink.restrict_to(&[11, 1]).unwrap();
+        raw_sink.exclude(&[1]).unwrap();
         assert_eq!(raw.finish(Ok(())).unwrap(), [false, false, true, false]);
         let mut aggregate_scratch = [false; 4];
         let mut aggregate = Selection::new(&SCOPE, &mut aggregate_scratch).unwrap();
         let aggregate_sink: &mut dyn AggregateActions = &mut aggregate;
-        aggregate_sink.restrict_to(&[11, 7]).unwrap();
-        aggregate_sink.exclude(&[7]).unwrap();
+        aggregate_sink.restrict_to(&[11, 1]).unwrap();
+        aggregate_sink.exclude(&[1]).unwrap();
         assert_eq!(
             aggregate.finish(Ok(())).unwrap(),
             [false, false, true, false]
@@ -464,7 +460,7 @@ mod tests {
                     && facts.candidates[2].original_index == 11,
                 Ordering::Relaxed,
             );
-            actions.restrict_to(&[4, 7])
+            actions.restrict_to(&[14, 1])
         };
         let module = FakeGeneral {
             raw_response: Some(&hook),
@@ -473,8 +469,8 @@ mod tests {
         let mut scratch = [false; 4];
         let storage = scratch.as_ptr();
         assert_eq!(input.len(), 4);
-        assert_eq!(input[0].original_index, 7);
-        assert_eq!(input[3].original_index, 4);
+        assert_eq!(input[0].original_index, 1);
+        assert_eq!(input[3].original_index, 14);
         assert!(!observed.load(Ordering::Relaxed));
         let outcome = invoke_response(ResponseStage::Raw, &module, &input, &SCOPE, &mut scratch)
             .expect("valid raw setup");
@@ -487,8 +483,8 @@ mod tests {
         };
         assert!(ptr::eq(mask.as_ptr(), storage));
         assert!(observed.load(Ordering::Relaxed));
-        assert_eq!(input[0].original_index, 7);
-        assert_eq!(input[3].original_index, 4);
+        assert_eq!(input[0].original_index, 1);
+        assert_eq!(input[3].original_index, 14);
     }
 
     #[test]
@@ -547,12 +543,12 @@ mod tests {
             let input = candidates();
             let observed = AtomicBool::new(false);
             let raw = |_facts: &RawResponseFacts<'_>, actions: &mut dyn RawResponseActions| {
-                actions.exclude(&[2, 4])?;
+                actions.exclude(&[2, 14])?;
                 observed.store(true, Ordering::Relaxed);
                 Err(GeneralError::CapacityUnavailable)
             };
             let aggregate = |_facts: &AggregateFacts<'_>, actions: &mut dyn AggregateActions| {
-                actions.exclude(&[2, 4])?;
+                actions.exclude(&[2, 14])?;
                 observed.store(true, Ordering::Relaxed);
                 Err(GeneralError::CapacityUnavailable)
             };
@@ -565,7 +561,7 @@ mod tests {
             let mut scratch = [false; 4];
             assert_eq!(committed, [true, true, true, true]);
             assert_eq!(input[1].original_index, 2);
-            assert_eq!(input[3].original_index, 4);
+            assert_eq!(input[3].original_index, 14);
             match invoke_response(stage, &module, &input, &SCOPE, &mut scratch)
                 .expect("callback errors are not setup failures")
             {
@@ -578,7 +574,7 @@ mod tests {
             assert_eq!(scratch, [false, false, false, false]);
             assert_eq!(committed, [true, true, true, true]);
             assert_eq!(input[1].original_index, 2);
-            assert_eq!(input[3].original_index, 4);
+            assert_eq!(input[3].original_index, 14);
         }
     }
 
@@ -588,13 +584,13 @@ mod tests {
             let input = candidates();
             let observed = AtomicBool::new(false);
             let raw = |_facts: &RawResponseFacts<'_>, actions: &mut dyn RawResponseActions| {
-                actions.restrict_to(&[7, 11])?;
+                actions.restrict_to(&[1, 11])?;
                 let _ignored = actions.exclude(&[99]);
                 observed.store(true, Ordering::Relaxed);
                 Ok(())
             };
             let aggregate = |_facts: &AggregateFacts<'_>, actions: &mut dyn AggregateActions| {
-                actions.restrict_to(&[7, 11])?;
+                actions.restrict_to(&[1, 11])?;
                 let _ignored = actions.exclude(&[99]);
                 observed.store(true, Ordering::Relaxed);
                 Ok(())
@@ -607,7 +603,7 @@ mod tests {
             let mut committed = [true; 4];
             let mut scratch = [false; 4];
             assert_eq!(committed, [true, true, true, true]);
-            assert_eq!(input[0].original_index, 7);
+            assert_eq!(input[0].original_index, 1);
             assert_eq!(input[2].original_index, 11);
             match invoke_response(stage, &module, &input, &SCOPE, &mut scratch)
                 .expect("invalid callback actions are not setup failures")
@@ -620,7 +616,7 @@ mod tests {
             assert!(observed.load(Ordering::Relaxed));
             assert_eq!(scratch, [false, false, false, false]);
             assert_eq!(committed, [true, true, true, true]);
-            assert_eq!(input[0].original_index, 7);
+            assert_eq!(input[0].original_index, 1);
             assert_eq!(input[2].original_index, 11);
         }
     }
@@ -630,14 +626,14 @@ mod tests {
         for stage in [ResponseStage::Raw, ResponseStage::Aggregate] {
             let input = candidates();
             let raw = |_facts: &RawResponseFacts<'_>, actions: &mut dyn RawResponseActions| {
-                actions.restrict_to(&[11, 7])?;
-                actions.exclude(&[7])?;
-                actions.restrict_to(&[4, 11, 7])
+                actions.restrict_to(&[11, 1])?;
+                actions.exclude(&[1])?;
+                actions.restrict_to(&[14, 11, 1])
             };
             let aggregate = |_facts: &AggregateFacts<'_>, actions: &mut dyn AggregateActions| {
-                actions.restrict_to(&[11, 7])?;
-                actions.exclude(&[7])?;
-                actions.restrict_to(&[4, 11, 7])
+                actions.restrict_to(&[11, 1])?;
+                actions.exclude(&[1])?;
+                actions.restrict_to(&[14, 11, 1])
             };
             let module = FakeGeneral {
                 raw_response: Some(&raw),
@@ -645,18 +641,18 @@ mod tests {
                 ..FakeGeneral::default()
             };
             let mut scratch = [false; 4];
-            assert_eq!(input[0].original_index, 7);
+            assert_eq!(input[0].original_index, 1);
             assert_eq!(input[1].original_index, 2);
             assert_eq!(input[2].original_index, 11);
-            assert_eq!(input[3].original_index, 4);
+            assert_eq!(input[3].original_index, 14);
             assert_eq!(
                 invoke_response(stage, &module, &input, &SCOPE, &mut scratch),
                 Ok(ResponseOutcome::Committed(&[false, false, true, false]))
             );
-            assert_eq!(input[0].original_index, 7);
+            assert_eq!(input[0].original_index, 1);
             assert_eq!(input[1].original_index, 2);
             assert_eq!(input[2].original_index, 11);
-            assert_eq!(input[3].original_index, 4);
+            assert_eq!(input[3].original_index, 14);
         }
     }
 
@@ -888,8 +884,8 @@ mod tests {
             };
             let mut duplicate_input = candidates();
             assert_eq!(duplicate_input[2].original_index, 11);
-            duplicate_input[2].original_index = 7;
-            assert_eq!(duplicate_input[2].original_index, 7);
+            duplicate_input[2].original_index = 1;
+            assert_eq!(duplicate_input[2].original_index, 1);
             let mut scratch = [true, false, true, false];
             assert!(!called.load(Ordering::Relaxed));
             assert_eq!(
@@ -897,7 +893,7 @@ mod tests {
                     stage,
                     &module,
                     &duplicate_input,
-                    &[7, 2, 7, 4],
+                    &[1, 2, 1, 14],
                     &mut scratch
                 ),
                 Err(GeneralError::InvalidAction)
@@ -905,7 +901,7 @@ mod tests {
             assert!(!called.load(Ordering::Relaxed));
             assert_eq!(scratch, [true, false, true, false]);
             assert_original_candidates(&input);
-            for mismatched_scope in [[2, 7, 11, 4], [7, 2, 99, 4]] {
+            for mismatched_scope in [[2, 1, 11, 14], [1, 2, 99, 14]] {
                 assert_eq!(
                     invoke_response(stage, &module, &input, &mismatched_scope, &mut scratch),
                     Err(GeneralError::InvalidAction)
@@ -920,7 +916,7 @@ mod tests {
                     stage,
                     &module,
                     &input,
-                    &[7, 2, 11],
+                    &[1, 2, 11],
                     &mut short_scope_scratch
                 ),
                 Err(GeneralError::InvalidAction)

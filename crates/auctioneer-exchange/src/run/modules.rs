@@ -67,7 +67,18 @@ pub(super) fn admit_execution(
             return Err(unavailable());
         }
         if ((!input.selection().enrichment.is_empty() || !input.selection().analytics.is_empty())
-            && ctx.host_restrictions.is_none())
+            && ctx.host_restrictions.is_none()
+            && input.selection().general.is_none_or(|general| {
+                [
+                    GeneralStage::ProcessedAuctionRequest,
+                    GeneralStage::BidderRequest,
+                    GeneralStage::RawBidderResponse,
+                    GeneralStage::AllProcessedBidResponses,
+                    GeneralStage::AuctionResponse,
+                ]
+                .iter()
+                .all(|stage| general.for_stage(*stage).is_empty())
+            }))
             || (!input.selection().enrichment.is_empty()
                 && (ctx.fanout.module_transport().is_none() || input.request_timing().is_none()))
         {
@@ -407,7 +418,7 @@ fn finish_enrichment(
     warnings: &mut Vec<ErrorEntry>,
 ) -> Result<EnrichmentConstruction, AuctionError> {
     for warning in outcome.warnings {
-        log::warn!(target: warning.owner, "enrichment_contribution_discarded: {:?}", warning.kind);
+        log::warn!(target: "auctioneer::modules", "enrichment_contribution_discarded: {:?}; owner={}", warning.kind, warning.owner);
         let message = "enrichment module contribution discarded";
         bookkeeping.warning(message)?;
         warnings.push(ErrorEntry {
@@ -564,6 +575,7 @@ impl ModuleHostSnapshot {
             entries: Vec::with_capacity(count),
         };
         let original_deadline = window.cutoff;
+        let mut general_window_available = true;
         if let Some(plan) = selection.general {
             for stage in stages {
                 for owner in plan.for_stage(stage) {
@@ -582,7 +594,7 @@ impl ModuleHostSnapshot {
                     } else {
                         Some(original_deadline)
                     };
-                    snapshot.capture_entry(
+                    general_window_available &= snapshot.capture_entry(
                         Component::General(owner.key),
                         source,
                         &mut window,
@@ -603,7 +615,15 @@ impl ModuleHostSnapshot {
                 Some(original_deadline),
             )?;
         }
-        snapshot.log_general_host_answers();
+        // Missing-capability diagnostics apply only to actual timely host
+        // refusals. Original expiry takes precedence, including later roles.
+        window.cutoff = original_deadline;
+        match window.sample() {
+            Ok(_) if general_window_available => snapshot.log_general_host_answers(),
+            Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
+            Ok(_)
+            | Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {}
+        }
         Ok(snapshot)
     }
 
@@ -613,27 +633,27 @@ impl ModuleHostSnapshot {
         source: Option<&dyn HostRestrictionSource>,
         window: &mut HostReadWindow<'_>,
         cutoff: Option<MonotonicInstant>,
-    ) -> Result<(), AuctionError> {
+    ) -> Result<bool, AuctionError> {
         if self
             .entries
             .iter()
             .any(|(earlier, _)| *earlier == component)
         {
-            return Ok(());
+            return Ok(true);
         }
         // A failed or slow role-local read is an unavailable answer for this
         // owner, never a permissive ceiling or a loss of other roles' answers.
         if let Some(active_cutoff) = cutoff {
             window.cutoff = active_cutoff;
             match self.insert(component, source, window) {
-                Ok(()) => return Ok(()),
+                Ok(()) => return Ok(true),
                 Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
                 Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {
                 }
             }
         }
         self.entries.push((component, None));
-        Ok(())
+        Ok(false)
     }
 
     fn log_general_host_answers(&self) {
@@ -1228,18 +1248,26 @@ pub(super) struct ResponseScope<'a> {
 fn discard_unsupported_metadata(
     driver: &GeneralExecution<'_, '_>,
     bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+    bookkeeping: &mut BookkeepingBudget,
 ) {
     if !driver.response_reader_active() {
         return;
     }
-    for bundle in bundles.values_mut() {
-        bundle.bids.retain(|bid| {
-            let supported = candidate_metadata_supported(bid);
-            if !supported {
-                log::warn!(target: "auctioneer::modules", "general_bid_metadata_invalid");
+    for (name, bundle) in bundles.iter_mut() {
+        let original = bundle.bids.len();
+        bundle.bids.retain(candidate_metadata_supported);
+        if bundle.bids.len() != original {
+            log::warn!(target: "auctioneer::modules", "general_bid_metadata_invalid; bidder={name}");
+            let message = "general bid metadata invalid";
+            if bookkeeping.warning(message).is_ok() {
+                bundle.warnings.push(ErrorEntry {
+                    code: 10999,
+                    message: message.into(),
+                });
+            } else {
+                log::warn!(target: "auctioneer::modules", "general_response_diagnostic_omitted");
             }
-            supported
-        });
+        }
     }
 }
 
@@ -1254,7 +1282,7 @@ pub(super) fn response_stages(
     let plan = input.plan;
     let aliases = input.aliases;
     let request = input.request;
-    discard_unsupported_metadata(driver, bundles);
+    discard_unsupported_metadata(driver, bundles, bookkeeping);
     let mut identities = candidate_ids(bundles)?;
     let Some(general) = plan.general_plan() else {
         return Err(unavailable());
@@ -1393,7 +1421,7 @@ pub(super) fn observe_selected(
     .and_then(|facts| driver.final_response(&facts));
     let diagnostic = append_final_diagnostics(&result, bookkeeping, prebid, fund_diagnostics);
     if diagnostic.is_err() {
-        log::warn!("general final diagnostic omitted: response metadata capacity unavailable");
+        log::warn!(target: "auctioneer::modules", "general final diagnostic omitted: response metadata capacity unavailable");
     }
 }
 
@@ -1822,6 +1850,158 @@ mod tests {
         clock: &'a FakeClock,
         elapsed: Duration,
         calls: Cell<u32>,
+    }
+
+    fn host_log_registrations() -> (
+        &'static [auctioneer_provider::general::GeneralRegistration],
+        &'static auctioneer_provider::analytics::AnalyticsRegistration,
+    ) {
+        use auctioneer_config_data::modules::{Access, DataAccess, RecipientRequirements};
+        use auctioneer_provider::analytics::{AnalyticsProvider, AnalyticsRegistration};
+        use auctioneer_provider::general::{GeneralRegistration, GeneralStageRegistration};
+        use auctioneer_provider::module_settings::analytics::SettingsMap;
+        use auctioneer_provider::{ConfiguredEndpoint, ModuleError};
+
+        fn forbidden_factory(_settings: Option<&SettingsMap>) -> Box<dyn AnalyticsProvider + '_> {
+            panic!("host lookup must not construct analytics");
+        }
+        fn forbidden_endpoint(
+            _settings: Option<&SettingsMap>,
+        ) -> Result<ConfiguredEndpoint<'_>, ModuleError> {
+            panic!("host lookup must not resolve endpoints");
+        }
+        static GENERAL: [GeneralRegistration; 1] = [GeneralRegistration {
+            key: "fake_host_general",
+            resource_contract: "fake_host_contract",
+            stages: &[GeneralStageRegistration {
+                stage: GeneralStage::BidderRequest,
+                facts: &[],
+                may_add_blocking: false,
+            }],
+            factory: auctioneer_provider::test_support::fake_general::create_general,
+        }];
+        static ANALYTICS: AnalyticsRegistration = AnalyticsRegistration {
+            key: "fake_host_analytics",
+            resource_contract: "fake_host_contract",
+            data_access: DataAccess {
+                ufpd: Access::Omit,
+                precise_geo: Access::Omit,
+                transaction_ids: Access::Omit,
+            },
+            recipient: RecipientRequirements {
+                vendor_id: 8,
+                purposes: &[1],
+                legitimate_interests: &[],
+                special_features: &[],
+            },
+            endpoint: forbidden_endpoint,
+            factory: forbidden_factory,
+        };
+        (&GENERAL, &ANALYTICS)
+    }
+
+    struct WindowedHostSource<'a> {
+        clock: &'a FakeClock,
+        case: u8,
+        calls: Cell<usize>,
+    }
+    impl HostRestrictionSource for WindowedHostSource<'_> {
+        fn restrictions(&self, _requested: &str, _canonical: &str) -> HostRestrictions {
+            panic!("module host reads must remain role-specific");
+        }
+        fn module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions> {
+            self.calls.set(self.calls.get().checked_add(1).unwrap());
+            if self.case == 1 || self.case == 2 && matches!(component, Component::Analytics(_)) {
+                self.clock.advance(Duration::from_millis(100));
+            }
+            if self.case == 3 {
+                None
+            } else {
+                Some(HostRestrictions {
+                    allow_fetch: !matches!(self.case, 2 | 4),
+                    ..HostRestrictions::default()
+                })
+            }
+        }
+    }
+    #[test]
+    fn host_capability_logs_distinguish_missing_answers_from_exhausted_windows() {
+        let (general, analytics_owner) = host_log_registrations();
+        for case in 0_u8..6 {
+            testing_logger::setup();
+            let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
+            let source = WindowedHostSource {
+                clock: &clock,
+                case,
+                calls: Cell::new(0),
+            };
+            let plan = GeneralPlan::try_new(
+                &GeneralStages {
+                    bidder_request: vec!["fake_host_general".into()],
+                    ..GeneralStages::default()
+                },
+                general,
+            )
+            .unwrap();
+            let analytics_owners = [analytics_owner];
+            let analytics = if case == 2 {
+                &analytics_owners[..]
+            } else {
+                &[][..]
+            };
+            let selection = ModuleExecutionSelection::new(
+                SettingsView {
+                    enrichment: None,
+                    analytics: None,
+                    general: None,
+                },
+                Some(&plan),
+                &[],
+                analytics,
+            );
+            let deadline = AuctionDeadline {
+                deadline_at: clock
+                    .now_monotonic()
+                    .checked_add(Duration::from_millis(if case == 0 { 40 } else { 100 }))
+                    .unwrap(),
+                source: TmaxSource::Request,
+            };
+            let window =
+                HostReadWindow::new(&clock, deadline, None, Duration::from_millis(200)).unwrap();
+            ModuleHostSnapshot::capture(
+                &selection,
+                Some(&source),
+                window,
+                Some(ModuleRequestTiming {
+                    minimum_bidder_window_ms: 17,
+                    construction_allowance_ms: 29,
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                source.calls.get(),
+                if case == 0 {
+                    0
+                } else if case == 2 {
+                    2
+                } else {
+                    1
+                }
+            );
+            testing_logger::validate(|captured| {
+                let diagnostics: Vec<_> = captured
+                    .iter()
+                    .filter(|entry| entry.target == "auctioneer::modules")
+                    .map(|entry| entry.body.as_str())
+                    .collect();
+                let expected: &[&str] = match case {
+                    3 => &["general_host_ceiling_unavailable"],
+                    4 => &["general_host_execution_denied"],
+                    _ => &[],
+                };
+                assert_eq!(diagnostics, expected, "host case {case}");
+            });
+        }
     }
 
     impl HostRestrictionSource for TimedSource<'_> {

@@ -95,9 +95,9 @@ fn prepare_state(
             "bidder implementation bindings do not match registry",
         ));
     }
-    let modules_active = validate_modules(settings, services)?;
     let limits = &services.resources.inputs().limits;
     let host = resolve_policy_host(services.product_host, settings, limits);
+    let modules_active = validate_modules(settings, services, &host)?;
     let AdmittedInput {
         raw,
         account,
@@ -184,6 +184,7 @@ fn prepare_state(
 fn validate_modules(
     settings: &AuctioneerAppConfig,
     services: &AuctionServices<'_>,
+    host: &HostConfig,
 ) -> Result<bool, AuctionFailureReason> {
     let Some(policy) = settings.modules.as_deref() else {
         return Ok(false);
@@ -195,43 +196,63 @@ fn validate_modules(
             .entries()
             .iter()
             .any(|(_, names)| !names.is_empty());
-    let unavailable = || AuctionFailureReason::Unavailable("module execution is unavailable");
+    let unavailable = |diagnostic: &'static str| {
+        log::warn!(target: "auctioneer::modules", "{diagnostic}");
+        AuctionFailureReason::Unavailable("module execution is unavailable")
+    };
     let resources = if active {
-        Some(services.resources.module_resources().ok_or_else(|| {
-            log::warn!(target: "auctioneer::modules", "module_qualification_unavailable");
-            unavailable()
-        })?)
+        Some(
+            services
+                .resources
+                .module_resources()
+                .ok_or_else(|| unavailable("module_qualification_unavailable"))?,
+        )
     } else {
         None
     };
     if let Some(checked_resource) = resources {
-        let demand = ModuleDemand::measure(policy).map_err(|_error| unavailable())?;
+        let demand =
+            ModuleDemand::measure(policy).map_err(|_error| unavailable("module_demand_invalid"))?;
         checked_resource
             .admit_demand(&demand)
-            .map_err(|_error| unavailable())?;
+            .map_err(|_error| unavailable("module_demand_exceeded"))?;
     }
-    policy.validate().map_err(|_error| unavailable())?;
-    module_settings::validate_config(policy).map_err(|_error| unavailable())?;
+    policy
+        .validate()
+        .map_err(|_error| unavailable("module_policy_invalid"))?;
+    module_settings::validate_config(policy)
+        .map_err(|_error| unavailable("module_settings_invalid"))?;
+    if !u64::try_from(host.resource_limits.max_tmax_ms)
+        .is_ok_and(|maximum| policy.request_window_fits(maximum))
+    {
+        return Err(unavailable("module_timing_infeasible"));
+    }
     if (!policy.enrichment.is_empty() || !policy.analytics.is_empty())
         && services.fanout.module_transport().is_none()
     {
-        return Err(unavailable());
+        return Err(unavailable("module_transport_unavailable"));
     }
-    if !policy.analytics.is_empty()
-        && (services.analytics_host.is_none()
-            || resources
-                .and_then(QualifiedModuleResources::analytics_peak_bytes)
-                .is_none())
-    {
-        return Err(unavailable());
+    if !policy.analytics.is_empty() {
+        if services.analytics_host.is_none() {
+            return Err(unavailable("module_analytics_host_unavailable"));
+        }
+        if resources
+            .and_then(QualifiedModuleResources::analytics_peak_bytes)
+            .is_none()
+        {
+            return Err(unavailable("module_analytics_funding_unavailable"));
+        }
     }
     if let Some(analytics_host) = services
         .analytics_host
         .filter(|_| !policy.analytics.is_empty())
     {
-        let transport = services.fanout.module_transport().ok_or_else(unavailable)?;
+        let transport = services
+            .fanout
+            .module_transport()
+            .ok_or_else(|| unavailable("module_transport_unavailable"))?;
         if !analytics_host.matches_request_owner(transport, services.clock) {
-            return Err(unavailable());
+            return Err(unavailable("module_analytics_owner_mismatch"));
         }
     }
     Ok(active)
@@ -760,6 +781,7 @@ mod tests {
             ] {
                 let fixture = Fixture::new();
                 assert!(fixture.profile.module_resources().is_none());
+                testing_logger::setup();
                 let failure =
                     prepare_auction(&policy, input, fixture.services(), fixture.funding())
                         .expect_err("unavailable modules must not be ignored by the portable API");
@@ -767,6 +789,17 @@ mod tests {
                     failure.reason(),
                     AuctionFailureReason::Unavailable("module execution is unavailable")
                 ));
+                testing_logger::validate(|captured| {
+                    let diagnostics: Vec<_> = captured
+                        .iter()
+                        .filter(|entry| entry.target == "auctioneer::modules")
+                        .map(|entry| (entry.level, entry.body.as_str()))
+                        .collect();
+                    assert_eq!(
+                        diagnostics,
+                        [(log::Level::Warn, "module_qualification_unavailable")]
+                    );
+                });
                 assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
                 assert_eq!(fixture.gate.in_use(), 1);
                 assert!(fixture.budget.in_use() > 0);
