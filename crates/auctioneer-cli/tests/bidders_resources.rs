@@ -198,7 +198,7 @@ mod tests {
         let native_owners = 15_632_u64 + 4_024 + 1_040 + 256 + 32;
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
         // Independent compile-only macOS witness in provider-policy-layout-20261219.md.
-        let native_owners = 15_600_u64 + 4_024 + 1_040 + 256 + 32;
+        let native_owners = 15_632_u64 + 4_024 + 1_040 + 256 + 32;
         #[cfg(not(any(
             all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"),
             all(target_arch = "aarch64", target_os = "macos")

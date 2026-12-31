@@ -4,6 +4,64 @@ Recorded 2026-12-19 UTC for [PR #287](https://github.com/IABTechLab/auctioneer/p
 This is a compiler-layout witness, not runtime module activation, complete
 resource qualification, or evidence of guest or macOS fit.
 
+## Review Repair macOS Capture, 2026-12-31
+
+The maintainer explicitly approved one new isolated compile-only macOS
+capture after the review repairs. Exactly one default core-library Cargo
+compilation and its DWARF read ran at clean head
+`79150f2975146a858b3557a2fca724a7fbbde376`, tree
+`993cb7b1ddf7e6ee0cd5ed481af16e2a995720d3`. It reused the existing target
+directory. No local tests, Clippy, source proofs or mutations ran.
+
+Rust 1.98.1, compiler commit
+`48a229ceaefd4985c50990b14116b6d856af0985`, LLVM 22.1.8 and Apple
+dwarfdump 21.0.0 match the earlier approved procedure. Host and target are
+`aarch64-apple-darwin`; lock SHA-256 is
+`0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad`.
+The sanitized commands are the approved `cargo rustc --locked --offline
+-p auctioneer-core --lib --message-format=json-render-diagnostics --
+-C debuginfo=2` and `xcrun dwarfdump --debug-info
+CARGO_REPORTED_CORE_ARCHIVE`, with the inherited flag/target overrides
+cleared and dependency dev debuginfo 0 as documented below.
+
+Cargo reported one unique selected core-library artifact with empty
+features, opt-level 0, profile debuginfo 0, debug assertions and overflow
+checks enabled, `test: false` and `fresh: false`. Only that selected library
+received `-C debuginfo=2`. The Cargo-reported archive SHA-256 is
+`efd183a5b547c3a4ecbadbf4004bd51cb1b90cb9fb256b67add095ebb2ad9edb`.
+Compilation and the reader both exited 0; reader stderr was empty. The
+ordinary GVL deleted-vendor warnings are not warning-free lint evidence.
+
+```text
+Compile-only Cargo exit: 0
+DWARF records retained for independent type/owner inspection.
+MacOS layout capture complete; no tests, Clippy or proofs executed.
+```
+
+| Independent compiler owner | Byte size | Alignment | DIE |
+| --- | ---: | ---: | --- |
+| HTTP `auction_inner::{async_fn_env#0}` | 15,632 | 8 | `0x0001493f` |
+| `PreparedState` | 4,024 | 8 | `0x000156ea` |
+| `FundedFailure` | 1,040 | 8 | `0x000159db` |
+| `ArcInner<AuctionBudget>` | 32 | 8 | `0x000204e8` |
+
+The fully qualified boxed HTTP coroutine pointer at `0x00022a36` refers
+to DIE `0x0001493f`, distinguishing this owner from the separate wrapper
+or a closure environment. The recorded hexadecimal sizes are `0x3d10`,
+`0x0fb8`, `0x0410` and `0x20`, respectively. No failed assertion or
+production cost getter supplies these leaves, and agreement with GNU is
+not their source.
+
+Together with the unchanged 256-byte refusal-body bound, the exact owner
+sum is `15_632 + 4_024 + 1_040 + 32 + 256 = 20_984`. The unchanged
+audit/scope and wire terms give `800 + 32 + 20_984 = 21_816`. Only the
+three macOS literal future leaves are refreshed. Other terms, equations,
+unwitnessed-target branches, workload, limits and reservations remain
+unchanged. This default-feature witness does not execute the macOS test
+assertions or prove physical fit, module qualification or other feature
+graphs. Current-head hosted verification and independent review remain
+required.
+
 ## Review Repair Capture, 2026-12-30
 
 The temporary compiler-only step in the existing CLI job
