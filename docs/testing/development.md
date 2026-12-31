@@ -299,7 +299,17 @@ The ordinary feature predicate stays in `registry_source_conformance`; moving
 child compiler suites does not move that predicate out of the parent graphs.
 Large schema diagnostic reports are opt-in with
 `AUCTIONEER__TEST__SCHEMA_DIAGNOSTICS=true`; assertions and artifact inspection
-do not depend on that flag.
+do not depend on that flag. The source and development wrappers also use it
+to opt into libtest's captured output for successful tests. Normal runs keep
+per-case results, failure diagnostics, exact dispatch and the required growth
+frames without printing successful negative controls' expected panic dumps.
+
+The source-window refusal fixtures share only their immutable raw byte
+buffers, scoped to each fixture. Mutating a case copies the affected file;
+other cases and the pristine input retain their original bytes. Actual source
+reads, before/after hashing, compiler checks, closing checks, source recipes
+and cold measurement processes remain fresh. No descriptor, analysis result
+or successful proof is cached between cases.
 
 ### CLI Socket Isolation
 

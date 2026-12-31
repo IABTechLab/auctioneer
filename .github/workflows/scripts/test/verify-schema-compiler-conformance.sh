@@ -62,9 +62,13 @@ fi
 if [[ "$lane" == all || "$lane" == schema ]]; then
   # Keep the real source replay in this lane. The existing discovery lane
   # owns synthetic compiler controls and default-feature explicit lint.
+  output_args=()
+  if [[ "${AUCTIONEER__TEST__SCHEMA_DIAGNOSTICS:-}" == true ]]; then
+    output_args+=(--show-output)
+  fi
   source_status=0
   cargo test --locked -p auctioneer-provider --test schema_source_conformance -- \
-    --test-threads=1 --show-output \
+    --test-threads=1 "${output_args[@]}" \
     --skip tests::actual_application_artifacts_axum_retain_every_selected_validator_in_both_feature_lanes \
     --skip tests::actual_application_artifacts_cloudflare_retain_every_selected_validator_in_both_feature_lanes \
     --skip tests::actual_application_artifacts_fastly_retain_every_selected_validator_in_both_feature_lanes \

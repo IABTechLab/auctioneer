@@ -16,6 +16,7 @@ use crate::schema_validation::work::{self, CallerSourceUnit, SourceRole};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum SourceUnit {
@@ -63,7 +64,9 @@ struct SourceData {
     // Untrusted labels deliberately allow unknown/extra records in controls.
     unit: String,
     path: PathBuf,
-    bytes: Vec<u8>,
+    // Sharing is limited to immutable fixture data; live reads still reread
+    // the filesystem in both phases and equality compares byte contents.
+    bytes: Rc<[u8]>,
     sha256: String,
 }
 
@@ -149,7 +152,7 @@ impl SourceInputs<'_> {
         let record = source_row(self.sources, expected.unit)?;
         Some((
             record.path.as_path(),
-            record.bytes.as_slice(),
+            record.bytes.as_ref(),
             record.sha256.as_str(),
         ))
     }
@@ -243,7 +246,7 @@ impl SourceReads for CurrentSources {
                     unit: format!("{:?}", spec.unit),
                     path: path.clone(),
                     sha256: source_digest(&bytes),
-                    bytes,
+                    bytes: bytes.into(),
                 }),
                 Err(_error) => {
                     if first_error.is_none() {
@@ -520,7 +523,7 @@ mod tests {
                     unit: format!("{:?}", spec.unit),
                     path,
                     sha256: digest(&bytes),
-                    bytes,
+                    bytes: bytes.into(),
                 }
             })
             .collect();
@@ -546,6 +549,78 @@ mod tests {
         assert_eq!(reads.sources(Phase::Before), Ok(data.sources.clone()));
         reads.events.borrow_mut().clear();
         reads
+    }
+
+    fn append_byte(source: &mut SourceData, byte: u8) {
+        let mut bytes = source.bytes.to_vec();
+        bytes.push(byte);
+        source.bytes = bytes.into();
+    }
+
+    #[test]
+    fn replay_reuses_immutable_source_storage_without_caching_observations() {
+        let observed = CompilerData {
+            executable: Path::new("/fake-rustc").to_path_buf(),
+            verbose: "fake compiler identity".to_owned(),
+        };
+        let bytes = b"fake source bytes".to_vec();
+        let data = Fixture {
+            expected: observed.clone(),
+            observed,
+            sources: vec![SourceData {
+                unit: "fake-source".to_owned(),
+                path: Path::new("/fake-source.rs").to_path_buf(),
+                sha256: digest(&bytes),
+                bytes: bytes.into(),
+            }],
+        };
+        let mut first = replay(&data);
+        let second = replay(&data);
+        let original = data.sources.first().unwrap();
+        for round in [&first.before, &first.after, &second.before, &second.after] {
+            let source = round.sources.as_ref().unwrap().first().unwrap();
+            assert_eq!(source, original);
+            assert!(Rc::ptr_eq(&source.bytes, &original.bytes));
+        }
+        let observed = first.sources(Phase::Before).unwrap();
+        assert_eq!(observed, data.sources);
+        assert!(Rc::ptr_eq(
+            &observed.first().unwrap().bytes,
+            &original.bytes
+        ));
+        assert_eq!(
+            *first.events.borrow(),
+            [Event::Sources(Phase::Before)],
+            "a shared input still performs each requested read"
+        );
+        assert!(second.events.borrow().is_empty());
+    }
+
+    #[test]
+    fn source_data_copy_on_write_detaches_only_the_changed_file() {
+        let make_source = |unit: &str, bytes: &[u8]| SourceData {
+            unit: unit.to_owned(),
+            path: Path::new("/fake-source.rs").to_path_buf(),
+            sha256: digest(bytes),
+            bytes: bytes.into(),
+        };
+        let original = [
+            make_source("fake-first", b"first source"),
+            make_source("fake-second", b"second source"),
+        ];
+        let mut changed = original.clone();
+        let [first, second] = &mut changed;
+        let [original_first, original_second] = &original;
+        assert!(Rc::ptr_eq(&first.bytes, &original_first.bytes));
+        assert!(Rc::ptr_eq(&second.bytes, &original_second.bytes));
+        append_byte(first, b'!');
+        assert_eq!(first.bytes.as_ref(), b"first source!");
+        assert_eq!(original_first.bytes.as_ref(), b"first source");
+        assert!(!Rc::ptr_eq(&first.bytes, &original_first.bytes));
+        assert!(Rc::ptr_eq(&second.bytes, &original_second.bytes));
+        assert_eq!(*second, *original_second);
+        assert_eq!(first.sha256, original_first.sha256);
+        assert_ne!(first.sha256, digest(&first.bytes));
     }
 
     fn inspect_inputs(inputs: &SourceInputs<'_>, data: &Fixture) -> usize {
@@ -1936,7 +2011,7 @@ mod tests {
                     unit: unit.to_owned(),
                     path: Path::new("/retired-source-window").join(relative),
                     sha256: digest(&bytes),
-                    bytes,
+                    bytes: bytes.into(),
                 });
                 assert_eq!(
                     run_data(seed, view, data, &mut legacy, false),
@@ -2008,7 +2083,10 @@ mod tests {
                 let original = &data.sources[index];
                 assert_eq!(*source, *original);
                 assert_eq!(source.sha256, digest(&source.bytes));
-                assert_eq!(read_regular(&source.path).unwrap(), original.bytes);
+                assert_eq!(
+                    read_regular(&source.path).unwrap().as_slice(),
+                    original.bytes.as_ref()
+                );
                 let replacement = if source.sha256.starts_with('0') {
                     "1"
                 } else {
@@ -2018,7 +2096,10 @@ mod tests {
                 assert_eq!(source.path, original.path);
                 assert_eq!(source.bytes, original.bytes);
                 assert_ne!(source.sha256, digest(&source.bytes));
-                assert_eq!(read_regular(&source.path).unwrap(), original.bytes);
+                assert_eq!(
+                    read_regular(&source.path).unwrap().as_slice(),
+                    original.bytes.as_ref()
+                );
                 assert_eq!(
                     run_data(seed, view, data, &mut reads, false),
                     Err(SourceError::SourceChanged(spec.unit))
@@ -2061,7 +2142,7 @@ mod tests {
                     .get_mut(index)
                     .unwrap();
                 assert_eq!(*changed, data.sources[index]);
-                changed.bytes.push(b' ');
+                append_byte(changed, b' ');
                 changed.sha256 = digest(&changed.bytes);
                 assert_ne!(changed.bytes, data.sources[index].bytes);
                 assert_eq!(
@@ -2115,7 +2196,7 @@ mod tests {
                     .get_mut(index)
                     .unwrap();
                 assert_eq!(*changed, data.sources[index]);
-                changed.bytes.push(b' ');
+                append_byte(changed, b' ');
                 changed.sha256 = digest(&changed.bytes);
                 assert_eq!(
                     run_data(seed, view, &data, &mut drift, true),

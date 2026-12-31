@@ -18,6 +18,8 @@ validation_required=(
   schema_validation::handoff::tests::seed_and_options_drift_cannot_reuse_body_authority
   schema_validation::handoff::tests::unrelated_nonempty_syntax_cannot_replace_pristine_body
   schema_validation::handoff::source::tests::actual_sources_are_consumed_inside_the_bound_window
+  schema_validation::handoff::source::tests::replay_reuses_immutable_source_storage_without_caching_observations
+  schema_validation::handoff::source::tests::source_data_copy_on_write_detaches_only_the_changed_file
   schema_validation::type_support::tests::normalized_parent_binding_refuses_each_semantic_drift
   schema_validation::type_support::manifest::tests::model_manifest_requires_exact_paths_kind_and_checked_source_digests
   schema_validation::type_support::graph::tests::own_type_closure_retains_wrappers_payloads_and_nominal_identity
@@ -204,7 +206,9 @@ verify_owner() {
   else
     frames=0
     required="$RUNNER_TEMP/schema-validation-required.names"
-    output_args+=(--show-output)
+    if [[ "${AUCTIONEER__TEST__SCHEMA_DIAGNOSTICS:-}" == true ]]; then
+      output_args+=(--show-output)
+    fi
   fi
   env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test "${cargo_args[@]}" "$owner::" -- --test-threads=1 "${output_args[@]}" 2>&1 | tee "$log" || result=$?
   record_status "$label-test" "$result"
