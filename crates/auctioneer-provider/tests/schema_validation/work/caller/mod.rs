@@ -11712,10 +11712,19 @@ pub(super) mod tests {
                 1,
                 "one original module execution guard: {label}"
             );
-            assert_eq!(tokens(&block.stmts.remove(3)), tokens(&original), "{label}");
+            let guard_index = block
+                .stmts
+                .iter()
+                .position(|statement| tokens(statement) == tokens(&original))
+                .expect("the unique module execution guard must exist");
+            assert_eq!(
+                tokens(&block.stmts.remove(guard_index)),
+                tokens(&original),
+                "{label}"
+            );
             if let Some(candidate) = replacement {
                 assert_ne!(tokens(&candidate), tokens(&original), "{label}");
-                block.stmts.insert(3, candidate);
+                block.stmts.insert(guard_index, candidate);
             }
             replace_function_body(&mut file, "prepare_state", &block);
             row.bytes = file.to_token_stream().to_string().into_bytes();
