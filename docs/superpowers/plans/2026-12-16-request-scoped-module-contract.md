@@ -49,8 +49,9 @@ positives. Do not add a duplicate enforcement call that masks deletion of the
 original storage join.
 
 The finite ledger's third-party review depends on `url`, `http`, `bytes`,
-`idna`, `percent-encoding` and `ipnetwork` identities, not every unrelated
-package in Cargo.lock. Verify each reviewed version/checksum/source, refuse
+`idna`, `percent-encoding`, `ipnetwork`, `futures-executor`, `hashbrown`, `lru`
+and `serde_json` identities, not every unrelated package in Cargo.lock.
+Verify each reviewed version/checksum/source, refuse
 missing/duplicate/drifted entries with that package's name, and retain the full
 actual lock as build identity. Historical whole-lock captures remain unchanged.
 Atomic finalization additionally retains each ready call's original reservation

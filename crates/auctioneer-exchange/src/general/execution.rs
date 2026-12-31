@@ -1326,7 +1326,10 @@ fn borrowed_strings<'a>(
     };
     let mut strings = slots(values.len())?;
     for value in values {
-        strings.push(value.as_str().ok_or(GeneralError::InvalidAction)?);
+        strings.push(match value {
+            Value::Null => "",
+            value => value.as_str().ok_or(GeneralError::InvalidAction)?,
+        });
     }
     Ok(Some(strings))
 }
@@ -1349,10 +1352,19 @@ pub(crate) fn candidate_metadata_supported(bid: &TypedBid) -> bool {
         Some(value) => value.as_i64().is_some(),
     };
     ["adomain", "cat"].iter().all(|key| {
-        candidate_array(fields, key)
-            .is_ok_and(|field| field.is_none_or(|values| values.iter().all(Value::is_string)))
+        candidate_array(fields, key).is_ok_and(|field| {
+            field.is_none_or(|values| {
+                values
+                    .iter()
+                    .all(|value| value.is_null() || value.is_string())
+            })
+        })
     }) && candidate_array(fields, "attr").is_ok_and(|field| {
-        field.is_none_or(|values| values.iter().all(|value| value.as_i64().is_some()))
+        field.is_none_or(|values| {
+            values
+                .iter()
+                .all(|value| value.is_null() || value.as_i64().is_some())
+        })
     }) && taxonomy_supported
 }
 
@@ -1396,7 +1408,10 @@ fn candidate_backing<'bid>(
             .map(|values| -> Result<Vec<i64>, GeneralError> {
                 let mut codes = slots(values.len())?;
                 for value in values {
-                    codes.push(value.as_i64().ok_or(GeneralError::InvalidAction)?);
+                    codes.push(match value {
+                        Value::Null => 0,
+                        value => value.as_i64().ok_or(GeneralError::InvalidAction)?,
+                    });
                 }
                 Ok(codes)
             })

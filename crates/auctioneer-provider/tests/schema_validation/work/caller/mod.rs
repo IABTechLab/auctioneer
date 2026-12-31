@@ -3554,32 +3554,41 @@ fn module_validation_recipe() -> syn::Block {
         let Some(policy) = settings.modules.as_deref() else { return Ok(false); };
         let active = !policy.enrichment.is_empty() || !policy.analytics.is_empty()
             || policy.general.entries().iter().any(|(_, names)| !names.is_empty());
-        let unavailable = || AuctionFailureReason::Unavailable("module execution is unavailable");
+        let unavailable = |diagnostic: &'static str| {
+            log::warn!(target: "auctioneer::modules", "{diagnostic}");
+            AuctionFailureReason::Unavailable("module execution is unavailable")
+        };
         let resources = if active {
-            Some(services.resources.module_resources().ok_or_else(|| {
-                log::warn!(target: "auctioneer::modules", "module_qualification_unavailable");
-                unavailable()
-            })?)
+            Some(services.resources.module_resources()
+                .ok_or_else(|| unavailable("module_qualification_unavailable"))?)
         } else { None };
         if let Some(checked_resource) = resources {
-            let demand = ModuleDemand::measure(policy).map_err(|_error| unavailable())?;
-            checked_resource.admit_demand(&demand).map_err(|_error| unavailable())?;
+            let demand = ModuleDemand::measure(policy).map_err(|_error| unavailable("module_demand_invalid"))?;
+            checked_resource.admit_demand(&demand).map_err(|_error| unavailable("module_demand_exceeded"))?;
         }
-        policy.validate().map_err(|_error| unavailable())?;
-        module_settings::validate_config(policy).map_err(|_error| unavailable())?;
+        policy.validate().map_err(|_error| unavailable("module_policy_invalid"))?;
+        module_settings::validate_config(policy).map_err(|_error| unavailable("module_settings_invalid"))?;
+        if !u64::try_from(host.resource_limits.max_tmax_ms)
+            .is_ok_and(|maximum| policy.request_window_fits(maximum))
+        { return Err(unavailable("module_timing_infeasible")); }
         if (!policy.enrichment.is_empty() || !policy.analytics.is_empty())
             && services.fanout.module_transport().is_none()
-        { return Err(unavailable()); }
-        if !policy.analytics.is_empty()
-            && (services.analytics_host.is_none()
-                || resources.and_then(QualifiedModuleResources::analytics_peak_bytes).is_none())
-        { return Err(unavailable()); }
+        { return Err(unavailable("module_transport_unavailable")); }
+        if !policy.analytics.is_empty() {
+            if services.analytics_host.is_none() {
+                return Err(unavailable("module_analytics_host_unavailable"));
+            }
+            if resources.and_then(QualifiedModuleResources::analytics_peak_bytes).is_none() {
+                return Err(unavailable("module_analytics_funding_unavailable"));
+            }
+        }
         if let Some(analytics_host) = services.analytics_host
             .filter(|_| !policy.analytics.is_empty())
         {
-            let transport = services.fanout.module_transport().ok_or_else(unavailable)?;
+            let transport = services.fanout.module_transport()
+                .ok_or_else(|| unavailable("module_transport_unavailable"))?;
             if !analytics_host.matches_request_owner(transport, services.clock) {
-                return Err(unavailable());
+                return Err(unavailable("module_analytics_owner_mismatch"));
             }
         }
         Ok(active)
@@ -4223,6 +4232,7 @@ fn dispatch_fence_recipe(block: &syn::Block) -> Result<(), Refusal> {
 fn dispatch_pair_recipe() -> syn::Block {
     syn::parse_quote! {{
         if enriched_construction.check_dispatch(ctx.clock.now_monotonic()).is_err() {
+            debug.discard_unsent(&mut bundles);
             drop(calls);
             drop(slots);
             let response = short_circuit_tmax_expired(
@@ -13210,7 +13220,7 @@ pub(super) mod tests {
                 syn::parse_quote!(
                     checked_resource
                         .admit_demand(&demand)
-                        .map_err(|_error| unavailable())?
+                        .map_err(|_error| unavailable("module_demand_exceeded"))?
                 ),
                 syn::parse_quote!(checked_resource.admit_demand(&demand).unwrap_or(())),
             ),
@@ -13231,6 +13241,54 @@ pub(super) mod tests {
         assert_module_projection_refusals(&file, &modules);
         assert_initial_plan_binding_refusal(&preparation, &block, &projection, &modules);
         assert_checked_plan_boundaries(&rows);
+    }
+
+    #[test]
+    fn module_timing_admission_binds_effective_maximum_and_fixed_diagnostic() {
+        let rows = sources();
+        let source = rows
+            .iter()
+            .find(|row| row.unit == CallerUnit::CorePrepare)
+            .unwrap();
+        let file = syntax(&source.bytes);
+        let preparation = function(&file, "prepare_state");
+        let projection = function(&file, "prepare_modules");
+        let modules = syntax(MODULE_RUN_SOURCE);
+        assert_eq!(
+            super::qualified_module_admission_gate(
+                &preparation,
+                &function(&file, "validate_modules"),
+                &projection,
+                &modules,
+            ),
+            Ok(())
+        );
+        for (original, replacement) in [
+            (
+                syn::parse_quote!(u64::try_from(host.resource_limits.max_tmax_ms)),
+                syn::parse_quote!(u64::try_from(1_u64)),
+            ),
+            (
+                syn::parse_quote!(policy.request_window_fits(maximum)),
+                syn::parse_quote!(true),
+            ),
+            (
+                syn::parse_quote!(unavailable("module_timing_infeasible")),
+                syn::parse_quote!(unavailable("module_policy_invalid")),
+            ),
+        ] {
+            let changed =
+                module_expression_control(&file, "validate_modules", original, replacement);
+            assert_eq!(
+                super::qualified_module_admission_gate(
+                    &preparation,
+                    &function(&changed, "validate_modules"),
+                    &projection,
+                    &modules,
+                ),
+                Err(Refusal::SourceShape(CallerUnit::CorePrepare))
+            );
+        }
     }
 
     fn assert_checked_plan_boundaries(rows: &[CallerSource]) {
@@ -13765,6 +13823,22 @@ pub(super) mod tests {
         );
         assert_eq!(
             super::enriched_tmax_gate(&function(&internal_failure, "run_auction"), modules, timing),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+        let retained_unsent_debug = module_expression_control(
+            run,
+            "run_auction",
+            syn::parse_quote!(debug.discard_unsent(&mut bundles)),
+            syn::parse_quote!(()),
+        );
+        assert_eq!(
+            super::enriched_tmax_gate(
+                &function(&retained_unsent_debug, "run_auction"),
+                modules,
+                timing
+            ),
             Err(Refusal::Context(ContextRefusal::SourceShape(
                 SourceRole::ExchangeRun
             )))

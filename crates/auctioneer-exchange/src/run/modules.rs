@@ -1264,8 +1264,6 @@ fn discard_unsupported_metadata(
                     code: 10999,
                     message: message.into(),
                 });
-            } else {
-                log::warn!(target: "auctioneer::modules", "general_response_diagnostic_omitted");
             }
         }
     }
