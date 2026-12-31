@@ -130,9 +130,9 @@ fi
 printf 'schema residency dispatch controls: %s passed\n' "$dispatch_checked"
 
 # Exercise the real compiler-lane wrapper with deterministic command results.
-# A failed owner must not suppress the other owners or become a successful lane.
+# A failed owner must not suppress either lane's other owners or become green.
 compiler_checked=0
-for mode in none source source-summary controls controls-summary lint; do
+for mode in none source source-summary controls controls-summary factory factory-summary registry registry-summary lint; do
   temp="$scratch/compiler-$mode"
   mkdir "$temp"
   actual=0
@@ -145,9 +145,14 @@ for mode in none source source-summary controls controls-summary lint; do
         ' clippy '*) role=lint ;;
         *' --test schema_source_conformance '*) role=source; filtered=6 ;;
         *' --test schema_build_controls '*) role=controls ;;
+        *' --test factory_binding_build '*) role=factory ;;
+        *' --test registry_build '*) role=registry ;;
         *) return 99 ;;
       esac
       printf '%s\n' "$role" >> "$RUNNER_TEMP/invocations"
+      if [[ "$role" == lint ]]; then
+        printf '%s\n' "$@" > "$RUNNER_TEMP/lint-arguments"
+      fi
       if [[ "$role" != lint ]]; then
         printf 'running 1 test\n'
         if [[ "$AUCTIONEER__TEST__COMPILER_FAILURE" == "$role-summary" ]]; then
@@ -162,12 +167,27 @@ for mode in none source source-summary controls controls-summary lint; do
       return 0
     }
     export -f cargo
-    bash "$script_dir/verify-schema-compiler-conformance.sh" schema
+    schema_status=0
+    discovery_status=0
+    bash "$script_dir/verify-schema-compiler-conformance.sh" schema || schema_status=$?
+    bash "$script_dir/verify-schema-compiler-conformance.sh" discovery || discovery_status=$?
+    if [[ "$schema_status" != 0 || "$discovery_status" != 0 ]]; then exit 1; fi
   ) > "$temp/output.log" 2>&1 || actual=$?
-  if [[ "$(cat "$temp/invocations")" != $'source\ncontrols\nlint' ]]; then
+  if [[ "$(cat "$temp/invocations")" != $'source\ncontrols\nfactory\nregistry\nlint' ]]; then
     printf 'compiler continuation did not execute every owner: %s\n' "$mode" >&2
     exit 1
   fi
+  sed -n '/^--test$/{n;p;}' "$temp/lint-arguments" > "$temp/lint-targets"
+  if [[ "$(cat "$temp/lint-targets")" != $'schema_build_controls\nschema_source_conformance\nfactory_binding_build\nregistry_build' ]]; then
+    printf 'compiler lint did not retain every explicit target: %s\n' "$mode" >&2
+    exit 1
+  fi
+  for label in schema-source schema-source-summary schema-controls schema-controls-summary factory factory-summary registry registry-summary conformance-clippy; do
+    test "$(grep -Ec "^$label exit: [0-9]+$" "$temp/output.log")" -eq 1 || {
+      printf 'compiler result was not recorded: %s/%s\n' "$mode" "$label" >&2
+      exit 1
+    }
+  done
   if [[ "$mode" == none ]]; then
     test "$actual" -eq 0 || { printf 'passing compiler lane refused\n' >&2; exit 1; }
   else

@@ -85,13 +85,17 @@ if [[ "$lane" == all || "$lane" == discovery ]]; then
 fi
 
 if [[ "$lane" == all || "$lane" == discovery ]]; then
+  factory_status=0
   cargo test --locked -p auctioneer-provider --test factory_binding_build -- \
-    --test-threads=1 2>&1 | tee "$RUNNER_TEMP/factory-binding-build.log"
-  check_complete "$RUNNER_TEMP/factory-binding-build.log" 0
+    --test-threads=1 2>&1 | tee "$RUNNER_TEMP/factory-binding-build.log" || factory_status=$?
+  record_status factory "$factory_status"
+  run_check factory-summary check_complete "$RUNNER_TEMP/factory-binding-build.log" 0
 
+  registry_status=0
   cargo test --locked -p auctioneer-provider --test registry_build -- \
-    --test-threads=1 2>&1 | tee "$RUNNER_TEMP/registry-build.log"
-  check_complete "$RUNNER_TEMP/registry-build.log" 0
+    --test-threads=1 2>&1 | tee "$RUNNER_TEMP/registry-build.log" || registry_status=$?
+  record_status registry "$registry_status"
+  run_check registry-summary check_complete "$RUNNER_TEMP/registry-build.log" 0
 fi
 
 # `test = false` also removes these targets from broad Clippy selection.
