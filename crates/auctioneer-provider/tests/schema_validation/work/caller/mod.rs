@@ -3898,7 +3898,7 @@ fn initial_admission_recipe() -> syn::ItemFn {
                     && input.selection().general.is_none_or(|general| {
                         [GeneralStage::ProcessedAuctionRequest, GeneralStage::BidderRequest,
                          GeneralStage::RawBidderResponse, GeneralStage::AllProcessedBidResponses,
-                         GeneralStage::AuctionResponse].iter().all(|stage| general.for_stage(*stage).is_empty())
+                         GeneralStage::AuctionResponse,].iter().all(|stage| general.for_stage(*stage).is_empty())
                     }))
                     || (!input.selection().enrichment.is_empty()
                         && (ctx.fanout.module_transport().is_none() || input.request_timing().is_none()))
