@@ -90,7 +90,11 @@ impl<'scope, 'scratch> Selection<'scope, 'scratch> {
         if keep.len() != scope.len() {
             return Err(GeneralError::CapacityUnavailable);
         }
-        if scope.windows(2).any(|pair| pair[0] >= pair[1]) {
+        if scope
+            .iter()
+            .zip(scope.iter().skip(1))
+            .any(|(earlier, later)| earlier >= later)
+        {
             return Err(GeneralError::InvalidAction);
         }
         keep.fill(true);

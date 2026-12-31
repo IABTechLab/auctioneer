@@ -1366,13 +1366,15 @@ fn candidate_backing<'bid>(
         // Raw/aggregate candidates retain collection order, including receiver
         // runs. Winners instead arrive in bounded impression order.
         let invalid_identity = if ordered {
-            index.checked_sub(1).is_some_and(|previous| {
-                let earlier = &bids[previous];
-                earlier.original_index >= scoped.original_index
-                    || earlier.receiver.original_index > scoped.receiver.original_index
-                    || (earlier.receiver.original_index == scoped.receiver.original_index
-                        && !same_receiver(&earlier.receiver, &scoped.receiver))
-            })
+            match index.checked_sub(1) {
+                None => false,
+                Some(previous) => bids.get(previous).is_none_or(|earlier| {
+                    earlier.original_index >= scoped.original_index
+                        || earlier.receiver.original_index > scoped.receiver.original_index
+                        || (earlier.receiver.original_index == scoped.receiver.original_index
+                            && !same_receiver(&earlier.receiver, &scoped.receiver))
+                }),
+            }
         } else {
             bids.iter().take(index).any(|earlier| {
                 earlier.original_index == scoped.original_index
