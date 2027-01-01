@@ -584,7 +584,7 @@ mod tests {
                     cutoff
                 };
                 Poll::Ready(vec![BidderCallResult {
-                    transport_reach: crate::fanout::TransportReach::Reached,
+                    transport_reach: crate::TransportReach::Reached,
                     result: Err(FanoutError::Timeout(TimeoutCause::AuctionDeadline)),
                     elapsed: Duration::ZERO,
                 }])
@@ -622,7 +622,7 @@ mod tests {
 
     fn response(document: &Value) -> BidderCallResult {
         BidderCallResult {
-            transport_reach: crate::fanout::TransportReach::Reached,
+            transport_reach: crate::TransportReach::Reached,
             result: Ok(BidderHttpResponse::new(
                 200,
                 Vec::new(),
@@ -651,7 +651,7 @@ mod tests {
             match reply {
                 Reply::Documents(documents) => Ok(documents.iter().map(response).collect()),
                 Reply::CallFailure => Ok(vec![BidderCallResult {
-                    transport_reach: crate::fanout::TransportReach::Reached,
+                    transport_reach: crate::TransportReach::Reached,
                     result: Err(FanoutError::BadServerResponse),
                     elapsed: Duration::ZERO,
                 }]),
@@ -1496,7 +1496,7 @@ mod tests {
             let mut root = request();
             let before = to_value(&root).unwrap();
             let mut outcome = EnrichmentOutcome::default();
-            let denied = HostRestrictions {
+            let denied_host = HostRestrictions {
                 allow_fetch: false,
                 ..allowed()
             };
@@ -1504,7 +1504,7 @@ mod tests {
                 &mut root,
                 &input,
                 &FORBIDDEN,
-                denied,
+                denied_host,
                 &mut fence,
                 &mut outcome.invoked,
             ))
@@ -1531,10 +1531,10 @@ mod tests {
             .err()
             .expect("the fence must stop the later owner before construction");
             assert!(!super::record_stop(&mut outcome, NORMAL.key, second));
-            let denied = warning(FORBIDDEN.key, EnrichmentWarningKind::HostExecutionDenied);
+            let denial = warning(FORBIDDEN.key, EnrichmentWarningKind::HostExecutionDenied);
             if expire_original {
                 assert_eq!(outcome.failure, Some(EnrichmentExecutionError::Expired));
-                assert_eq!(outcome.warnings, [denied]);
+                assert_eq!(outcome.warnings, [denial]);
             } else {
                 assert_eq!(
                     outcome.failure,
@@ -1543,7 +1543,7 @@ mod tests {
                 assert_eq!(
                     outcome.warnings,
                     [
-                        denied,
+                        denial,
                         warning(NORMAL.key, EnrichmentWarningKind::StageWindowUnavailable)
                     ]
                 );

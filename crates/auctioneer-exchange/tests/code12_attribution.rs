@@ -67,7 +67,7 @@ mod tests {
             Ok(calls
                 .iter()
                 .map(|_call| BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Err(FanoutError::Timeout(TimeoutCause::AuctionDeadline)),
                     elapsed: Duration::from_millis(1),
                 })

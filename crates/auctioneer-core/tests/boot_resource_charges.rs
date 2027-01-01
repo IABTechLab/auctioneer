@@ -83,7 +83,7 @@ mod tests {
                 .map(|call| {
                     captured.push(serde_json::from_slice(call.request.body()).unwrap());
                     auctioneer_exchange::BidderCallResult {
-                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                        transport_reach: auctioneer_exchange::TransportReach::Reached,
                         result: Ok(auctioneer_provider::BidderHttpResponse::new(
                             204,
                             vec![],

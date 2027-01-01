@@ -14,6 +14,8 @@ use crate::context::RequestConstructionLimits;
 use crate::fanout::AuctionDeadline;
 use crate::module_timing::{ModuleTimingError, request_stage_cutoff};
 use crate::scrub::decision::Disclosure;
+#[cfg(any(test, feature = "test-support"))]
+use crate::test_support::general_faults;
 use auctioneer_config_data::modules::{GeneralStage, ModuleRequestTiming};
 use auctioneer_config_data::types::IpKeepBits;
 use auctioneer_openrtb::types::bid_request::BidRequest;
@@ -242,10 +244,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         self.pending_processed = None;
         self.request_fence()?;
         #[cfg(any(test, feature = "test-support"))]
-        if crate::test_support::general_faults::should_refuse(
-            GeneralStage::ProcessedAuctionRequest,
-            None,
-        ) {
+        if general_faults::should_refuse(GeneralStage::ProcessedAuctionRequest, None) {
             return Err(GeneralExecutionError::CapacityUnavailable);
         }
         self.check_request(request)?;
@@ -325,10 +324,8 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         self.pending_receiver = None;
         self.request_fence()?;
         #[cfg(any(test, feature = "test-support"))]
-        if crate::test_support::general_faults::should_refuse(
-            GeneralStage::BidderRequest,
-            Some(receiver.original_index),
-        ) {
+        if general_faults::should_refuse(GeneralStage::BidderRequest, Some(receiver.original_index))
+        {
             return Err(GeneralExecutionError::CapacityUnavailable);
         }
         self.check_context()?;
@@ -452,7 +449,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         selected: &[ScopedBid<'_>],
     ) -> Result<FinalOutcome, GeneralExecutionError> {
         #[cfg(any(test, feature = "test-support"))]
-        if crate::test_support::general_faults::should_refuse(GeneralStage::AuctionResponse, None) {
+        if general_faults::should_refuse(GeneralStage::AuctionResponse, None) {
             return Err(GeneralExecutionError::CapacityUnavailable);
         }
         self.check_context()?;
@@ -863,10 +860,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         bids: &[ScopedBid<'_>],
     ) -> Result<SelectionOutcome, GeneralExecutionError> {
         #[cfg(any(test, feature = "test-support"))]
-        if crate::test_support::general_faults::should_refuse(
-            stage,
-            receiver.map(|header| header.original_index),
-        ) {
+        if general_faults::should_refuse(stage, receiver.map(|header| header.original_index)) {
             return Err(GeneralExecutionError::CapacityUnavailable);
         }
         self.check_context()?;
@@ -1733,14 +1727,14 @@ fn retained_processed(
     owner: &'static GeneralRegistration,
     request: &BidRequest,
     entries: &[RequestedEntryFacts<'_>],
-    keep: &[bool],
+    membership: &[bool],
 ) -> Result<Vec<RetainedBlocking>, GeneralError> {
-    if entries.len() != keep.len() {
+    if entries.len() != membership.len() {
         return Err(GeneralError::InvalidAction);
     }
     let mut receiver_count = 0_usize;
     let mut previous = None;
-    for (entry, kept) in entries.iter().zip(keep) {
+    for (entry, kept) in entries.iter().zip(membership) {
         if *kept && previous != Some(entry.receiver.original_index) {
             receiver_count = receiver_count
                 .checked_add(1)
@@ -1755,7 +1749,7 @@ fn retained_processed(
     let root = OwnedRoot::capture(request)?;
     let mut retained = slots(receiver_count)?;
     let mut remaining = entries;
-    let mut remaining_keep = keep;
+    let mut remaining_keep = membership;
     while let Some(entry) = remaining.first() {
         let receiver_index = entry.receiver.original_index;
         let count = remaining
@@ -2978,13 +2972,13 @@ mod tests {
             .other
             .insert("cattax".into(), json!("fake_wrong_type"));
         let memberships = entries();
-        let retained = retained_processed(&OWNERS[1], &input, &memberships, &[true, true]).unwrap();
-        assert_eq!(retained.len(), 2);
-        assert!(Arc::ptr_eq(&retained[0].root, &retained[1].root));
-        assert_eq!(Arc::strong_count(&retained[0].root), 2);
-        assert_eq!(retained[0].root.taxonomy, Err(MalformedBlockingField));
-        let old_root = Arc::downgrade(&retained[0].root);
-        drop(retained);
+        let shared = retained_processed(&OWNERS[1], &input, &memberships, &[true, true]).unwrap();
+        assert_eq!(shared.len(), 2);
+        assert!(Arc::ptr_eq(&shared[0].root, &shared[1].root));
+        assert_eq!(Arc::strong_count(&shared[0].root), 2);
+        assert_eq!(shared[0].root.taxonomy, Err(MalformedBlockingField));
+        let old_root = Arc::downgrade(&shared[0].root);
+        drop(shared);
         assert!(old_root.upgrade().is_none());
         let retained =
             retained_processed(&OWNERS[1], &input, &memberships, &[false, true]).unwrap();
@@ -3155,7 +3149,7 @@ mod tests {
         input
             .other
             .insert("cattax".into(), json!("fake_wrong_type"));
-        let outcome = execution
+        let processed_outcome = execution
             .processed(
                 &mut input,
                 &entries(),
@@ -3163,8 +3157,8 @@ mod tests {
                 &Host::default(),
             )
             .unwrap();
-        assert_eq!(outcome.keep, [true, true]);
-        assert!(outcome.warnings.is_empty());
+        assert_eq!(processed_outcome.keep, [true, true]);
+        assert!(processed_outcome.warnings.is_empty());
         assert_eq!(execution.blocking.len(), 2);
         assert!(Arc::ptr_eq(
             &execution.blocking[0].root,
@@ -3174,11 +3168,11 @@ mod tests {
         let mut first = input;
         for _ in 0..2 {
             let previous = Arc::downgrade(&execution.blocking[0].root);
-            let outcome = execution
+            let receiver_outcome = execution
                 .receiver(&mut first, &receiver(), &[0], disclosure(GeoMode::Pass))
                 .unwrap();
-            assert_eq!(outcome.decision, ReceiverDecision::Continue);
-            assert!(outcome.warnings.is_empty());
+            assert_eq!(receiver_outcome.decision, ReceiverDecision::Continue);
+            assert!(receiver_outcome.warnings.is_empty());
             assert_eq!(execution.blocking.len(), 2);
             assert!(!Arc::ptr_eq(
                 &execution.blocking[0].root,
@@ -3210,15 +3204,15 @@ mod tests {
             (receiver(), scoped(7, &bids[0])),
             (second.receiver, second_receiver_bid(11, &bids[1])),
         ] {
-            let outcome = execution.raw(&recipient, &[candidate]).unwrap();
-            assert_eq!(outcome.keep, [true]);
-            assert!(outcome.warnings.is_empty());
+            let raw_outcome = execution.raw(&recipient, &[candidate]).unwrap();
+            assert_eq!(raw_outcome.keep, [true]);
+            assert!(raw_outcome.warnings.is_empty());
         }
-        let outcome = execution
+        let aggregate_outcome = execution
             .aggregate(&[scoped(7, &bids[0]), second_receiver_bid(11, &bids[1])])
             .unwrap();
-        assert_eq!(outcome.keep, [true, true]);
-        assert!(outcome.warnings.is_empty());
+        assert_eq!(aggregate_outcome.keep, [true, true]);
+        assert!(aggregate_outcome.warnings.is_empty());
         assert_eq!(raw_calls.load(Ordering::Relaxed), 2);
         assert_eq!(aggregate_calls.load(Ordering::Relaxed), 1);
         drop(execution);

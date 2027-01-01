@@ -97,7 +97,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, _c)| BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(self.bodies.get(i).map_or_else(
                         || BidderHttpResponse::new(204, vec![], vec![]),
                         |body| BidderHttpResponse::new(200, vec![], body.clone()),
@@ -143,7 +143,7 @@ mod tests {
             Ok(calls
                 .into_iter()
                 .map(|_| BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::new(204, vec![], vec![])),
                     elapsed: Duration::from_millis(1),
                 })

@@ -60,7 +60,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, _)| BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     // Position `i`, else the first canned body, else an
                     // empty 204 — the same fallback chain as before,
                     // expressed over the bytes.

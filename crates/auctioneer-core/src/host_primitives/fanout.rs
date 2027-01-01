@@ -9,6 +9,7 @@
 //! 4. `max_decoded_bytes` enforced post-buffer (not streaming).
 
 use async_trait::async_trait;
+use auctioneer_exchange::fanout::TransportReach;
 use auctioneer_exchange::{
     AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutError, FanoutInternalError,
     OversizeOrigin,
@@ -61,7 +62,7 @@ impl<C: Clock + ?Sized + Send + Sync, P: ProxyClientApi> DevFanout<'_, C, P> {
         BidderCallResult {
             result,
             elapsed,
-            transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+            transport_reach: TransportReach::Reached,
         }
     }
 }

@@ -2975,6 +2975,7 @@ fn module_execution_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
             ),
             ("root_blocks", "super::root::root_blocks"),
             ("RootBacking", "super::root::RootBacking"),
+            ("general_faults", "crate::test_support::general_faults"),
             ("impression_facts", "super::impression::impression_facts"),
             ("build_data", "super::view::build_data"),
             (
@@ -14164,8 +14165,8 @@ pub(super) mod tests {
             (
                 3,
                 "root_usage",
-                syn::parse_quote!(bytes.checked_add(2)),
-                syn::parse_quote!(Some(bytes)),
+                syn::parse_quote!(sum.checked_add(2)),
+                syn::parse_quote!(Some(sum)),
             ),
             (
                 3,

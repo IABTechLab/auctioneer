@@ -201,7 +201,7 @@ mod tests {
                             vec![("Sec-GPC", "1")],
                         );
                         BidderCallResult {
-                            transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                            transport_reach: auctioneer_exchange::TransportReach::Reached,
                             result: Err(FanoutError::BadServerResponse),
                             elapsed: Duration::ZERO,
                         }
@@ -306,7 +306,7 @@ mod tests {
             Ok(calls
                 .iter()
                 .map(|_| BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::new(200, vec![], self.body.clone())),
                     elapsed: Duration::from_millis(10),
                 })
@@ -646,7 +646,7 @@ mod tests {
                     Ok(calls
                         .iter()
                         .map(|_| BidderCallResult {
-                            transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                            transport_reach: auctioneer_exchange::TransportReach::Reached,
                             result: Err(FanoutError::Timeout(TimeoutCause::Bidder)),
                             elapsed: Duration::from_millis(10),
                         })

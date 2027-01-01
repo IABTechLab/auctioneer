@@ -84,7 +84,7 @@ mod tests {
             Ok(calls
                 .iter()
                 .map(|_call| BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     // Built the way the transport builds one: NO node
                     // budget attached. Whatever budget the parse sees is
                     // the one the exchange put there, which is the whole

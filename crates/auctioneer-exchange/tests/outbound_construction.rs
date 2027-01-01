@@ -48,7 +48,7 @@ mod tests {
                 .map(|call| {
                     self.0.lock().unwrap().push(call.request.url().to_owned());
                     BidderCallResult {
-                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                        transport_reach: auctioneer_exchange::TransportReach::Reached,
                         result: Ok(BidderHttpResponse::new(204, vec![], vec![])),
                         elapsed: Duration::ZERO,
                     }

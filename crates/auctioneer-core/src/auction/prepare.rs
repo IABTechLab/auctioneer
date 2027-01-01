@@ -470,7 +470,7 @@ mod tests {
                 );
             }
             Ok(calls.into_iter().map(|_call| BidderCallResult {
-                transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                transport_reach: auctioneer_exchange::TransportReach::Reached,
                 result: Ok(BidderHttpResponse::new(200, Vec::new(), serde_json::to_vec(&json!({
                     "id": "fake_response", "cur": "USD", "seatbid": [{"seat": "fake_upstream", "bid": [{
                         "id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64,

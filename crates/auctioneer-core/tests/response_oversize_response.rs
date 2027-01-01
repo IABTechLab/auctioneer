@@ -637,7 +637,7 @@ mod tests {
                             ))
                         };
                     BidderCallResult {
-                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                        transport_reach: auctioneer_exchange::TransportReach::Reached,
                         result,
                         elapsed: Duration::from_millis(10),
                     }

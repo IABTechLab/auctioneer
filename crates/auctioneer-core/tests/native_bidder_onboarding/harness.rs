@@ -313,7 +313,7 @@ impl BidderFanout for Transport {
             );
             self.received.fetch_add(1, Ordering::SeqCst);
             results.push(BidderCallResult {
-                transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                transport_reach: auctioneer_exchange::TransportReach::Reached,
                 result: Ok(response),
                 elapsed: Duration::from_millis(1),
             });

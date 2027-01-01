@@ -9,6 +9,7 @@ use crate::enrichment::execution::{
     EnrichmentExecutionError, EnrichmentExecutionInput, EnrichmentOutcome,
     execute as execute_enrichment,
 };
+use crate::fanout::TransportReach;
 use crate::general::execution::{
     FinalOutcome, GeneralExecution, GeneralExecutionError, GeneralExecutionInput, GeneralWarning,
     GeneralWarningKind, ProcessedDecision, ReceiverOutcome, ScopedBid,
@@ -154,7 +155,7 @@ pub(super) fn record_analytics(
                 let result = results.get(index).ok_or_else(|| {
                     AuctionError::Internal("module outcome attribution unavailable".into())
                 })?;
-                if result.transport_reach != crate::fanout::TransportReach::Reached {
+                if result.transport_reach != TransportReach::Reached {
                     continue;
                 }
                 attribution

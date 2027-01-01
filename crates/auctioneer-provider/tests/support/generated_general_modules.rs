@@ -3075,7 +3075,7 @@ mod tests {
                     assert!(u64::try_from(self.body.len()).unwrap() <= call.max_transport_bytes);
                     assert!(u64::try_from(self.body.len()).unwrap() <= call.max_decoded_bytes);
                     results.push(BidderCallResult {
-                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                        transport_reach: auctioneer_exchange::TransportReach::Reached,
                         result: Ok(BidderHttpResponse::new(200, Vec::new(), self.body.clone())),
                         elapsed: Duration::ZERO,
                     });
@@ -3787,7 +3787,7 @@ mod tests {
                 };
                 assert_response_caps(&reply, &call);
                 vec![BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(reply),
                     elapsed: Duration::ZERO,
                 }]
@@ -4375,7 +4375,7 @@ mod tests {
             let mut results = Vec::with_capacity(count);
             for _index in 0..count {
                 results.push(BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::new(200, Vec::new(), serde_json::to_vec(&json!({
                         "id": "fake_module_auction", "cur": "USD", "seatbid": [{"seat": "fake_upstream", "bid": [{
                             "id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64, "adm": "fake_creative",
@@ -5005,7 +5005,7 @@ mod tests {
                             bids.push(sibling);
                         }
                         replies.push(BidderCallResult {
-                            transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                            transport_reach: auctioneer_exchange::TransportReach::Reached,
                             result: Ok(BidderHttpResponse::new(
                                 200,
                                 Vec::new(),
@@ -5251,7 +5251,7 @@ mod tests {
                 }
                 if row == OutcomeRow::LiveNoBids {
                     host.script.replace_bidder_responses(vec![BidderCallResult {
-                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                        transport_reach: auctioneer_exchange::TransportReach::Reached,
                         result: Ok(BidderHttpResponse::new(
                             200,
                             Vec::new(),
@@ -6428,7 +6428,7 @@ mod tests {
                 };
                 assert!(u64::try_from(reply.body_len()).unwrap() <= call.max_decoded_bytes);
                 vec![BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(reply),
                     elapsed: Duration::ZERO,
                 }]
@@ -6450,7 +6450,7 @@ mod tests {
                 assert_eq!(replies.counts[2], 0);
                 replies.counts[2] = 1;
                 vec![BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(replies.bidder.take().unwrap()),
                     elapsed: Duration::ZERO,
                 }]

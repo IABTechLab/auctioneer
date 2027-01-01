@@ -28,7 +28,7 @@ use crate::{
     error::AuctionError,
     fanout::{
         BidderCall, BidderCallResult, Compression, FanoutError, FanoutInternalError,
-        OversizeRequestStage, TransportError, TransportErrorKind,
+        OversizeRequestStage, TransportError, TransportErrorKind, TransportReach,
     },
     limits::{BidderCapDrop, OutboundCapDrop, apply_max_bidder_names},
     outcome::AuctionOutcome,
@@ -1797,7 +1797,7 @@ impl PreparedSlot {
             Err(error) => (
                 None,
                 Some(BidderCallResult {
-                    transport_reach: crate::fanout::TransportReach::NotReached,
+                    transport_reach: TransportReach::NotReached,
                     result: Err(match error {
                         FinalizeError::OversizeEncoded { .. } => FanoutError::OversizeRequest {
                             stage: OversizeRequestStage::Encoded,

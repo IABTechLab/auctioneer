@@ -327,15 +327,15 @@ fn root_usage(
             let (value_nodes, value_bytes) = measure_usage(value, max_nodes)?;
             nodes = nodes
                 .checked_add(1)
-                .and_then(|nodes| nodes.checked_add(value_nodes))
+                .and_then(|sum| sum.checked_add(value_nodes))
                 .ok_or(GeneralError::InvalidAction)?;
             let key_bytes =
                 serialized_json_bytes(key).map_err(|_error| GeneralError::InvalidAction)?;
             // The unchanged root id supplies a sibling: each entry pays a colon and comma.
             bytes = bytes
                 .checked_add(key_bytes)
-                .and_then(|bytes| bytes.checked_add(2))
-                .and_then(|bytes| bytes.checked_add(value_bytes))
+                .and_then(|sum| sum.checked_add(2))
+                .and_then(|sum| sum.checked_add(value_bytes))
                 .ok_or(GeneralError::InvalidAction)?;
         }
     }
@@ -435,7 +435,7 @@ fn union_strings(
     key: &str,
     values: &[&str],
 ) -> Result<(), GeneralError> {
-    let existing = string_array(fields, key)?;
+    let prior = string_array(fields, key)?;
     if values.iter().any(|value| value.is_empty()) {
         return Err(GeneralError::InvalidAction);
     }
@@ -450,14 +450,14 @@ fn union_strings(
     pending.extend((0..values.len()).map(|index| (index, true)));
     pending.sort_unstable_by_key(|(index, _)| (values.get(*index), *index));
     pending.dedup_by_key(|(index, _)| values.get(*index));
-    if let Some(existing) = existing {
-        for value in existing {
-            let value = value.as_str().ok_or(GeneralError::InvalidAction)?;
+    if let Some(existing) = prior {
+        for entry in existing {
+            let value = entry.as_str().ok_or(GeneralError::InvalidAction)?;
             if let Ok(index) =
                 pending.binary_search_by(|(index, _)| values.get(*index).copied().cmp(&Some(value)))
             {
-                let entry = pending.get_mut(index).ok_or(GeneralError::InvalidAction)?;
-                entry.1 = false;
+                let slot = pending.get_mut(index).ok_or(GeneralError::InvalidAction)?;
+                slot.1 = false;
             }
         }
     }

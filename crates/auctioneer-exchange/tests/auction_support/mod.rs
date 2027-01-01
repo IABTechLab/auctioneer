@@ -190,7 +190,7 @@ impl BidderFanout for RecordingFanout {
             })).collect();
                 recorded.push(call.request);
                 BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::new(
                         200,
                         vec![],

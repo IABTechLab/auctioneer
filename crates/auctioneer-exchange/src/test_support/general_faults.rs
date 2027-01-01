@@ -56,8 +56,8 @@ pub async fn with_failure<F: Future>(
         rule: Rule { stage, receiver },
         _local: PhantomData,
     };
-    let mut future = pin!(future);
-    poll_fn(|context| local.poll(future.as_mut(), context)).await
+    let mut pinned = pin!(future);
+    poll_fn(|context| local.poll(pinned.as_mut(), context)).await
 }
 
 pub(crate) fn should_refuse(stage: GeneralStage, receiver: Option<usize>) -> bool {

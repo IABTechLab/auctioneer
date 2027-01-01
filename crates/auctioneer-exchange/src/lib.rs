@@ -45,7 +45,7 @@ pub use error::AuctionError;
 pub use fanout::{
     AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, Compression, FanoutError,
     FanoutInternalError, OversizeOrigin, OversizeRequestStage, TimeoutCause, TmaxSource,
-    UndecodableEncoding,
+    TransportReach, UndecodableEncoding,
 };
 pub use limits::{BidderCapDrop, apply_max_bidders};
 pub use outcome::{AuctionOutcome, SelectedBid};

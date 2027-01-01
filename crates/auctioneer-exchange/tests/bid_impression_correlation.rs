@@ -102,7 +102,7 @@ mod tests {
                 .0
                 .iter()
                 .map(|body| BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::new(200, vec![], body.clone())),
                     elapsed: Duration::from_millis(1),
                 })

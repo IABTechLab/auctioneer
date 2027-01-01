@@ -146,7 +146,7 @@ mod tests {
             assert_eq!(calls.len(), 1);
             drop(calls);
             let results = vec![auctioneer_exchange::BidderCallResult {
-                transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                transport_reach: auctioneer_exchange::TransportReach::Reached,
                 result: Ok(BidderHttpResponse::new(200, vec![], self.body.clone())),
                 elapsed: Duration::ZERO,
             }];
@@ -404,7 +404,7 @@ mod tests {
             let responses = bodies
                 .iter()
                 .map(|(status, body)| BidderCallResult {
-                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::new(*status, vec![], body.clone())),
                     elapsed: Duration::ZERO,
                 })
@@ -1272,7 +1272,7 @@ mod tests {
             assert_eq!(raw.len(), 32 * 1024);
             let before = alloc_track::live();
             let results = iter::repeat_with(|| auctioneer_exchange::BidderCallResult {
-                transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                transport_reach: auctioneer_exchange::TransportReach::Reached,
                 result: Ok(BidderHttpResponse::new(200, vec![], raw.clone())),
                 elapsed: Duration::ZERO,
             })

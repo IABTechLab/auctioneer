@@ -297,7 +297,7 @@ mod tests {
                     assert!(seen.insert(imp), "one call per role impression");
                     if imp == ONTIME_IMP {
                         return BidderCallResult {
-                            transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                            transport_reach: auctioneer_exchange::TransportReach::Reached,
                             result: Ok(BidderHttpResponse::new(
                                 200,
                                 vec![],
@@ -318,7 +318,7 @@ mod tests {
                         _ => panic!("unexpected role impression {imp}"),
                     };
                     BidderCallResult {
-                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                        transport_reach: auctioneer_exchange::TransportReach::Reached,
                         result: Err(FanoutError::Timeout(cause)),
                         elapsed: AUCTION_BUDGET,
                     }
