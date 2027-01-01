@@ -21,7 +21,7 @@ const fn layout<T>(name: &'static str) -> LayoutRow {
 /// Lifetime substitutions select types; no owner, instance or value is constructed.
 #[cfg(any(test, feature = "test-support"))]
 #[must_use]
-pub const fn general_layouts() -> [(&'static str, usize, usize); 33] {
+pub const fn general_layouts() -> [(&'static str, usize, usize); 34] {
     let [
         driver,
         input,
@@ -40,6 +40,7 @@ pub const fn general_layouts() -> [(&'static str, usize, usize); 33] {
         owned_impression,
         retained,
         blocking_backing,
+        root_references,
         disclosure,
     ] = execution::layouts();
     let [instance, instances] = instances::layouts();
@@ -73,6 +74,7 @@ pub const fn general_layouts() -> [(&'static str, usize, usize); 33] {
         owned_impression,
         retained,
         blocking_backing,
+        root_references,
         disclosure,
         instance,
         instances,

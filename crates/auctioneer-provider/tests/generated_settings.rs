@@ -510,7 +510,7 @@ mod tests {
                 "resource_contract": "fake_general_contract", "stages": stages,
                 "settings": {"fields": {
                     "threshold": "optional_i64", "label": "optional_string",
-                    "tokens": "optional_string_list", "credential": "optional_secret_reference",
+                    "tokens": "optional_string_list", "extra_note": "optional_string",
                     "forbid_factory": "optional_bool",
                     "processed_action": "optional_string", "processed_when": "optional_string",
                     "processed_index": "optional_i64",

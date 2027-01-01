@@ -292,7 +292,9 @@ Enrichment runs within the original funded auction lifetime. Analytics starts
 only after response completion under an explicitly funded, bounded host-owned
 post-response lifetime, carrying the same resolved recipient decision. Missing
 mandatory post-response capability refuses analytics activation on that host;
-it does not block otherwise eligible bidders. Later OpenRTB event requests
+an auction selecting analytics then refuses at admission with HTTP 500 before
+any module or bidder runs. Auctions without analytics remain unaffected.
+Later OpenRTB event requests
 retain their separate host-owned lifetimes.
 
 [#43](https://github.com/IABTechLab/auctioneer/issues/43) owns the contract,
@@ -3417,7 +3419,7 @@ new physical/storage bound. Live admission remains refused.
 
 In the existing exchange library target, add exactly these five inline cases:
 `root_facts_preserve_absence_empty_order_and_canonical_payload_borrows`,
-`root_facts_refuse_each_malformed_string_field_with_same_field_positives`,
+`root_facts_mark_each_malformed_string_field_with_same_field_positives`,
 `root_facts_validate_taxonomy_without_inventing_an_absent_value`,
 `root_facts_require_each_independent_backing_capacity_without_growing_buffers`
 and `root_facts_clear_stale_slots_on_refusal_and_reuse_the_same_backing`.

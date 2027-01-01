@@ -380,12 +380,12 @@ mod tests {
             [false, false, true, false]
         );
         assert_eq!(SCOPE, [1, 2, 11, 14]);
-        let mut scratch = [false; 4];
-        let mut selection = Selection::new(&SCOPE, &mut scratch).unwrap();
-        selection.restrict(&[1, 11]).unwrap();
-        selection.restrict(&[11, 14]).unwrap();
+        let mut narrowed_scratch = [false; 4];
+        let mut narrowed_selection = Selection::new(&SCOPE, &mut narrowed_scratch).unwrap();
+        narrowed_selection.restrict(&[1, 11]).unwrap();
+        narrowed_selection.restrict(&[11, 14]).unwrap();
         assert_eq!(
-            selection.finish(Ok(())).unwrap(),
+            narrowed_selection.finish(Ok(())).unwrap(),
             [false, false, true, false]
         );
     }

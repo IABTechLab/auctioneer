@@ -110,8 +110,10 @@ rebuilding; new bidder code or baked metadata still requires a rebuild.
 The shared-parity priorities are stored requests/accounts, currency/multibid/UID
 projection, creative caching, and full video delivery, including the video
 endpoint and ad-pod workflows. Remaining capabilities cover FPD, floors and
-adjustments, AMP/native, privacy/transparency, compressed ingress, hooks/modules,
-metrics/analytics, and browser privacy compatibility. See the roadmap for
+adjustments, AMP/native, privacy/transparency, compressed ingress,
+metrics, and browser privacy compatibility. General hooks, enrichment and
+completion analytics now have request-scoped controllers; physical adapter
+certification and real integrations remain separately gated. See the roadmap for
 dependencies and completion criteria; those future interfaces and endpoints
 are not claimed as implemented here.
 

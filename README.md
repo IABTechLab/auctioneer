@@ -168,12 +168,15 @@ unavailable HTTP 500 category and operator diagnostic
 `module_qualification_unavailable`. A successful policy push is not a readiness
 certificate; no shipped adapter is declared module-ready by the native fixture.
 
-Module operator diagnostics use the `auctioneer::modules` log target and fixed
-reason names, never rejected config values or request aliases:
+Module operator diagnostics use the `auctioneer::modules` log target and bounded
+fixed messages, never rejected config values or request aliases. Most messages
+are reason names; the three quoted sentence messages below are also fixed:
 
 | Reason | Operator action |
 | --- | --- |
 | `module_qualification_unavailable` | Supply accepted facts for this adapter, selected modules and settings. |
+| `module_demand_invalid` / `module_demand_exceeded` | Supply a measurable selected policy within its independently qualified settings/population domain. Admission refuses with HTTP 500. |
+| `module_policy_invalid` / `module_settings_invalid` | Correct the policy structure or discovered owner settings before activation. Admission refuses with HTTP 500. |
 | `module_timing_infeasible` | Leave stage time below `max_tmax_ms` after the applicable reservation. |
 | `module_transport_unavailable` | Install the module transport owned by this host service. |
 | `module_analytics_host_unavailable` / `module_analytics_funding_unavailable` | Supply the productive completion host and accepted post-egress funding. |
@@ -182,13 +185,21 @@ reason names, never rejected config values or request aliases:
 | `general_host_read_too_slow` | Bring the host lookup within its qualified synchronous bound. |
 | `general_host_execution_denied` | Check the host's execution ceiling; the owner was deliberately skipped. |
 | `enrichment_contribution_discarded` | Inspect the fixed classification and compiled owner; that contribution was not committed. |
-| `enrichment_stage_unavailable` / `enrichment_bidder_window_unavailable` | Check effective tmax, stage latency and the protected bidder/construction window. |
+| `enrichment_stage_unavailable` / `enrichment_bidder_window_unavailable` | Supply any missing enrichment host answer; check effective tmax, stage latency and the protected bidder/construction window. |
+| `enrichment_construction_allowance_exceeded` / `enrichment_dispatch_window_unavailable` | Check construction/credential latency against the configured allowance and original dispatch window. No unsent batch is dispatched. |
 | `general_bid_metadata_invalid` | Inspect the compiled bidder's metadata conversion; valid sibling bids survive. |
 | `general_response_diagnostic_omitted` | Check the funded response-bookkeeping capacity; the omitted warning does not restore refused bids. |
 | `analytics_start_expired` | Check the post-egress lifetime and host scheduling; no late delivery is started. |
 | `analytics_response_not_completed` | Delivery was not started because response egress did not complete successfully. |
 | `analytics_expired` / `analytics_clock_regressed` / `analytics_window_unavailable` | Check the productive lifetime and monotonic host clock. |
 | `analytics_executor_unavailable` / `analytics_executor_capacity_unavailable` | Supply an available executor with funded capacity. |
+| `analytics_recipient_unavailable` / `analytics_access_denied` | Check the selected recipient's required facts and current privacy/authorization decision; no denied delivery is attempted. |
+| `analytics_capacity_unavailable` / `analytics_work_limit_exceeded` | Check accepted analytics storage/work funding and recipient execution against its qualified bounds. |
+| `analytics_endpoint_invalid` / `analytics_construction_discarded` | Correct the recipient's admitted endpoint or bounded request construction; no discarded request is sent. |
+| `analytics_transport_failed` / `analytics_transport_count_invalid` / `analytics_acknowledgement_failed` | Inspect the host transport's availability, result cardinality and bounded acknowledgement handling. |
+| "analytics auxiliary admission unavailable" | Check post-egress auxiliary funding and capacity; delivery was not admitted. |
+| "analytics outcome projection unavailable" | Check funded outcome-projection capacity; no unfunded analytics summary is handed off. |
+| "general final diagnostic omitted: response metadata capacity unavailable" | Check funded response-bookkeeping capacity; the diagnostic was omitted. |
 
 Analytics completion failures retain their typed terminal classifications;
 they do not change an already completed auction response. Original auction

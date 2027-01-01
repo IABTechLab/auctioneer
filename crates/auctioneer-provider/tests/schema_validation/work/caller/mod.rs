@@ -3072,13 +3072,20 @@ impl<'a> HostReadWindow<'a> {
     ) -> Result<Option<HostRestrictions>, HostReadFailure> {
         let started = self.sample()?;
         let answer = source.and_then(|host| host.module_restrictions(component));
-        let finished = self.sample()?;
+        let finished = self.clock.now_monotonic();
+        if finished < self.last {
+            return Err(HostReadFailure::ClockRegressed);
+        }
         let elapsed = finished
             .checked_duration_since(started)
             .ok_or(HostReadFailure::ClockRegressed)?;
         if elapsed > self.maximum_sync_duration {
             return Err(HostReadFailure::SyncDurationExceeded);
         }
+        if finished >= self.cutoff {
+            return Err(HostReadFailure::WindowUnavailable);
+        }
+        self.last = finished;
         Ok(answer)
     }
 }
@@ -4002,6 +4009,13 @@ fn request_helper_recipes(modules: &syn::File) -> Result<(), Refusal> {
     module_free_recipe(
         modules,
         unit,
+        "retain_general_receivers",
+        &retain_receivers_recipe(),
+    )
+    .inspect_err(|_error| super::source_refusal("caller/module_retain_receivers", None))?;
+    module_free_recipe(
+        modules,
+        unit,
         "account_debug_warning",
         &account_debug_warning_recipe(),
     )
@@ -4030,6 +4044,25 @@ fn request_helper_recipes(modules: &syn::File) -> Result<(), Refusal> {
         &finish_enrichment_recipe(),
     )
     .inspect_err(|_error| super::source_refusal("caller/module_finish_enrichment", None))
+}
+
+#[rustfmt::skip]
+fn retain_receivers_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+        pub(super) fn retain_general_receivers(
+            general: Option<&mut GeneralExecution<'_, '_>>,
+            original: Option<&OriginalModuleScope>,
+            survivors: &[BidderName],
+        ) -> Result<(), AuctionError> {
+            let Some(driver) = general else { return Ok(()); };
+            let scope = original.ok_or_else(invalid_scope)?;
+            driver.retain_receivers(|index| {
+                scope.receivers.get(index)
+                    .is_some_and(|name| survivors.binary_search(name).is_ok())
+            });
+            Ok(())
+        }
+    }
 }
 
 #[rustfmt::skip]
@@ -4296,7 +4329,22 @@ fn dispatch_fence_recipe(block: &syn::Block) -> Result<(), Refusal> {
 #[rustfmt::skip]
 fn dispatch_pair_recipe() -> syn::Block {
     syn::parse_quote! {{
-        if enriched_construction.check_dispatch(ctx.clock.now_monotonic()).is_err() {
+        if let Err(reason) = enriched_construction.check_dispatch(ctx.clock.now_monotonic()) {
+            if ctx.clock.now_monotonic() < deadline.deadline_at {
+                let diagnostic = match reason {
+                    ModuleTimingError::ConstructionAllowanceExceeded => {
+                        "enrichment_construction_allowance_exceeded"
+                    }
+                    ModuleTimingError::Expired
+                    | ModuleTimingError::InvalidSettings
+                    | ModuleTimingError::WindowUnavailable
+                    | ModuleTimingError::ClockRegressed
+                    | ModuleTimingError::AdvertisedWindowExceeded => {
+                        "enrichment_dispatch_window_unavailable"
+                    }
+                };
+                log::warn!(target: "auctioneer::modules", "{diagnostic}");
+            }
             debug.discard_unsent(&mut bundles);
             drop(calls);
             drop(slots);
@@ -4773,6 +4821,7 @@ fn module_request_end_recipe() -> syn::Block {
 #[rustfmt::skip]
 fn materialization_identity_gate() -> syn::Block {
     syn::parse_quote! {{
+        modules::retain_general_receivers(general.as_deref_mut(), module_scope.as_deref(), &survivors)?;
         let grouped = capture_grouped_request(effective_request, participation)?;
         grouped.ensure_supplement_capacity(&survivors,
             ctx.host.resource_limits.max_parsed_nodes,
@@ -13955,7 +14004,7 @@ pub(super) mod tests {
     fn assert_dispatch_stamp_refusals(run: &syn::File, modules: &syn::File, timing: &syn::File) {
         let block = function(run, "run_auction");
         let check = module_call_expression(run, "run_auction", &syn::parse_quote!(check_dispatch));
-        let original: syn::Expr = syn::parse_quote!(#check.is_err());
+        let original: syn::Expr = syn::parse_quote!(let Err(reason) = #check);
         let unfenced =
             module_expression_control(run, "run_auction", original, syn::parse_quote!(false));
         assert_eq!(
@@ -13965,7 +14014,7 @@ pub(super) mod tests {
             )))
         );
         let guard: syn::ExprIf = syn::parse_quote! {
-            if #check.is_err() {}
+            if let Err(reason) = #check {}
         };
         let mut candidates = block.stmts.iter().filter_map(|statement| {
             if let syn::Stmt::Expr(syn::Expr::If(branch), None) = statement

@@ -429,6 +429,11 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         self.select_responses(GeneralStage::AllProcessedBidResponses, None, bids)
     }
 
+    /// Release state as the engine narrows eligible/transport-entered receivers.
+    pub(crate) fn retain_receivers(&mut self, mut retained: impl FnMut(usize) -> bool) {
+        self.blocking.retain(|state| retained(state.receiver_index));
+    }
+
     pub(crate) fn response_reader_active(&self) -> bool {
         [
             GeneralStage::RawBidderResponse,
@@ -613,9 +618,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
                 retained.push(RetainedBlocking::capture(
                     owner,
                     receiver_index,
-                    OwnedRoot::capture(&commit.request)?,
-                    &commit.request,
-                    originals,
+                    OwnedRoot::capture(&commit.request, originals)?,
                     originals,
                 )?);
                 retained
@@ -1563,17 +1566,25 @@ struct OwnedRoot {
     bundles: BlockingField<Vec<String>>,
     categories: BlockingField<Vec<String>>,
     taxonomy: BlockingField<i64>,
+    impressions: Vec<OwnedImpression>,
 }
 
 impl OwnedRoot {
-    fn capture(request: &BidRequest) -> Result<Arc<Self>, GeneralError> {
+    fn capture(request: &BidRequest, originals: &[usize]) -> Result<Arc<Self>, GeneralError> {
         let mut backing = request_root_backing(request)?;
         let facts = root_blocks(request, &mut backing)?;
+        let mut media = RequestBacking::impressions(request, originals, originals)?;
+        let views = impression_views(&media.scoped, &mut media.media)?;
+        let mut impressions = slots(views.len())?;
+        for view in views {
+            impressions.push(OwnedImpression::capture(view)?);
+        }
         Ok(Arc::new(Self {
             domains: owned_strings(facts.advertiser_domains)?,
             bundles: owned_strings(facts.app_bundles)?,
             categories: owned_strings(facts.categories)?,
             taxonomy: facts.taxonomy,
+            impressions,
         }))
     }
 }
@@ -1601,7 +1612,8 @@ struct RetainedBlocking {
     owner: &'static GeneralRegistration,
     receiver_index: usize,
     root: Arc<OwnedRoot>,
-    impressions: Vec<OwnedImpression>,
+    // Indices into the shared snapshot, not another copy of media code lists.
+    impressions: Vec<usize>,
 }
 
 fn owned_strings(
@@ -1704,15 +1716,16 @@ impl RetainedBlocking {
         owner: &'static GeneralRegistration,
         receiver_index: usize,
         root: Arc<OwnedRoot>,
-        request: &BidRequest,
-        originals: &[usize],
         included: &[usize],
     ) -> Result<Self, GeneralError> {
-        let mut backing = RequestBacking::impressions(request, originals, included)?;
-        let facts = impression_views(&backing.scoped, &mut backing.media)?;
-        let mut impressions = slots(facts.len())?;
-        for fact in facts {
-            impressions.push(OwnedImpression::capture(fact)?);
+        let mut impressions = slots(included.len())?;
+        for original in included {
+            let index = root
+                .impressions
+                .iter()
+                .position(|row| row.original_index == *original)
+                .ok_or(GeneralError::InvalidAction)?;
+            impressions.push(index);
         }
         Ok(Self {
             owner,
@@ -1746,7 +1759,7 @@ fn retained_processed(
         return Ok(Vec::new());
     }
     let originals = original_indices(request.imp.len())?;
-    let root = OwnedRoot::capture(request)?;
+    let root = OwnedRoot::capture(request, &originals)?;
     let mut retained = slots(receiver_count)?;
     let mut remaining = entries;
     let mut remaining_keep = membership;
@@ -1771,8 +1784,6 @@ fn retained_processed(
                 owner,
                 receiver_index,
                 Arc::clone(&root),
-                request,
-                &originals,
                 &included,
             )?);
         }
@@ -1784,10 +1795,14 @@ fn retained_processed(
 
 struct BlockingBacking<'state> {
     state: &'state RetainedBlocking,
+    root: Option<Arc<RootReferences<'state>>>,
+    impressions: Vec<ImpressionFacts<'state>>,
+}
+
+struct RootReferences<'state> {
     domains: BlockingField<Vec<&'state str>>,
     bundles: BlockingField<Vec<&'state str>>,
     categories: BlockingField<Vec<&'state str>>,
-    impressions: Vec<ImpressionFacts<'state>>,
 }
 
 fn string_refs(values: BlockingField<&[String]>) -> Result<BlockingField<Vec<&str>>, GeneralError> {
@@ -1813,16 +1828,46 @@ fn blocking_backing<'state>(
     let mut backing = slots(selected.clone().count())?;
     for state in selected {
         let mut impressions = slots(state.impressions.len())?;
-        impressions.extend(state.impressions.iter().map(OwnedImpression::facts));
+        for index in &state.impressions {
+            let impression = state
+                .root
+                .impressions
+                .get(*index)
+                .ok_or(GeneralError::InvalidAction)?;
+            impressions.push(impression.facts());
+        }
         backing.push(BlockingBacking {
             state,
             impressions,
-            domains: string_refs(field_slice(&state.root.domains))?,
-            bundles: string_refs(field_slice(&state.root.bundles))?,
-            categories: string_refs(field_slice(&state.root.categories))?,
+            root: None,
         });
     }
+    share_root_references(&mut backing)?;
     Ok(backing)
+}
+
+fn share_root_references<'state>(
+    backing: &mut [BlockingBacking<'state>],
+) -> Result<(), GeneralError> {
+    // Group only by snapshot identity; restore original receiver order before exposure.
+    // Sorting the existing rows needs no second receiver-sized lookup structure.
+    backing.sort_unstable_by_key(|row| Arc::as_ptr(&row.state.root));
+    let mut previous: Option<(&OwnedRoot, Arc<RootReferences<'state>>)> = None;
+    for row in backing.iter_mut() {
+        let source = row.state.root.as_ref();
+        let references = match &previous {
+            Some((earlier, references)) if ptr::eq(*earlier, source) => Arc::clone(references),
+            _ => Arc::new(RootReferences {
+                domains: string_refs(field_slice(&source.domains))?,
+                bundles: string_refs(field_slice(&source.bundles))?,
+                categories: string_refs(field_slice(&source.categories))?,
+            }),
+        };
+        previous = Some((source, Arc::clone(&references)));
+        row.root = Some(references);
+    }
+    backing.sort_unstable_by_key(|row| row.state.receiver_index);
+    Ok(())
 }
 
 fn blocking_views<'a>(
@@ -1830,12 +1875,13 @@ fn blocking_views<'a>(
 ) -> Result<Vec<OwnBlockingState<'a>>, GeneralError> {
     let mut states = slots(backing.len())?;
     for row in backing {
+        let root = row.root.as_ref().ok_or(GeneralError::InvalidAction)?;
         states.push(OwnBlockingState {
             receiver_index: row.state.receiver_index,
             root: RootBlocks {
-                advertiser_domains: field_slice(&row.domains),
-                app_bundles: field_slice(&row.bundles),
-                categories: field_slice(&row.categories),
+                advertiser_domains: field_slice(&root.domains),
+                app_bundles: field_slice(&root.bundles),
+                categories: field_slice(&root.categories),
                 taxonomy: row.state.root.taxonomy,
             },
             impressions: &row.impressions,
@@ -1874,7 +1920,7 @@ fn general_population(plan: &GeneralPlan) -> Result<usize, GeneralExecutionError
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(super) const fn layouts() -> [super::LayoutRow; 18] {
+pub(super) const fn layouts() -> [super::LayoutRow; 19] {
     [
         super::layout::<GeneralExecution<'static, 'static>>("GeneralExecution"),
         super::layout::<GeneralExecutionInput<'static, 'static>>("GeneralExecutionInput"),
@@ -1893,6 +1939,7 @@ pub(super) const fn layouts() -> [super::LayoutRow; 18] {
         super::layout::<OwnedImpression>("OwnedImpression"),
         super::layout::<RetainedBlocking>("RetainedBlocking"),
         super::layout::<BlockingBacking<'static>>("BlockingBacking"),
+        super::layout::<RootReferences<'static>>("RootReferences"),
         super::layout::<(&'static GeneralRegistration, GeneralDisclosure)>(
             "GeneralDisclosureEntry",
         ),
@@ -3063,17 +3110,24 @@ mod tests {
         assert_eq!(backing.capacity(), 1);
         assert_shared_media_blocking(&retained, &types, &attributes);
         let row = backing.first().unwrap();
+        let references = row.root.as_ref().unwrap();
         assert_eq!(row.state.receiver_index, last);
         assert_eq!(
-            row.domains.as_ref().unwrap().as_ref().unwrap().len(),
+            references.domains.as_ref().unwrap().as_ref().unwrap().len(),
             domains.len()
         );
         assert_eq!(
-            row.bundles.as_ref().unwrap().as_ref().unwrap().len(),
+            references.bundles.as_ref().unwrap().as_ref().unwrap().len(),
             bundles.len()
         );
         assert_eq!(
-            row.categories.as_ref().unwrap().as_ref().unwrap().len(),
+            references
+                .categories
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .len(),
             categories.len()
         );
         drop(backing);
@@ -3131,6 +3185,162 @@ mod tests {
         );
         assert_eq!(second, first);
         assert!(ptr::eq(first.as_ptr(), second.as_ptr()));
+    }
+
+    #[test]
+    fn aggregate_only_owner_keeps_surviving_state_and_removes_rejected_receiver() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let checked = plan([&[1], &[1], &[], &[1], &[]]);
+        assert!(
+            checked
+                .for_stage(GeneralStage::RawBidderResponse)
+                .is_empty()
+        );
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let calls = AtomicUsize::new(0);
+        let processed = |_facts: &ProcessedFacts<'_>, actions: &mut dyn ProcessedActions| {
+            actions.add_blocking(BlockingAddition::AdvertiserDomains(&[
+                "fake_blocked.example",
+            ]))?;
+            Ok(AuctionDecision::Continue)
+        };
+        let bidder = |facts: &BidderFacts<'_>, _actions: &mut dyn BidderActions| {
+            assert_eq!(facts.receiver.original_index, 3);
+            Ok(ReceiverDecision::RejectReceiver)
+        };
+        let aggregate = |facts: &AggregateFacts<'_>, _actions: &mut dyn AggregateActions| {
+            assert_eq!(facts.blocking_states.len(), 1);
+            assert_eq!(facts.blocking_states[0].receiver_index, 8);
+            assert_eq!(
+                facts.blocking_states[0].root.advertiser_domains,
+                Ok(Some(&["fake_blocked.example"][..]))
+            );
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        };
+        let instances = GeneralInstances::component_control(
+            &OWNERS[1],
+            Box::new(FakeGeneral {
+                processed: Some(&processed),
+                bidder: Some(&bidder),
+                aggregate: Some(&aggregate),
+                ..FakeGeneral::default()
+            }),
+        );
+        let mut execution = component_driver(&checked, &clock, future(&clock), false, instances);
+        let mut input = request();
+        let outcome = execution
+            .processed(
+                &mut input,
+                &entries(),
+                &PrivacyContext::allow_all_no_scrub(),
+                &Host::default(),
+            )
+            .unwrap();
+        assert_eq!(outcome.keep, [true, true]);
+        assert_eq!(execution.blocking.len(), 2);
+        let rejected = execution
+            .receiver(&mut input, &receiver(), &[0], disclosure(GeoMode::Pass))
+            .unwrap();
+        assert_eq!(rejected.decision, ReceiverDecision::RejectReceiver);
+        assert_eq!(execution.blocking.len(), 1);
+        assert_eq!(execution.blocking[0].receiver_index, 8);
+        let value = bid("fake_surviving_bid");
+        let selected = execution
+            .aggregate(&[second_receiver_bid(11, &value)])
+            .unwrap();
+        assert_eq!(selected.keep, [true]);
+        assert!(selected.warnings.is_empty());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn aggregate_retention_after_bidder_cap_shares_long_lists_for_only_survivors() {
+        use crate::limits::apply_max_bidder_names;
+        use auctioneer_provider::BidderName;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let names: Vec<_> = (0..48_usize)
+            .map(|index| BidderName::new(format!("fake_receiver_{index:02}")))
+            .collect();
+        let memberships: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| RequestedEntryFacts {
+                original_index: index,
+                receiver: ReceiverFacts {
+                    original_index: index,
+                    requested: name.as_str(),
+                    canonical: "fake_bidder",
+                },
+                impression_index: 0,
+            })
+            .collect();
+        let checked = plan([&[1], &[], &[], &[1], &[]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let observed = AtomicUsize::new(0);
+        let aggregate = |facts: &AggregateFacts<'_>, _actions: &mut dyn AggregateActions| {
+            assert_eq!(
+                facts
+                    .blocking_states
+                    .iter()
+                    .map(|state| state.receiver_index)
+                    .collect::<Vec<_>>(),
+                [0, 1]
+            );
+            let first = facts.blocking_states[0]
+                .root
+                .advertiser_domains
+                .unwrap()
+                .unwrap();
+            let second = facts.blocking_states[1]
+                .root
+                .advertiser_domains
+                .unwrap()
+                .unwrap();
+            assert_eq!(first.len(), 0x0101);
+            assert_eq!(second, first);
+            assert!(ptr::eq(first.as_ptr(), second.as_ptr()));
+            observed.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        };
+        let instances = GeneralInstances::component_control(
+            &OWNERS[1],
+            Box::new(FakeGeneral {
+                aggregate: Some(&aggregate),
+                ..FakeGeneral::default()
+            }),
+        );
+        let mut execution = component_driver(&checked, &clock, future(&clock), false, instances);
+        let mut input = request();
+        let domains: Vec<_> = (0..0x0101_usize)
+            .map(|index| format!("fake-{index}.{}.example", "d".repeat(63)))
+            .collect();
+        input.other.insert("badv".into(), json!(domains));
+        let accepted = execution
+            .processed(
+                &mut input,
+                &memberships,
+                &PrivacyContext::allow_all_no_scrub(),
+                &Host::default(),
+            )
+            .unwrap();
+        assert_eq!(accepted.keep, vec![true; 48]);
+        assert_eq!(execution.blocking.len(), 48);
+        let snapshot = Arc::downgrade(&execution.blocking[0].root);
+        let (survivors, dropped) = apply_max_bidder_names(names.clone(), 2);
+        assert_eq!(dropped.len(), 46);
+        execution.retain_receivers(|index| survivors.binary_search(&names[index]).is_ok());
+        assert_eq!(execution.blocking.len(), 2);
+        assert_eq!(snapshot.strong_count(), 2);
+        let outcome = execution.aggregate(&[]).unwrap();
+        assert!(outcome.keep.is_empty());
+        assert!(outcome.warnings.is_empty());
+        assert_eq!(observed.load(Ordering::Relaxed), 1);
+        drop(execution);
+        assert!(snapshot.upgrade().is_none());
     }
 
     #[test]

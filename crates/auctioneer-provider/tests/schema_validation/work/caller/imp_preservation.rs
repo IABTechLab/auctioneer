@@ -2467,9 +2467,7 @@ fn execution_accept_receiver_recipe() -> syn::ImplItemFn {
                 retained.push(RetainedBlocking::capture(
                     owner,
                     receiver_index,
-                    OwnedRoot::capture(&commit.request)?,
-                    &commit.request,
-                    originals,
+                    OwnedRoot::capture(&commit.request, originals)?,
                     originals,
                 )?);
                 retained
@@ -2523,6 +2521,15 @@ fn execution_retains_blocking_recipe() -> syn::ImplItemFn {
                 .any(|entry| ptr::eq(*entry, owner))
         })
     }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_retain_receivers_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+        pub(crate) fn retain_receivers(&mut self, mut retained: impl FnMut(usize) -> bool) {
+            self.blocking.retain(|state| retained(state.receiver_index));
+        }
     }
 }
 
@@ -3541,6 +3548,10 @@ fn execution_driver_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
         (
             "GeneralExecution::retains_blocking",
             execution_retains_blocking_recipe(),
+        ),
+        (
+            "GeneralExecution::retain_receivers",
+            execution_retain_receivers_recipe(),
         ),
         ("GeneralExecution::grant", execution_grant_recipe()),
         (

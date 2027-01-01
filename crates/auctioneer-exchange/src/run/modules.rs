@@ -540,13 +540,20 @@ impl<'a> HostReadWindow<'a> {
     ) -> Result<Option<HostRestrictions>, HostReadFailure> {
         let started = self.sample()?;
         let answer = source.and_then(|host| host.module_restrictions(component));
-        let finished = self.sample()?;
+        let finished = self.clock.now_monotonic();
+        if finished < self.last {
+            return Err(HostReadFailure::ClockRegressed);
+        }
         let elapsed = finished
             .checked_duration_since(started)
             .ok_or(HostReadFailure::ClockRegressed)?;
         if elapsed > self.maximum_sync_duration {
             return Err(HostReadFailure::SyncDurationExceeded);
         }
+        if finished >= self.cutoff {
+            return Err(HostReadFailure::WindowUnavailable);
+        }
+        self.last = finished;
         Ok(answer)
     }
 }
@@ -838,6 +845,55 @@ fn receiver_facts<'a>(
         requested: name.as_str(),
         canonical: aliases.bases.get(name).unwrap_or(name).as_str(),
     }
+}
+
+pub(super) fn retain_general_receivers(
+    general: Option<&mut GeneralExecution<'_, '_>>,
+    original: Option<&OriginalModuleScope>,
+    survivors: &[BidderName],
+) -> Result<(), AuctionError> {
+    let Some(driver) = general else {
+        return Ok(());
+    };
+    let scope = original.ok_or_else(invalid_scope)?;
+    driver.retain_receivers(|index| {
+        scope
+            .receivers
+            .get(index)
+            .is_some_and(|name| survivors.binary_search(name).is_ok())
+    });
+    Ok(())
+}
+
+pub(super) fn retain_transport_receivers(
+    general: Option<&mut GeneralExecution<'_, '_>>,
+    original: Option<&OriginalModuleScope>,
+    slots: &[PreparedSlot],
+    results: &[BidderCallResult],
+) -> Result<(), AuctionError> {
+    let Some(driver) = general else {
+        return Ok(());
+    };
+    let scope = original.ok_or_else(invalid_scope)?;
+    if slots
+        .iter()
+        .any(|slot| slot.call_index.is_some_and(|index| index >= results.len()))
+    {
+        return Err(invalid_scope());
+    }
+    driver.retain_receivers(|index| {
+        scope.receivers.get(index).is_some_and(|name| {
+            slots
+                .iter()
+                .filter(|slot| &slot.bidder == name)
+                .any(|slot| {
+                    slot.call_index
+                        .and_then(|call| results.get(call))
+                        .is_some_and(|result| result.transport_reach == TransportReach::Reached)
+                })
+        })
+    });
+    Ok(())
 }
 
 pub(super) fn receiver_stage<'call, 'run, 'budget>(

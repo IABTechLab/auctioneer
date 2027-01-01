@@ -669,19 +669,20 @@ require_bid = true
 
 [modules.enrichment_settings.fake_context_a.settings]
 external_url = "https://example.com/context-a"
-credentials_secret = "fake_context_a_credentials"
 
 [modules.enrichment_settings.fake_context_b.settings]
 external_url = "https://example.com/context-b"
 
 [modules.analytics_settings.fake_metrics_a.settings]
 external_url = "https://example.com/analytics"
-credentials_secret = "fake_metrics_credentials"
 ```
 
 List order is invocation order within each role; the settings map does not
-define execution order. `credentials_secret` is a bounded host-resolved
-reference, never credential content or a new credential-store mechanism.
+define execution order. Module manifests reject `optional_secret_reference`:
+there is no module credential-loading/signing projection in this contract's
+implemented API. Do not silently accept a reference that cannot reach its
+recipient. The remaining reviewed narrow credential projection is tracked
+under #69; bidder credential fields retain their existing behavior.
 Settings must match the discovered implementation's generated type and
 borrowed owner validator. One module may appear in multiple declared stage
 lists with the same identity/settings and separately scoped invocation state;
@@ -875,9 +876,10 @@ does not recognize a central list of settings-field names. Semantic validation
 and endpoint resolution reuse the same owner-local predicate. After recipient
 permission and funding, the engine resolves and captures this admitted literal
 before constructing the provider or its request. A settings-free owner may
-return a static literal. The engine-bound module validator rechecks the existing
-URL safety policy and requires equality of the full canonical URL, including
-path/query, to that captured literal. This checkpoint grants no arbitrary
+return a static literal. Analytics rechecks the existing URL safety policy
+through `BoundModuleEndpointValidator`; enrichment requires exact equality
+with the already safety-validated configured URL. Both compare the full
+canonical URL, including path/query, to that captured literal. This grants no arbitrary
 redirect, alternate endpoint, module-selected validator or bidder identity.
 The module sink also refuses raw metadata whose spelling differs from the
 parsed canonical URL before destination-policy or body callbacks. Thus the
@@ -892,8 +894,11 @@ resolver/validator boundary, not bypass it through module request metadata.
 (`admitted`, `attempted`, `successful`, `failed`) and `elapsed: Duration`.
 Counts refer to distinct requested receivers, not transport chunks. Admission
 is the original privacy-permitted receiver population; attempted means at
-least one actual transport call, successful means at least one successful
-transport response, and failed means at least one failed transport call.
+least one call entered the host transport API after local construction,
+conversion and deadline gates (`TransportReach::Reached`). This is not proof
+of network transmission or bidder receipt. Successful means at least one
+successful transport response, and failed means at least one failed call that
+entered that API; local/preflight refusals and queued expiry count as neither.
 A split receiver may therefore occur in both terminal sets; they are not
 asserted to partition attempts. Each terminal count is at most attempted,
 which is at most admitted. A pre-dispatch General rejection has zero attempts
@@ -1255,13 +1260,24 @@ state across its own bidder-request and response stages, keyed by original
 requested receiver/plan index, including alias identity. Fund that state and
 its overlap until the last consumer; no arbitrary module-context map, raw
 request retention, mutable global cache or cross-request sharing is allowed.
+Capture the root and media-code lists once per processed-stage owner and share
+that snapshot; each receiver retains only its included impression indices.
+Response-view reference lists are likewise shared per snapshot within the
+invocation, not rebuilt per receiver. Prune state after sampling/bidder caps,
+and before response hooks prune local/preflight refusals and queued expiry
+using the explicit transport-entry fact. Aggregate views may include an
+attempted receiver with no returned bid, but never an uncalled receiver.
 Candidate actions are masks over the stage's own stable input indices; they
 cannot reorder, resurrect a removed candidate or target another scope.
 
 #### Borrowed membership primitive (implementation, 2026-12-19)
 
-The shared mask primitive is `general::GeneralMembership<'a>`, created by the
-caller from its already-funded, staged `&'a mut [bool]` in original input order.
+The shared mask primitive is `general::GeneralMembership<'a, 'scratch>`, created by the
+caller from its already-funded, staged `&'a mut [bool]` in original input order
+and an independently funded `&'scratch mut [bool]` work mask of equal length.
+Construction refuses `ScratchLength` before either mask is changed when their
+lengths differ. The work mask is reset for each intersection; it is not live
+membership or an additional selection grant.
 It owns no allocation and exposes no mutable slice. It is not a privacy or
 funding receipt and cannot construct a stage view or discover a bidder. Only
 the stage's engine owner binds the supplied indices to its original entries
@@ -1285,9 +1301,10 @@ GeneralMembershipError>`. Only successful finish exposes the immutable
 order without allocation. Failure provides no selection; the owner discards
 the complete staged action and applies the explicit case-(a) outcome above,
 not an implicit auction or receiver rejection. The closed errors are
-`TooManyIndices` and `IndexOutOfScope`; no
-provider text or input values are exposed. Processed-request and candidate
-stage interfaces remain distinct even though they reuse this primitive.
+`ScratchLength`, `TooManyIndices` and `IndexOutOfScope`; no
+provider text or input values are exposed. Processed-request membership uses
+this primitive; response-candidate transactions retain their separately
+indexed scope and stage-funded work mask.
 The primitive does not implement blocking changes, choose a winner, invoke a
 provider, or authorize activation. Exact view/factory interfaces, all sibling
 stage receipts and funding/atomic-commit integration remain required below.
@@ -3116,7 +3133,8 @@ those controls.
     policy. Execute target-specific runtime, transport and resource controls on
     actual artifacts; report compilation separately. New untrusted decoders
     include generated hostile-input controls. Unsupported post-response hosts
-    reject analytics activation without disabling otherwise eligible bidders.
+    reject every auction selecting analytics at admission with HTTP 500 before
+    any module or bidder runs. Auctions without analytics remain unaffected.
 11. Record repeatable baseline/all-disabled and authorized/denied-enrichment
     hot-path measurements. With analytics enabled, prove response latency is
     unchanged by analytics execution or provider delay; measure the bounded

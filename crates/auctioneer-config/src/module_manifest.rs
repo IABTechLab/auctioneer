@@ -53,7 +53,6 @@ impl Recipient {
 #[serde(rename_all = "snake_case")]
 pub enum SettingKind {
     OptionalString,
-    OptionalSecretReference,
     OptionalI64,
     OptionalBool,
     OptionalStringList,

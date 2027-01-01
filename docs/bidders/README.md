@@ -7,8 +7,8 @@ protocol interface. There is no second `auctioneer-bidder` crate or legacy
 registry. The canonical [bidder rules](../../crates/auctioneer-provider/src/bidders/README.md)
 define layout, shared helpers and ownership. The steps below describe the
 implemented bidder path. The separate enrichment/analytics/General contracts
-are staged; their discovery or pure helper APIs do not establish live module
-activation, funding or target qualification.
+are wired into request-scoped controllers. Their discovery or pure helper APIs
+alone do not establish activation, funding or physical target qualification.
 
 1. **Choose the owner.** Use the existing reference package in
    `crates/auctioneer-provider/src/bidders/<implementation_key>/` when one

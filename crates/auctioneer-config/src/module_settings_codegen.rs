@@ -145,7 +145,7 @@ pub fn render_sources(
                 .map(|row| render_general_registration(row))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| error.to_string())?;
-            quote! { const COMPILED_GENERAL: &[GeneralRegistration] = &[#(#entries),*]; }
+            quote! { static COMPILED_GENERAL: &[GeneralRegistration] = &[#(#entries),*]; }
         }
         Role::Enrichment | Role::Analytics => {
             let entries = rows
@@ -154,9 +154,9 @@ pub fn render_sources(
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| error.to_string())?;
             if role == Role::Enrichment {
-                quote! { const COMPILED_ENRICHMENT: &[EnrichmentRegistration] = &[#(#entries),*]; }
+                quote! { static COMPILED_ENRICHMENT: &[EnrichmentRegistration] = &[#(#entries),*]; }
             } else {
-                quote! { const COMPILED_ANALYTICS: &[AnalyticsRegistration] = &[#(#entries),*]; }
+                quote! { static COMPILED_ANALYTICS: &[AnalyticsRegistration] = &[#(#entries),*]; }
             }
         }
     };
@@ -640,7 +640,7 @@ fn render_projection_data_size(
 
 fn projection_data_field(field: &syn::Ident, kind: SettingKind) -> Option<TokenStream> {
     match kind {
-        SettingKind::OptionalString | SettingKind::OptionalSecretReference => Some(quote! {
+        SettingKind::OptionalString => Some(quote! {
             if let Some(value) = entry.settings.#field.as_ref() {
                 bytes = bytes.checked_add(u64::try_from(value.len()).ok()?)?;
             }
@@ -674,49 +674,15 @@ fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
     let types = entries
         .iter()
         .map(|(_, kind)| match kind {
-            SettingKind::OptionalString | SettingKind::OptionalSecretReference => quote! { String },
+            SettingKind::OptionalString => quote! { String },
             SettingKind::OptionalI64 => quote! { i64 },
             SettingKind::OptionalBool => quote! { bool },
             SettingKind::OptionalStringList => quote! { Vec<String> },
         })
         .collect::<Vec<_>>();
-    let decoders = entries.iter().map(|(_, kind)| match kind {
-        SettingKind::OptionalSecretReference => quote! {
-            #[serde(deserialize_with = "crate::bidder_settings::deserialize_non_null_secret_reference")]
-        },
-        SettingKind::OptionalString | SettingKind::OptionalI64 | SettingKind::OptionalBool | SettingKind::OptionalStringList => quote! {
-            #[serde(deserialize_with = "super::super::optional_value")]
-        },
-    }).collect::<Vec<_>>();
-    let secret_fields = fields
-        .iter()
-        .zip(entries.iter())
-        .filter_map(|(field, (_, kind))| {
-            matches!(kind, SettingKind::OptionalSecretReference).then_some(field)
-        })
-        .collect::<Vec<_>>();
-    let validate = if secret_fields.is_empty() {
-        quote! { Ok(()) }
-    } else {
-        quote! {
-            let invalid = [#(self.#secret_fields.as_deref()),*].into_iter().flatten()
-                .any(|value| !is_valid_secret_reference(value));
-            if invalid {
-                let mut errors = ::validator::ValidationErrors::new();
-                errors.add("settings", ::validator::ValidationError::new("invalid_module_secret_reference"));
-                Err(errors)
-            } else { Ok(()) }
-        }
-    };
-    let secret_validation_import = if secret_fields.is_empty() {
-        TokenStream::new()
-    } else {
-        quote! { use crate::bidder_settings::is_valid_secret_reference; }
-    };
     Ok(quote! {
         pub mod #name {
             use ::std::fmt::{Debug, Formatter, Result as FmtResult};
-            #secret_validation_import
             #[derive(Clone, Default, ::serde::Serialize)]
             pub struct Settings {
                 #(#[serde(skip_serializing_if = "Option::is_none")] pub #fields: Option<#types>,)*
@@ -725,13 +691,17 @@ fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
                 fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                     #[derive(::serde::Deserialize)]
                     #[serde(deny_unknown_fields)]
-                    struct Fields { #(#[serde(default)] #decoders #fields: Option<#types>,)* }
+                    struct Fields {
+                        #(#[serde(default)]
+                        #[serde(deserialize_with = "super::super::optional_value")]
+                        #fields: Option<#types>,)*
+                    }
                     let Fields { #(#fields,)* } = super::super::deserialize_object(deserializer)?;
                     Ok(Self { #(#fields,)* })
                 }
             }
             impl ::validator::Validate for Settings {
-                fn validate(&self) -> Result<(), ::validator::ValidationErrors> { #validate }
+                fn validate(&self) -> Result<(), ::validator::ValidationErrors> { Ok(()) }
             }
             #[derive(Clone, ::serde::Serialize)]
             pub struct Entry { pub settings: Settings }
@@ -818,7 +788,7 @@ mod tests {
         let registrations = items
             .iter()
             .filter_map(|item| {
-                let syn::Item::Const(record) = item else {
+                let syn::Item::Static(record) = item else {
                     return None;
                 };
                 (record.ident == "COMPILED_GENERAL").then_some(record)
@@ -847,7 +817,7 @@ mod tests {
         let declarations = items
             .iter()
             .filter_map(|item| {
-                if let syn::Item::Const(declaration) = item {
+                if let syn::Item::Static(declaration) = item {
                     Some(declaration)
                 } else {
                     None
@@ -1159,7 +1129,7 @@ mod tests {
         Fixture::edit(&owner, Role::General, |row| {
             row["settings"] = json!({"fields": {
                 "block_domains": "optional_string_list", "require_banner": "optional_bool",
-                "reference": "optional_secret_reference"
+                "extra_note": "optional_string"
             }});
         });
         let found = scan(fixture.root()).unwrap();
@@ -1191,7 +1161,7 @@ mod tests {
                     "block_domains".to_owned(),
                     "Option < Vec < String > >".to_owned()
                 ),
-                ("reference".to_owned(), "Option < String >".to_owned()),
+                ("extra_note".to_owned(), "Option < String >".to_owned()),
                 ("require_banner".to_owned(), "Option < bool >".to_owned())
             ]
         );
@@ -1208,7 +1178,7 @@ mod tests {
                 Fixture::edit(&owner, role, |row| {
                     row["settings"] = json!({"fields": {
                         "validation_control": "optional_string",
-                        "credential_reference": "optional_secret_reference",
+                        "extra_note": "optional_string",
                         "threshold": "optional_i64", "require_banner": "optional_bool"
                     }});
                     if key != "fake_scalar" {
@@ -1270,7 +1240,7 @@ mod tests {
                     Fixture::edit(&owner, role, |row| {
                         row["settings"] = json!({"fields": {
                             "validation_control": "optional_string",
-                            "credential_reference": "optional_secret_reference",
+                            "extra_note": "optional_string",
                             "threshold": "optional_i64", "require_banner": "optional_bool"
                         }});
                     });
@@ -2245,7 +2215,7 @@ mod tests {
                 expected.len()
             );
             for item in sources.items {
-                if let syn::Item::Const(record) = &item {
+                if let syn::Item::Static(record) = &item {
                     assert_eq!(record.ident, "COMPILED_GENERAL");
                     continue;
                 }

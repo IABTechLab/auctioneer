@@ -12,6 +12,7 @@ mod schema;
 pub use analytics::AnalyticsProjection;
 
 use crate::general::execution::{GeneralExecutionError, GeneralWarning};
+use crate::module_timing::ModuleTimingError;
 
 use crate::construction_costs;
 use crate::construction_diagnostics::construction_diagnostic_costs;
@@ -329,6 +330,7 @@ pub async fn run_auction(
     // of consuming one.
     let cap = ctx.host.resource_limits.max_bidders_per_auction.max(1);
     let (survivors, bidder_cap_drops) = apply_max_bidder_names(sampled, cap);
+    modules::retain_general_receivers(general.as_deref_mut(), module_scope.as_deref(), &survivors)?;
 
     let grouped = capture_grouped_request(effective_request, participation)?;
     grouped.ensure_supplement_capacity(
@@ -631,10 +633,22 @@ pub async fn run_auction(
     append_bidder_debug_warnings(debug.permission, &slots, aliases, ctx.bidders, &mut bundles);
     let expected_results = calls.len();
 
-    if enriched_construction
-        .check_dispatch(ctx.clock.now_monotonic())
-        .is_err()
-    {
+    if let Err(reason) = enriched_construction.check_dispatch(ctx.clock.now_monotonic()) {
+        if ctx.clock.now_monotonic() < deadline.deadline_at {
+            let diagnostic = match reason {
+                ModuleTimingError::ConstructionAllowanceExceeded => {
+                    "enrichment_construction_allowance_exceeded"
+                }
+                ModuleTimingError::Expired
+                | ModuleTimingError::InvalidSettings
+                | ModuleTimingError::WindowUnavailable
+                | ModuleTimingError::ClockRegressed
+                | ModuleTimingError::AdvertisedWindowExceeded => {
+                    "enrichment_dispatch_window_unavailable"
+                }
+            };
+            log::warn!(target: "auctioneer::modules", "{diagnostic}");
+        }
         // These finalized calls never reached fanout. Do not publish their
         // tentative debug rows or bidder-capture refusal warnings as dispatches.
         debug.discard_unsent(&mut bundles);
@@ -722,6 +736,12 @@ pub async fn run_auction(
     let auction_deadline_elapsed = ctx.clock.now_monotonic() >= deadline.deadline_at;
 
     modules::record_analytics(analytics_receivers.as_mut(), &slots, &results)?;
+    modules::retain_transport_receivers(
+        general.as_deref_mut(),
+        module_scope.as_deref(),
+        &slots,
+        &results,
+    )?;
 
     process_results(
         ctx,

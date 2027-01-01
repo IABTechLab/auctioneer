@@ -537,7 +537,9 @@ Enrichment runs within the original funded auction lifetime. Analytics starts
 only after response completion under an explicitly funded, bounded host-owned
 post-response lifetime, carrying the same resolved recipient decision. Missing
 mandatory post-response capability refuses analytics activation on that host;
-it does not block otherwise eligible bidders. Later OpenRTB event requests
+an auction selecting analytics then refuses at admission with HTTP 500 before
+any module or bidder runs. Auctions without analytics remain unaffected.
+Later OpenRTB event requests
 retain their separate host-owned lifetimes.
 
 [#43](https://github.com/IABTechLab/auctioneer/issues/43) owns the contract,

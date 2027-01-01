@@ -120,6 +120,7 @@ mod tests {
             "CandidateFacts",
             "Bool",
             "BlockingBacking",
+            "RootReferences",
             "OwnBlockingState",
             "ScopedBid",
             "GeneralWarning",
@@ -317,6 +318,7 @@ mod tests {
                 arc_bound(model.leaf("OwnedRoot")?)?,
                 model.vector("String", 2)?,
                 names()?,
+                capture_impressions(model)?,
             ])
         }
 
@@ -384,7 +386,8 @@ mod tests {
         }
 
         fn processed_retention(model: &Layouts<'_>) -> Result<u64, Failure> {
-            let receiver = add([model.vector("Usize", 1)?, capture_impressions(model)?])?;
+            // One included-index proposal and one retained snapshot-index list.
+            let receiver = times(2, model.vector("Usize", 1)?)?;
             add([
                 model.vector("Usize", 1)?,
                 model.vector("RetainedBlocking", 2)?,
@@ -400,6 +403,8 @@ mod tests {
 
         fn response(model: &Layouts<'_>, count: u64, receivers: u64) -> Result<u64, Failure> {
             let state = add([
+                // Distinct roots are at most receivers; shared roots use less.
+                arc_bound(model.leaf("RootReferences")?)?,
                 model.vector("RefStr", 2)?,
                 model.vector("ImpressionFacts", 1)?,
             ])?;
@@ -2337,12 +2342,12 @@ mod tests {
 
     // Independent unit-leaf oracle. Remove the old two processed views,
     // both table allocations (2 and 4), and the old response views from 2683.
-    // Shared retention includes the one-slot original-index buffer, its
-    // two-slot table, root buffers/names, and two receiver snapshots.
-    // Arc storage is varied separately by the two tests below.
-    const GENERAL_A_UNIT_WITHOUT_ARC: u64 = (2683 - 2 * 79 - (2 + 4) - (2 * 15 + 20))
+    // Capture media once, plus two proposal/retained index pairs, instead of
+    // two complete media captures. Arc allocations are priced independently:
+    // one owned snapshot plus four possible response-reference roots.
+    const GENERAL_A_UNIT_WITHOUT_ARCS: u64 = (2683 - 2 * 79 - (2 + 4) - (2 * 15 + 20))
         + 2 * 18
-        + (1 + 2 + (2 + 2 + 18) + 2 * (1 + 5 + 1))
+        + (1 + 2 + (2 + 2 + 18 + 5 + 1) + 2 * (1 + 1))
         + 2
         + (2 * 11 + 22)
         + 2 * 2
@@ -2360,8 +2365,8 @@ mod tests {
             .unwrap()
             .checked_mul(3)
             .unwrap();
-        let general_a = GENERAL_A_UNIT_WITHOUT_ARC
-            .checked_add(unit_root_arc)
+        let general_a = GENERAL_A_UNIT_WITHOUT_ARCS
+            .checked_add(unit_root_arc.checked_mul(5).unwrap())
             .unwrap();
         // Unchanged B terms: 1869. Two receiver views: 2*14. No retention.
         let general_b = 1869 + 2 * 14 + 2 * 2;
@@ -2427,6 +2432,7 @@ mod tests {
         use finite_fixture::{
             Failure, admit_mask_only_receiver, arithmetic_leaves, measure, native_leaves,
         };
+        use std::sync::atomic::AtomicUsize;
         assert_eq!(
             measure(&[]),
             Err(Failure::MissingLayout("prepared_modules"))
@@ -2475,6 +2481,12 @@ mod tests {
             measure(&missing_root),
             Err(Failure::MissingLayout("OwnedRoot"))
         );
+        let mut missing_references = original.clone();
+        missing_references.retain(|row| row.name != "RootReferences");
+        assert_eq!(
+            measure(&missing_references),
+            Err(Failure::MissingLayout("RootReferences"))
+        );
         let mut aligned_root = original.clone();
         let root = aligned_root
             .iter_mut()
@@ -2486,7 +2498,16 @@ mod tests {
         // pads to 64, then the payload occupies the other 64 requested bytes.
         assert_eq!(
             measure(&aligned_root).unwrap().general_a,
-            GENERAL_A_UNIT_WITHOUT_ARC.checked_add(128).unwrap()
+            GENERAL_A_UNIT_WITHOUT_ARCS
+                .checked_add(
+                    u64::try_from(size_of::<AtomicUsize>())
+                        .unwrap()
+                        .checked_mul(12)
+                        .unwrap()
+                )
+                .unwrap()
+                .checked_add(128)
+                .unwrap()
         );
         let mut root_overflow = original.clone();
         root_overflow
@@ -2883,6 +2904,21 @@ mod tests {
             corpus: &GeneralCorpus,
             evidence: NativeEvidence<'_, '_>,
         ) -> Result<AuctionResourceProfile, Failure> {
+            install_with_analytics_capacity(corpus, evidence, true)
+        }
+
+        pub(super) fn install_without_analytics_capacity(
+            corpus: &GeneralCorpus,
+            evidence: NativeEvidence<'_, '_>,
+        ) -> Result<AuctionResourceProfile, Failure> {
+            install_with_analytics_capacity(corpus, evidence, false)
+        }
+
+        fn install_with_analytics_capacity(
+            corpus: &GeneralCorpus,
+            evidence: NativeEvidence<'_, '_>,
+            analytics_capacity: bool,
+        ) -> Result<AuctionResourceProfile, Failure> {
             // Exact row/host admission happens before measurement, q, profile or copy.
             corpus.admit()?;
             let binding = match evidence {
@@ -2961,7 +2997,13 @@ mod tests {
             if post.get() > inputs.limits.aux_route_peak_bytes {
                 return Err(Failure::UnsupportedCorpus);
             }
-            let qualified = qualify(corpus, binding, &inputs, &records, post)?;
+            let qualified = qualify(
+                corpus,
+                binding,
+                &inputs,
+                &records,
+                analytics_capacity.then_some(post),
+            )?;
             AuctionResourceProfile::new(inputs, SchemaAllowance::Disabled)
                 .map_err(|_error| Failure::UnsupportedCorpus)?
                 .with_module_resources(qualified)
@@ -2973,7 +3015,7 @@ mod tests {
             binding: &NativeBinding<'_>,
             inputs: &AuctionResourceInputs,
             records: &[QualifiedCatalogContribution<'_>],
-            post: NonZeroU64,
+            post: Option<NonZeroU64>,
         ) -> Result<QualifiedModuleResources, Failure> {
             if records.len() != 4 {
                 return Err(Failure::UnsupportedCorpus);
@@ -2998,7 +3040,7 @@ mod tests {
                 contracts,
                 envelope,
                 domain,
-                post_egress_peak_bytes: Some(post),
+                post_egress_peak_bytes: post,
             };
             let qualified = QualifiedModuleResources::try_new(
                 &ModuleResourceRequirements {
@@ -3006,7 +3048,7 @@ mod tests {
                     contracts,
                     envelope,
                     domain,
-                    post_egress_peak_bytes: Some(post),
+                    post_egress_peak_bytes: post,
                 },
                 Some(&record),
             )
@@ -4202,8 +4244,11 @@ mod tests {
     }
 
     mod finite_recipients {
+        use super::ModulePolicy;
         use super::finite_fixture::{Action, Case, GeneralCorpus, HostMode, direct_config};
-        use super::finite_live::{NativeBinding, NativeEvidence, install};
+        use super::finite_live::{
+            NativeBinding, NativeEvidence, install, install_without_analytics_capacity,
+        };
         use super::native_script;
         use auctioneer_config_data::modules::GeneralStage;
         use auctioneer_config_data::types::BidderImplementationBinding;
@@ -4213,7 +4258,10 @@ mod tests {
         };
         use auctioneer_core::test_support::bidder_fixture;
         use auctioneer_exchange::test_support::general_faults::with_failure;
-        use auctioneer_exchange::{BidderCallResult, resolve_tmax};
+        use auctioneer_exchange::{
+            AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
+            resolve_tmax,
+        };
         use auctioneer_openrtb::RequestHeaders;
         use auctioneer_openrtb::types::bid_request::BidRequest;
         use auctioneer_privacy::{
@@ -4232,6 +4280,7 @@ mod tests {
             AdmissionGate, AuctionBudget, AuxGate, Clock as _, FakeClock, SeededRng,
         };
         use futures::executor::block_on;
+        use futures::future::LocalBoxFuture;
         use serde_json::{json, to_value};
         use std::future::ready;
         use std::mem::{align_of, size_of};
@@ -4691,6 +4740,127 @@ mod tests {
             assert_eq!(gate.in_use(), 0);
         }
 
+        struct WithoutModuleTransport;
+
+        fn forbid_admission_factories(policy: ModulePolicy) -> ModulePolicy {
+            let mut document = to_value(policy).unwrap();
+            for (role, field) in [
+                ("general_settings", "forbid_factory"),
+                ("enrichment_settings", "forbid_construction"),
+                ("analytics_settings", "forbid_construction"),
+            ] {
+                if let Some(entries) = document
+                    .get_mut(role)
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    for entry in entries.values_mut() {
+                        entry["settings"][field] = json!(true);
+                    }
+                }
+            }
+            // Only existing inline booleans change false->true: no extra owner,
+            // list, string storage or qualified-domain widening is introduced.
+            serde_json::from_value(document).unwrap()
+        }
+
+        impl BidderFanout for WithoutModuleTransport {
+            fn send_all<'host, 'task>(
+                &'host self,
+                _calls: Vec<BidderCall>,
+                _deadline: AuctionDeadline,
+            ) -> LocalBoxFuture<'task, Result<Vec<BidderCallResult>, FanoutInternalError>>
+            where
+                'host: 'task,
+                Self: 'task,
+            {
+                panic!("admission must refuse before bidder transport")
+            }
+        }
+
+        fn host_capability_admission(binding: &NativeBinding<'_>) {
+            use auctioneer_core::auction::AuctionFailureReason;
+
+            for row in 0_usize..5 {
+                let corpus = GeneralCorpus::with_recipients(Case::Receiver).unwrap();
+                let profile = if row == 3 {
+                    install_without_analytics_capacity(&corpus, NativeEvidence::Reviewed(binding))
+                } else {
+                    install(&corpus, NativeEvidence::Reviewed(binding))
+                }
+                .unwrap();
+                let host = Fixture::new(profile, Case::Receiver);
+                let other_clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+                let (request, policy) = corpus.into_parts();
+                let settings = direct_config(forbid_admission_factories(policy));
+                let demand = ModuleDemand::measure(settings.modules.as_deref().unwrap()).unwrap();
+                host.profile
+                    .module_resources()
+                    .unwrap()
+                    .admit_demand(&demand)
+                    .unwrap();
+                let total = host.profile.derived().auction_charges.total().unwrap();
+                let ledger = Arc::new(AuctionBudget::new(total));
+                let gate = AdmissionGate::new(host.profile.inputs().limits.max_concurrent_auctions);
+                let funding =
+                    AuctionFunding::prepay(&host.profile, &ledger, gate.try_acquire().unwrap())
+                        .unwrap();
+                let mut services = host.services();
+                match row {
+                    1 => services.fanout = &WithoutModuleTransport,
+                    2 => services.analytics_host = None,
+                    4 => services.clock = &other_clock,
+                    0 | 3 => {}
+                    _ => panic!("unknown host-admission fixture row"),
+                }
+                let logs = super::finite_tcf::LogScope::new();
+                let result = prepare_auction(
+                    &settings,
+                    AuctionInput::Typed {
+                        request: &request,
+                        headers: RequestHeaders::default(),
+                    },
+                    services,
+                    funding,
+                );
+                if row == 0 {
+                    drop(result.expect("the otherwise identical complete host must prepare"));
+                } else {
+                    let failure =
+                        result.expect_err("exactly one missing host fact must refuse preparation");
+                    assert!(matches!(
+                        failure.reason(),
+                        AuctionFailureReason::Unavailable("module execution is unavailable")
+                    ));
+                    drop(failure);
+                }
+                let expected = [
+                    usize::from(row == 1),
+                    usize::from(row == 2),
+                    usize::from(row == 3),
+                    usize::from(row == 4),
+                ];
+                assert_eq!(
+                    logs.counts().host_admission,
+                    expected,
+                    "host admission row {row}"
+                );
+                assert_eq!(logs.counts().other, 0);
+                assert_eq!(
+                    host.script.counts(),
+                    native_script::Counts {
+                        enrichment: 0,
+                        analytics: 0,
+                        bidder_calls: 0
+                    }
+                );
+                assert_eq!(host.executor.state(), (false, false));
+                assert_eq!(ledger.in_use(), 0);
+                assert_eq!(gate.in_use(), 0);
+                assert_eq!(host.aux_gate.in_use(), 0);
+                assert_eq!(host.aux_work.in_use(), 0);
+            }
+        }
+
         fn construction_pair(binding: &NativeBinding<'_>) {
             // Execute the unchanged non-invoked positive before the intended fence RED.
             for enrichment in [false, true] {
@@ -4719,7 +4889,9 @@ mod tests {
                     i64::from(advertised),
                 ));
                 host.mode = mode;
+                let logs = super::finite_tcf::LogScope::new();
                 let (mut response, ledger, gate) = host.run_owned_debug(corpus, true);
+                assert_eq!(logs.counts().construction_exceeded, usize::from(enrichment));
                 let wire = to_value(response.response()).unwrap();
                 let debug_warnings = wire["ext"]["warnings"]
                     .as_object()
@@ -5869,6 +6041,7 @@ mod tests {
                 assert_eq!(response.response().id, "fake_module_auction");
             }
             admission_limits(binding);
+            host_capability_admission(binding);
             construction_pair(binding);
             timing_and_role_boundaries();
             response_metadata_siblings(binding);
@@ -6566,9 +6739,11 @@ mod tests {
             pub(super) metadata_invalid: usize,
             pub(super) timing_infeasible: usize,
             pub(super) demand_exceeded: usize,
+            pub(super) host_admission: [usize; 4],
+            pub(super) construction_exceeded: usize,
         }
         thread_local! { static LOGS: Cell<Logs> = const { Cell::new(Logs {
-            active: false, missing: 0, denied: 0, other: 0, started: 0, acknowledged: 0, uncompleted: 0, enrichment: 0, analytics_denied: 0, metadata_invalid: 0, timing_infeasible: 0, demand_exceeded: 0,
+            active: false, missing: 0, denied: 0, other: 0, started: 0, acknowledged: 0, uncompleted: 0, enrichment: 0, analytics_denied: 0, metadata_invalid: 0, timing_infeasible: 0, demand_exceeded: 0, host_admission: [0; 4], construction_exceeded: 0,
         }) }; }
         struct Logger;
         impl log::Log for Logger {
@@ -6601,6 +6776,11 @@ mod tests {
                         Some(b"general_bid_metadata_invalid") => &mut state.metadata_invalid,
                         Some(b"module_timing_infeasible") => &mut state.timing_infeasible,
                         Some(b"module_demand_exceeded") => &mut state.demand_exceeded,
+                        Some(b"module_transport_unavailable") => &mut state.host_admission[0],
+                        Some(b"module_analytics_host_unavailable") => &mut state.host_admission[1],
+                        Some(b"module_analytics_funding_unavailable") => &mut state.host_admission[2],
+                        Some(b"module_analytics_owner_mismatch") => &mut state.host_admission[3],
+                        Some(b"enrichment_construction_allowance_exceeded") => &mut state.construction_exceeded,
                         Some(
                             b"enrichment_contribution_discarded: HostExecutionDenied"
                             | b"enrichment_contribution_discarded: ActivityExecutionDenied"
@@ -7834,7 +8014,7 @@ mod tests {
             "general_settings": {
                 "fake_general_reader": {"settings": {
                     "threshold": 7_i64, "label": "reader", "tokens": ["one", "two"],
-                    "credential": "fake_owned_reference", "forbid_factory": true
+                    "extra_note": "fake_owned_reference", "forbid_factory": true
                 }},
                 "fake_general_writer": {"settings": {
                     "threshold": 13_i64, "label": "writer", "tokens": ["three"],
@@ -7859,7 +8039,7 @@ mod tests {
                 json!({
                     "fake_general_reader": {"settings": {
                         "threshold": 7_i64, "label": "reader", "tokens": ["one", "two"],
-                        "credential": "fake_owned_reference", "forbid_factory": true
+                        "extra_note": "fake_owned_reference", "forbid_factory": true
                     }},
                     "fake_general_writer": {"settings": {
                         "threshold": 13_i64, "label": "writer", "tokens": ["three"],
@@ -8119,7 +8299,7 @@ mod tests {
             json!({
                 "fake_general_reader": {"settings": {
                     "threshold": 7_i64, "label": "reader", "tokens": ["one", "two"],
-                    "credential": "fake_owned_reference", "forbid_factory": false,
+                    "extra_note": "fake_owned_reference", "forbid_factory": false,
                     "receiver_action": "reject"
                 }},
                 "fake_general_writer": {"settings": {
