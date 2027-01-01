@@ -585,7 +585,7 @@ struct DecodedSlot {
 }
 
 impl DecodedSlot {
-    const fn into_slot(self) -> Slot {
+    fn into_slot(self) -> Slot {
         Slot {
             result: self.result,
             deadline: self.deadline,
