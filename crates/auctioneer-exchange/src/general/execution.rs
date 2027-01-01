@@ -2993,6 +2993,88 @@ mod tests {
             retained_processed(&OWNERS[1], &input, &memberships, &[true]),
             Err(GeneralError::InvalidAction)
         ));
+        assert_large_shared_root_retention();
+    }
+
+    fn assert_large_shared_root_retention() {
+        use std::sync::Arc;
+
+        // Mechanism stress data, not an admission or physical-fit claim:
+        // 48 receivers share 257 long values in each of the three root lists.
+        let names: Vec<_> = (0..48_usize)
+            .map(|index| format!("fake_receiver_{index}"))
+            .collect();
+        let domains: Vec<_> = (0..0x0101_usize)
+            .map(|index| format!("fake-{index}.{}.example", "d".repeat(63)))
+            .collect();
+        let bundles: Vec<_> = (0..0x0101_usize)
+            .map(|index| format!("com.fake.{index}.{}", "b".repeat(63)))
+            .collect();
+        let categories: Vec<_> = (0..0x0101_usize)
+            .map(|index| format!("fake-{index}-{}", "c".repeat(63)))
+            .collect();
+        let mut input = request();
+        input.other.insert("badv".into(), json!(domains));
+        input.other.insert("bapp".into(), json!(bundles));
+        input.other.insert("bcat".into(), json!(categories));
+        input.other.insert("cattax".into(), json!(1_i64));
+        let memberships: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(original_index, name)| RequestedEntryFacts {
+                original_index,
+                receiver: ReceiverFacts {
+                    original_index,
+                    requested: name,
+                    canonical: "fake_bidder",
+                },
+                impression_index: 0,
+            })
+            .collect();
+        let retained =
+            retained_processed(&OWNERS[1], &input, &memberships, &vec![true; names.len()]).unwrap();
+        assert_eq!(retained.len(), names.len());
+        let root = Arc::clone(&retained.first().unwrap().root);
+        assert_eq!(
+            Arc::strong_count(&root),
+            names.len().checked_add(1).unwrap()
+        );
+        assert!(retained.iter().all(|row| Arc::ptr_eq(&root, &row.root)));
+        assert_eq!(
+            root.domains.as_ref().unwrap().as_deref(),
+            Some(domains.as_slice())
+        );
+        assert_eq!(
+            root.bundles.as_ref().unwrap().as_deref(),
+            Some(bundles.as_slice())
+        );
+        assert_eq!(
+            root.categories.as_ref().unwrap().as_deref(),
+            Some(categories.as_slice())
+        );
+        let last = names.len().checked_sub(1).unwrap();
+        let backing = super::blocking_backing(&retained, &OWNERS[1], Some(last)).unwrap();
+        assert_eq!(backing.len(), 1);
+        assert_eq!(backing.capacity(), 1);
+        let row = backing.first().unwrap();
+        assert_eq!(row.state.receiver_index, last);
+        assert_eq!(
+            row.domains.as_ref().unwrap().as_ref().unwrap().len(),
+            domains.len()
+        );
+        assert_eq!(
+            row.bundles.as_ref().unwrap().as_ref().unwrap().len(),
+            bundles.len()
+        );
+        assert_eq!(
+            row.categories.as_ref().unwrap().as_ref().unwrap().len(),
+            categories.len()
+        );
+        drop(backing);
+        let released = Arc::downgrade(&root);
+        drop(root);
+        drop(retained);
+        assert!(released.upgrade().is_none());
     }
 
     #[test]
