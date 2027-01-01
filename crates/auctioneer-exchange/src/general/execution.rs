@@ -3018,6 +3018,11 @@ mod tests {
         input.other.insert("bapp".into(), json!(bundles));
         input.other.insert("bcat".into(), json!(categories));
         input.other.insert("cattax".into(), json!(1_i64));
+        let types = vec![1_i64; 0x0101];
+        let attributes = vec![23_i64; 0x0101];
+        let banner = input.imp[0].banner.as_mut().unwrap();
+        banner.other.insert("btype".into(), json!(types));
+        banner.other.insert("battr".into(), json!(attributes));
         let memberships: Vec<_> = names
             .iter()
             .enumerate()
@@ -3056,6 +3061,7 @@ mod tests {
         let backing = super::blocking_backing(&retained, &OWNERS[1], Some(last)).unwrap();
         assert_eq!(backing.len(), 1);
         assert_eq!(backing.capacity(), 1);
+        assert_shared_media_blocking(&retained, &types, &attributes);
         let row = backing.first().unwrap();
         assert_eq!(row.state.receiver_index, last);
         assert_eq!(
@@ -3075,6 +3081,56 @@ mod tests {
         drop(root);
         drop(retained);
         assert!(released.upgrade().is_none());
+    }
+
+    fn assert_shared_media_blocking(
+        retained: &[super::RetainedBlocking],
+        types: &[i64],
+        attributes: &[i64],
+    ) {
+        let backing = super::blocking_backing(retained, &OWNERS[1], None).unwrap();
+        assert_eq!(backing.len(), 48);
+        let states = super::blocking_views(&backing).unwrap();
+        let first = states[0].impressions[0].banner.as_ref().unwrap();
+        assert_eq!(first.types, Ok(Some(types)));
+        assert_eq!(first.attributes, Ok(Some(attributes)));
+        for state in &states {
+            assert_eq!(state.impressions.len(), 1);
+            let banner = state.impressions[0].banner.as_ref().unwrap();
+            assert_eq!(banner.types, Ok(Some(types)));
+            assert_eq!(banner.attributes, Ok(Some(attributes)));
+            assert!(ptr::eq(
+                banner.types.unwrap().unwrap().as_ptr(),
+                first.types.unwrap().unwrap().as_ptr()
+            ));
+            assert!(ptr::eq(
+                banner.attributes.unwrap().unwrap().as_ptr(),
+                first.attributes.unwrap().unwrap().as_ptr()
+            ));
+        }
+    }
+
+    #[test]
+    fn aggregate_backing_reuses_shared_lists_without_changing_receiver_states() {
+        let mut input = request();
+        let domains: Vec<_> = (0..0x0101_usize)
+            .map(|index| format!("fake-{index}.{}.example", "d".repeat(63)))
+            .collect();
+        input.other.insert("badv".into(), json!(domains));
+        let retained = retained_processed(&OWNERS[1], &input, &entries(), &[true, true]).unwrap();
+        let backing = super::blocking_backing(&retained, &OWNERS[1], None).unwrap();
+        let states = super::blocking_views(&backing).unwrap();
+        assert_eq!(states.len(), 2);
+        assert_eq!(states[0].receiver_index, 3);
+        assert_eq!(states[1].receiver_index, 8);
+        let first = states[0].root.advertiser_domains.unwrap().unwrap();
+        let second = states[1].root.advertiser_domains.unwrap().unwrap();
+        assert_eq!(
+            first,
+            domains.iter().map(String::as_str).collect::<Vec<_>>()
+        );
+        assert_eq!(second, first);
+        assert!(ptr::eq(first.as_ptr(), second.as_ptr()));
     }
 
     #[test]

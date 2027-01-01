@@ -1599,6 +1599,99 @@ mod tests {
         }
     }
 
+    fn assert_static_source_registry(role: Role, populated: bool) {
+        let fixture = Fixture::new();
+        if populated {
+            fixture.add(role, "fake_static_owner");
+        }
+        let found = scan(fixture.root()).unwrap();
+        assert_eq!(found.manifests().len(), usize::from(populated));
+        assert_eq!(
+            found.linked(role, Adapter::Axum, &BTreeSet::new()).len(),
+            usize::from(populated)
+        );
+        let generated = syn::parse_file(
+            &render_sources(
+                &found,
+                fixture.root(),
+                role,
+                Adapter::Axum,
+                &BTreeSet::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let (name, expected_type) = match role {
+            Role::Enrichment => ("COMPILED_ENRICHMENT", quote! { &[EnrichmentRegistration] }),
+            Role::Analytics => ("COMPILED_ANALYTICS", quote! { &[AnalyticsRegistration] }),
+            Role::General => ("COMPILED_GENERAL", quote! { &[GeneralRegistration] }),
+        };
+        let declarations = generated
+            .items
+            .iter()
+            .filter(|item| match item {
+                syn::Item::Static(declaration) => declaration.ident == name,
+                syn::Item::Const(declaration) => declaration.ident == name,
+                _ => false,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(declarations.len(), 1, "one {name} registry is required");
+        assert!(
+            matches!(declarations[0], syn::Item::Static(_)),
+            "{name} must be syn::Item::Static, not Const; populated={populated}"
+        );
+        let syn::Item::Static(declaration) = declarations[0] else {
+            panic!("the registry must have static storage before inspecting its entries");
+        };
+        assert!(matches!(declaration.vis, syn::Visibility::Inherited));
+        assert!(matches!(
+            declaration.mutability,
+            syn::StaticMutability::None
+        ));
+        assert_eq!(
+            declaration.ty.to_token_stream().to_string(),
+            expected_type.to_string()
+        );
+        let entries = array_expression(&declaration.expr);
+        assert_eq!(entries.elems.len(), usize::from(populated));
+        if populated {
+            assert_expression(
+                field_expression(&entries.elems[0], "key"),
+                &quote! { "fake_static_owner" },
+            );
+        }
+    }
+
+    #[test]
+    fn empty_enrichment_registry_has_static_storage() {
+        assert_static_source_registry(Role::Enrichment, false);
+    }
+
+    #[test]
+    fn populated_enrichment_registry_has_static_storage() {
+        assert_static_source_registry(Role::Enrichment, true);
+    }
+
+    #[test]
+    fn empty_analytics_registry_has_static_storage() {
+        assert_static_source_registry(Role::Analytics, false);
+    }
+
+    #[test]
+    fn populated_analytics_registry_has_static_storage() {
+        assert_static_source_registry(Role::Analytics, true);
+    }
+
+    #[test]
+    fn empty_general_registry_has_static_storage() {
+        assert_static_source_registry(Role::General, false);
+    }
+
+    #[test]
+    fn populated_general_registry_has_static_storage() {
+        assert_static_source_registry(Role::General, true);
+    }
+
     #[test]
     fn general_source_wiring_also_declares_one_registration_slice_even_when_empty() {
         for populated in [false, true] {

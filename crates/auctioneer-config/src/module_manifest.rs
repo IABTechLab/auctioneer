@@ -130,3 +130,97 @@ pub struct Manifest {
     #[serde(deserialize_with = "deserialize_object")]
     pub provenance: Provenance,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Manifest, Role, SettingKind};
+    use crate::bidder_manifest::{
+        SettingKind as BidderSettingKind, SettingsSchema as BidderSettingsSchema,
+    };
+    use serde_json::json;
+
+    fn assert_module_secret_reference_refused(role: Role) {
+        let mut document = json!({
+            "key": "fake_module",
+            "role": role,
+            "factory": true,
+            "adapters": ["axum"],
+            "resource_contract": "fake_module_contract",
+            "settings": {"fields": {"fake_reference": "optional_string"}},
+            "provenance": {"origin": "local"}
+        });
+        if role != Role::General {
+            document["recipient"] = json!({"vendor_id": 42_u16, "purposes": [1_u8]});
+        }
+        let baseline = serde_json::from_value::<Manifest>(document.clone()).unwrap();
+        assert_eq!(baseline.role, role);
+        let fields = baseline.settings.unwrap().fields;
+        assert_eq!(fields.len(), 1);
+        assert!(matches!(
+            fields.get("fake_reference"),
+            Some(SettingKind::OptionalString)
+        ));
+        let baseline_toml = toml::to_string(&document).unwrap();
+        assert_eq!(
+            toml::from_str::<Manifest>(&baseline_toml).unwrap().role,
+            role
+        );
+        document["settings"]["fields"]["fake_reference"] = json!("optional_secret_reference");
+        let refused_toml = toml::to_string(&document).unwrap();
+        for (format, decoded) in [
+            (
+                "JSON",
+                serde_json::from_value::<Manifest>(document).map_err(|error| error.to_string()),
+            ),
+            (
+                "TOML",
+                toml::from_str::<Manifest>(&refused_toml).map_err(|error| error.to_string()),
+            ),
+        ] {
+            let Err(error) = decoded else {
+                panic!("{role:?} module manifests must reject secret references in {format}");
+            };
+            assert!(
+                error.contains("unknown variant"),
+                "{role:?} {format}: {error}"
+            );
+            assert!(
+                error.contains("optional_secret_reference"),
+                "{role:?} {format}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn enrichment_manifest_refuses_secret_reference_fields() {
+        assert_module_secret_reference_refused(Role::Enrichment);
+    }
+
+    #[test]
+    fn analytics_manifest_refuses_secret_reference_fields() {
+        assert_module_secret_reference_refused(Role::Analytics);
+    }
+
+    #[test]
+    fn general_manifest_refuses_secret_reference_fields() {
+        assert_module_secret_reference_refused(Role::General);
+    }
+
+    #[test]
+    fn bidder_secret_reference_fields_remain_supported() {
+        let schema = serde_json::from_value::<BidderSettingsSchema>(json!({
+            "fields": {"fake_reference": "optional_secret_reference"}
+        }))
+        .unwrap();
+        assert!(matches!(
+            schema.fields.get("fake_reference"),
+            Some(BidderSettingKind::OptionalSecretReference)
+        ));
+        let encoded = toml::to_string(&schema).unwrap();
+        let decoded: BidderSettingsSchema = toml::from_str(&encoded).unwrap();
+        assert!(matches!(
+            decoded.fields.get("fake_reference"),
+            Some(BidderSettingKind::OptionalSecretReference)
+        ));
+    }
+}

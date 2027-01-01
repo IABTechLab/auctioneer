@@ -2308,6 +2308,12 @@ mod tests {
             {
                 self.clock.advance(Duration::from_millis(4));
             }
+            if self.case == 8 {
+                self.clock.advance(Duration::from_millis(15));
+            }
+            if self.case == 9 {
+                self.clock.advance(Duration::from_millis(2));
+            }
             if self.case == 3
                 || self.case == 6 && component == Component::General("fake_host_general")
             {
@@ -2324,7 +2330,7 @@ mod tests {
     fn host_capability_logs_distinguish_missing_answers_from_exhausted_windows() {
         let (general, analytics_owner, endpoint_calls) = host_log_registrations();
         endpoint_calls.store(0, Ordering::Relaxed);
-        for case in 0_u8..8 {
+        for case in 0_u8..10 {
             testing_logger::setup();
             let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
             let source = WindowedHostSource {
@@ -2366,6 +2372,8 @@ mod tests {
                     .checked_add(Duration::from_millis(match case {
                         0 => 40,
                         6 | 7 => 1_000,
+                        8 => 60,
+                        9 => 47,
                         _ => 100,
                     }))
                     .unwrap(),
@@ -2408,7 +2416,7 @@ mod tests {
                 let expected: &[&str] = match case {
                     3 | 6 => &["general_host_ceiling_unavailable"],
                     4 => &["general_host_execution_denied"],
-                    7 => &["general_host_read_too_slow"],
+                    7 | 8 => &["general_host_read_too_slow"],
                     _ => &[],
                 };
                 assert_eq!(diagnostics, expected, "host case {case}");
