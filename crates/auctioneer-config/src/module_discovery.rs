@@ -980,6 +980,67 @@ mod tests {
     }
 
     #[test]
+    fn authoring_requires_every_adapter_without_conflating_feature_gates() {
+        for role in [Role::General, Role::Enrichment, Role::Analytics] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(role, "fake_portable");
+            Fixture::edit(&owner, role, |row| {
+                row["adapters"] = json!(["axum", "cloudflare", "fastly", "spin"])
+            });
+            let complete = scan(fixture.root()).unwrap();
+            for adapter in [
+                Adapter::Axum,
+                Adapter::Cloudflare,
+                Adapter::Fastly,
+                Adapter::Spin,
+            ] {
+                assert_eq!(complete.linked(role, adapter, &BTreeSet::new()).len(), 1);
+            }
+            for missing in 0..4 {
+                let mut adapters = vec!["axum", "cloudflare", "fastly", "spin"];
+                adapters.remove(missing);
+                Fixture::edit(&owner, role, |row| row["adapters"] = json!(adapters));
+                let error = scan(fixture.root()).unwrap_err();
+                assert!(
+                    error.contains("module authoring currently requires all four adapters"),
+                    "{error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn module_manifest_diagnostics_identify_the_file_owner_and_parser_reason() {
+        let fixture = Fixture::new();
+        let directory = fixture.add(Role::General, "fake_diagnostic");
+        scan(fixture.root()).unwrap();
+        Fixture::edit(&directory, Role::General, |row| {
+            row["resource_contract"] = json!("")
+        });
+        let error = scan(fixture.root()).unwrap_err();
+        assert!(error.contains("fake_diagnostic"), "{error}");
+        assert!(
+            error.contains(&directory.join("general.toml").display().to_string()),
+            "{error}"
+        );
+        assert!(
+            error.contains("module resource contract identity invalid"),
+            "{error}"
+        );
+        Fixture::edit(&directory, Role::General, |row| {
+            row["resource_contract"] = json!("fake_contract");
+            row["settings"] = json!({"fields": {"token": "optional_secret_reference"}});
+        });
+        let error = scan(fixture.root()).unwrap_err();
+        assert!(
+            error.contains(&directory.join("general.toml").display().to_string()),
+            "{error}"
+        );
+        assert!(error.contains("unknown variant"), "{error}");
+        assert!(error.contains("optional_secret_reference"), "{error}");
+    }
+
+    #[test]
     fn feature_adapter_and_declaration_membership_are_independent() {
         let fixture = Fixture::new();
         let owner = fixture.add(Role::General, "fake_guard");
