@@ -1481,7 +1481,7 @@ mod tests {
                     assert_eq!(outcome.failure, Some(error));
                     assert_eq!(outcome.warnings, [denial]);
                 }
-                super::Stop::Warning(_) => unreachable!(),
+                super::Stop::Warning(_) => panic!("unexpected warning in cutoff/fatal-stop cases"),
             }
         }
     }
@@ -1500,16 +1500,16 @@ mod tests {
                 allow_fetch: false,
                 ..allowed()
             };
-            let first = block_on(super::execute_owner(
+            let Err(first) = block_on(super::execute_owner(
                 &mut root,
                 &input,
                 &FORBIDDEN,
                 denied_host,
                 &mut fence,
                 &mut outcome.invoked,
-            ))
-            .err()
-            .expect("the denied owner's callback must not run");
+            )) else {
+                panic!("the denied owner's callback must not run");
+            };
             assert!(matches!(
                 first,
                 super::Stop::Warning(EnrichmentWarningKind::HostExecutionDenied)
@@ -1520,16 +1520,16 @@ mod tests {
             } else {
                 fence.cutoff
             };
-            let second = block_on(super::execute_owner(
+            let Err(second) = block_on(super::execute_owner(
                 &mut root,
                 &input,
                 &NORMAL,
                 allowed(),
                 &mut fence,
                 &mut outcome.invoked,
-            ))
-            .err()
-            .expect("the fence must stop the later owner before construction");
+            )) else {
+                panic!("the fence must stop the later owner before construction");
+            };
             assert!(!super::record_stop(&mut outcome, NORMAL.key, second));
             let denial = warning(FORBIDDEN.key, EnrichmentWarningKind::HostExecutionDenied);
             if expire_original {

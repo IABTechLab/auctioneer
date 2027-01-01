@@ -262,7 +262,11 @@ mod tests {
                         Outcome::Error(
                             FanoutError::Preflight | FanoutError::OversizeRequest { .. },
                         ) => auctioneer_exchange::TransportReach::NotReached,
-                        _ => auctioneer_exchange::TransportReach::Reached,
+                        Outcome::Body(_)
+                        | Outcome::Uncertified(_)
+                        | Outcome::Syntax
+                        | Outcome::Empty
+                        | Outcome::Error(_) => auctioneer_exchange::TransportReach::Reached,
                     },
                     result: match outcome {
                         Outcome::Body(body) => Ok(BidderHttpResponse::from_transport(

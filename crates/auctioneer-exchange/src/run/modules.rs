@@ -1652,9 +1652,9 @@ mod tests {
         elapsed: Duration,
     ) -> BidderCallResult {
         BidderCallResult {
-            transport_reach,
             result,
             elapsed,
+            transport_reach,
         }
     }
 

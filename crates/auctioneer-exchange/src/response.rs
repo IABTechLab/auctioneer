@@ -335,8 +335,8 @@ mod tests {
     #[test]
     fn invalid_request_no_bid_code_requires_only_undispatched_nonempty_bundles() {
         for (dispatched, failed, expected_nbr) in [
-            (false, false, Some(2)),
-            (false, true, Some(2)),
+            (false, false, Some(2_i32)),
+            (false, true, Some(2_i32)),
             (true, false, None),
             (true, true, None),
         ] {

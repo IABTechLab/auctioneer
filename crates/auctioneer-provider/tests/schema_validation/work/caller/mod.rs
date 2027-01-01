@@ -3541,6 +3541,7 @@ fn finish_enrichment(
         return Err(unavailable());
     }
     if outcome.failure.is_some() && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
+        log::warn!(target: "auctioneer::modules", "enrichment_stage_unavailable");
         let message = "enrichment stage unavailable";
         bookkeeping.warning(message)?;
         warnings.push(ErrorEntry {
@@ -3558,6 +3559,7 @@ fn finish_enrichment(
         ) {
             Ok(stamp) => stamp,
             Err(ModuleTimingError::WindowUnavailable) => {
+                log::warn!(target: "auctioneer::modules", "enrichment_bidder_window_unavailable");
                 let message = "enrichment bidder window unavailable";
                 bookkeeping.warning(message)?;
                 warnings.push(ErrorEntry { code: 10999, message: message.into(), });

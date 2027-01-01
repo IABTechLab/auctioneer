@@ -1252,6 +1252,7 @@ pub(crate) mod tests {
     use futures::stream;
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
+    use std::future::pending;
     use std::io::Read as _;
     use std::iter::repeat_with;
     use std::mem;
@@ -2637,7 +2638,7 @@ pub(crate) mod tests {
             ) -> Result<auctioneer_provider::BidderHttpResponse, auctioneer_provider::ProxyError>
             {
                 self.0.set(self.0.get().saturating_add(1));
-                std::future::pending().await
+                pending().await
             }
         }
 

@@ -80,6 +80,33 @@ mod tests {
         serde_json::from_str(part["body"].as_str().unwrap()).unwrap()
     }
 
+    fn assert_collected_debug_rows(
+        value: &Value,
+        alias: &str,
+        calls: usize,
+        headers: bool,
+        complete: bool,
+    ) -> usize {
+        let rows = value["httpcalls"][alias].as_array().unwrap();
+        assert!(!rows.is_empty());
+        let kept = rows.len();
+        assert_eq!(value["dropped_calls"], calls - kept);
+        if !headers {
+            assert_eq!(kept, calls.min(64));
+        }
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row["call_index"], index);
+            assert_eq!(projected(&row["request"]), json!({"test": 1_i32}));
+            if complete {
+                assert_eq!(row["response"]["status"], 204_i32);
+                assert_eq!(row["response"]["body_status"], "empty");
+            } else {
+                assert!(row.get("response").is_none());
+            }
+        }
+        kept
+    }
+
     #[test]
     fn sealed_projector_peak_fits_streaming_components_at_node_depth_and_escape_bounds() {
         let mut forest = vec![json!({"": []}); 1363];
@@ -225,23 +252,7 @@ mod tests {
                 let peak = capture_peak.max(retained + conversion_peak);
                 assert!(retained <= MAX_DEBUG_RETAINED_BYTES);
                 assert!(u64::try_from(wire.len()).unwrap() <= MAX_DEBUG_SERIALIZED_BYTES);
-                let rows = value["httpcalls"][&alias].as_array().unwrap();
-                assert!(!rows.is_empty());
-                let kept = rows.len();
-                assert_eq!(value["dropped_calls"], calls - kept);
-                if !headers {
-                    assert_eq!(kept, calls.min(64));
-                }
-                for (index, row) in rows.iter().enumerate() {
-                    assert_eq!(row["call_index"], index);
-                    assert_eq!(projected(&row["request"]), json!({"test": 1_i32}));
-                    if complete {
-                        assert_eq!(row["response"]["status"], 204_i32);
-                        assert_eq!(row["response"]["body_status"], "empty");
-                    } else {
-                        assert!(row.get("response").is_none());
-                    }
-                }
+                let kept = assert_collected_debug_rows(&value, &alias, calls, headers, complete);
                 let conversion_funded = MAX_DEBUG_RETAINED_BYTES * DEBUG_CONVERSION_RETAINED_FACTOR
                     + (u64::try_from(kept).unwrap() * DEBUG_ROW_VALUE_NODES
                         + DEBUG_OUTER_VALUE_NODES)

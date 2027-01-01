@@ -333,11 +333,14 @@ mod tests {
 
     #[test]
     fn large_reversed_restrictions_preserve_duplicates_and_never_resurrect() {
-        let count: usize = 65_536;
+        let count: usize = 0x0001_0000;
         let mut entries = vec![true; count];
         entries[2] = false;
         let mut scratch = vec![true; count];
-        let mut indices: Vec<_> = (0..count).rev().filter(|value| value % 2 == 0).collect();
+        let mut indices: Vec<_> = (0..count)
+            .rev()
+            .filter(|value| value.is_multiple_of(2))
+            .collect();
         indices.push(0);
         let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
         mask.restrict_to(&indices).unwrap();
@@ -352,7 +355,7 @@ mod tests {
         assert_eq!(kept.last(), Some(&count.checked_sub(2).unwrap()));
         assert!(
             kept.windows(2)
-                .all(|pair| pair[0].checked_add(2) == Some(pair[1]))
+                .all(|pair| matches!(pair, [left, right] if left.checked_add(2) == Some(*right)))
         );
     }
 }

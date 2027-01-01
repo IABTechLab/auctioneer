@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn large_sparse_reversed_masks_accept_duplicates_without_resurrection() {
-        let count: usize = 65_536;
+        let count: usize = 0x0001_0000;
         let last = count.checked_sub(1).unwrap();
         let scope: Vec<_> = (0..count)
             .map(|index| index.checked_mul(3).unwrap())
@@ -364,7 +364,7 @@ mod tests {
             count.checked_div(2).unwrap().checked_sub(1).unwrap()
         );
         for (index, kept) in mask.iter().enumerate() {
-            assert_eq!(*kept, index % 2 == 1 && index != last);
+            assert_eq!(*kept, !index.is_multiple_of(2) && index != last);
         }
     }
 

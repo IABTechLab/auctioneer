@@ -1903,9 +1903,9 @@ pub(super) const fn layouts() -> [super::LayoutRow; 18] {
 mod tests {
     use super::{
         GeneralExecution, GeneralExecutionError, GeneralExecutionInput, GeneralInstances,
-        GeneralWarning, GeneralWarningKind, ProcessedDecision, ProjectionBinding, ScopedBid,
-        construct_instances, general_population, plan_entries, record_drops, retained_processed,
-        validate_entries,
+        GeneralWarning, GeneralWarningKind, OwnedRoot, ProcessedDecision, ProjectionBinding,
+        ScopedBid, construct_instances, general_population, plan_entries, record_drops,
+        retained_processed, validate_entries,
     };
     use crate::context::RequestConstructionLimits;
     use crate::fanout::{AuctionDeadline, TmaxSource};
@@ -1950,7 +1950,8 @@ mod tests {
     use serde_json::json;
     use std::io::{self, Write as _};
     use std::{
-        ptr,
+        ptr, slice,
+        sync::Weak,
         time::{Duration, Instant},
     };
 
@@ -3014,7 +3015,10 @@ mod tests {
             assert_eq!(input.other["badv"], json!(["fake_first", "fake_second"]));
             assert_eq!(execution.blocking.len(), 1);
             let state = execution.blocking.first().unwrap();
-            assert!(ptr::eq(state.owner, &OWNERS[1]));
+            assert!(ptr::eq(
+                ptr::from_ref(state.owner),
+                ptr::from_ref(&OWNERS[1])
+            ));
             assert_eq!(state.receiver_index, 8);
             assert_eq!(Arc::strong_count(&state.root), 1);
         }
@@ -3052,7 +3056,6 @@ mod tests {
 
     #[test]
     fn response_reader_observes_the_latest_unique_processed_and_receiver_union() {
-        use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
         static STAGES: [GeneralStageRegistration; 5] = capabilities(&[], &[], true, true);
         static OWNER: GeneralRegistration = GeneralRegistration {
@@ -3069,7 +3072,7 @@ mod tests {
                 all_processed_bid_responses: vec![OWNER.key.to_owned()],
                 ..GeneralStages::default()
             },
-            std::slice::from_ref(&OWNER),
+            slice::from_ref(&OWNER),
         )
         .unwrap();
         let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
@@ -3091,32 +3094,10 @@ mod tests {
             })?;
             Ok(ReceiverDecision::Continue)
         };
-        let check = |state: &OwnBlockingState<'_>| {
-            let domains: &[&str] = match state.receiver_index {
-                3 => &["publisher.example", "processed.example", "receiver.example"],
-                8 => &["publisher.example", "processed.example"],
-                _ => panic!("foreign receiver state"),
-            };
-            assert_eq!(state.root.advertiser_domains, Ok(Some(domains)));
-            assert_eq!(state.root.app_bundles, Ok(Some(&[][..])));
-            assert_eq!(state.root.categories, Ok(None));
-            assert_eq!(state.root.taxonomy, Err(MalformedBlockingField));
-            assert_eq!(state.impressions.len(), 1);
-            assert_eq!(state.impressions[0].original_index, 0);
-            let types: &[i64] = if state.receiver_index == 3 {
-                &[1, 2]
-            } else {
-                &[1]
-            };
-            assert_eq!(
-                state.impressions[0].banner.as_ref().unwrap().types,
-                Ok(Some(types))
-            );
-        };
         let raw = |facts: &RawResponseFacts<'_>, _actions: &mut dyn RawResponseActions| {
             let state = facts.blocking_state.expect("latest owner snapshot");
             assert_eq!(state.receiver_index, facts.receiver.original_index);
-            check(state);
+            assert_latest_owner_union(state);
             raw_calls.fetch_add(1, Ordering::Relaxed);
             Ok(())
         };
@@ -3125,7 +3106,7 @@ mod tests {
             assert_eq!(facts.blocking_states[0].receiver_index, 3);
             assert_eq!(facts.blocking_states[1].receiver_index, 8);
             for state in facts.blocking_states {
-                check(state);
+                assert_latest_owner_union(state);
             }
             aggregate_calls.fetch_add(1, Ordering::Relaxed);
             Ok(())
@@ -3149,9 +3130,46 @@ mod tests {
         input
             .other
             .insert("cattax".into(), json!("fake_wrong_type"));
+        let processed_root = assert_latest_request_union(&mut execution, &mut input, &OWNER);
+        assert_latest_response_union(&mut execution);
+        assert_eq!(raw_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(aggregate_calls.load(Ordering::Relaxed), 1);
+        drop(execution);
+        assert!(processed_root.upgrade().is_none());
+    }
+
+    fn assert_latest_owner_union(state: &OwnBlockingState<'_>) {
+        let domains: &[&str] = match state.receiver_index {
+            3 => &["publisher.example", "processed.example", "receiver.example"],
+            8 => &["publisher.example", "processed.example"],
+            _ => panic!("foreign receiver state"),
+        };
+        assert_eq!(state.root.advertiser_domains, Ok(Some(domains)));
+        assert_eq!(state.root.app_bundles, Ok(Some(&[][..])));
+        assert_eq!(state.root.categories, Ok(None));
+        assert_eq!(state.root.taxonomy, Err(MalformedBlockingField));
+        assert_eq!(state.impressions.len(), 1);
+        assert_eq!(state.impressions[0].original_index, 0);
+        let types: &[i64] = if state.receiver_index == 3 {
+            &[1, 2]
+        } else {
+            &[1]
+        };
+        assert_eq!(
+            state.impressions[0].banner.as_ref().unwrap().types,
+            Ok(Some(types))
+        );
+    }
+
+    fn assert_latest_request_union(
+        execution: &mut GeneralExecution<'_, '_>,
+        input: &mut BidRequest,
+        owner: &'static GeneralRegistration,
+    ) -> Weak<OwnedRoot> {
+        use std::sync::Arc;
         let processed_outcome = execution
             .processed(
-                &mut input,
+                input,
                 &entries(),
                 &PrivacyContext::allow_all_no_scrub(),
                 &Host::default(),
@@ -3165,11 +3183,10 @@ mod tests {
             &execution.blocking[1].root
         ));
         let processed_root = Arc::downgrade(&execution.blocking[0].root);
-        let mut first = input;
-        for _ in 0..2 {
+        for _ in 0..2_usize {
             let previous = Arc::downgrade(&execution.blocking[0].root);
             let receiver_outcome = execution
-                .receiver(&mut first, &receiver(), &[0], disclosure(GeoMode::Pass))
+                .receiver(input, &receiver(), &[0], disclosure(GeoMode::Pass))
                 .unwrap();
             assert_eq!(receiver_outcome.decision, ReceiverDecision::Continue);
             assert!(receiver_outcome.warnings.is_empty());
@@ -3180,24 +3197,28 @@ mod tests {
             ));
             assert_eq!(Arc::strong_count(&execution.blocking[0].root), 1);
             assert_eq!(processed_root.strong_count(), 1);
-            if !std::sync::Weak::ptr_eq(&previous, &processed_root) {
+            if !Weak::ptr_eq(&previous, &processed_root) {
                 assert!(previous.upgrade().is_none());
             }
         }
         assert_eq!(
-            first.other["badv"],
+            input.other["badv"],
             json!(["publisher.example", "processed.example", "receiver.example"])
         );
-        let raw_backing = super::blocking_backing(&execution.blocking, &OWNER, Some(3)).unwrap();
+        let raw_backing = super::blocking_backing(&execution.blocking, owner, Some(3)).unwrap();
         assert_eq!(raw_backing.len(), 1);
         assert_eq!(raw_backing.capacity(), 1);
         assert_eq!(raw_backing[0].state.receiver_index, 3);
         assert!(
-            super::blocking_backing(&execution.blocking, &OWNER, Some(99))
+            super::blocking_backing(&execution.blocking, owner, Some(99))
                 .unwrap()
                 .is_empty()
         );
         drop(raw_backing);
+        processed_root
+    }
+
+    fn assert_latest_response_union(execution: &mut GeneralExecution<'_, '_>) {
         let bids = [bid("fake_first_bid"), bid("fake_second_bid")];
         let [_, second] = entries();
         for (recipient, candidate) in [
@@ -3213,10 +3234,6 @@ mod tests {
             .unwrap();
         assert_eq!(aggregate_outcome.keep, [true, true]);
         assert!(aggregate_outcome.warnings.is_empty());
-        assert_eq!(raw_calls.load(Ordering::Relaxed), 2);
-        assert_eq!(aggregate_calls.load(Ordering::Relaxed), 1);
-        drop(execution);
-        assert!(processed_root.upgrade().is_none());
     }
 
     #[test]
