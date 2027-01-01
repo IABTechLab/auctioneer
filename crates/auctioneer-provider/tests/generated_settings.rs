@@ -91,7 +91,7 @@ mod tests {
         fs::create_dir_all(&directory).unwrap();
         let declaration = serde_json::json!({
             "key": key, "role": "general", "factory": false,
-            "adapters": ["fastly"], "resource_contract": "fake_namespace_contract",
+            "adapters": ["axum", "cloudflare", "fastly", "spin"], "resource_contract": "fake_namespace_contract",
             "stages": {"bidder_request": {"facts": [], "may_add_blocking": false}},
             "provenance": {"origin": "local"}
         });

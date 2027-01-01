@@ -38,9 +38,8 @@ impl AnalyticsReceivers {
         }
         bounded_slots::<(BidderName, bool, bool, bool)>(capacity)?;
         if names
-            .iter()
-            .enumerate()
-            .any(|(index, name)| names.iter().take(index).any(|prior| prior == name))
+            .windows(2)
+            .any(|pair| matches!(pair, [earlier, later] if earlier >= later))
         {
             return Err(AnalyticsProjectionError::InvalidInput);
         }
@@ -57,10 +56,13 @@ impl AnalyticsReceivers {
         name: &BidderName,
         result_is_ok: bool,
     ) -> Result<(), AnalyticsProjectionError> {
+        let index = self
+            .receivers
+            .binary_search_by(|row| row.0.cmp(name))
+            .map_err(|_missing| AnalyticsProjectionError::InvalidInput)?;
         let row = self
             .receivers
-            .iter_mut()
-            .find(|row| &row.0 == name)
+            .get_mut(index)
             .ok_or(AnalyticsProjectionError::InvalidInput)?;
         row.1 = true;
         row.2 |= result_is_ok;
@@ -157,7 +159,6 @@ fn authorized_recipients(
     let source = input
         .host_restrictions
         .ok_or(AnalyticsProjectionError::HostUnavailable)?;
-    let mut denied = false;
     for (index, &owner) in input.selected.iter().enumerate() {
         if input
             .selected
@@ -175,28 +176,27 @@ fn authorized_recipients(
             &owner.recipient,
             Some(host),
         ) else {
-            log::warn!(target: "auctioneer::modules", "analytics_recipient_unavailable");
+            log::warn!(target: "auctioneer::modules", "analytics_recipient_unavailable; owner={}", owner.key);
             continue;
         };
         if derived_analytics_allowed(input.reads, &owner.data_access, &grants) {
             recipients.push((owner, grants));
         } else {
-            denied = true;
+            log::info!(target: "auctioneer::modules", "analytics_recipient_denied; owner={}", owner.key);
         }
-    }
-    if denied {
-        log::info!(target: "auctioneer::modules", "analytics_recipient_denied");
     }
     Ok(recipients)
 }
 
 fn validate_terminal(input: &AnalyticsTerminalInput<'_>) -> Result<(), AnalyticsProjectionError> {
-    for (index, row) in input.receivers.iter().enumerate() {
-        let duplicate = input
-            .receivers
-            .iter()
-            .take(index)
-            .any(|prior| prior.requested == row.requested);
+    if input
+        .receivers
+        .windows(2)
+        .any(|pair| matches!(pair, [earlier, later] if earlier.requested >= later.requested))
+    {
+        return Err(AnalyticsProjectionError::InvalidInput);
+    }
+    for row in input.receivers {
         let invalid_terminal = (row.successful || row.failed) && !row.attempted;
         let unbound_attempt = row.attempted
             && !input
@@ -204,12 +204,16 @@ fn validate_terminal(input: &AnalyticsTerminalInput<'_>) -> Result<(), Analytics
                 .bundles
                 .get(row.requested)
                 .is_some_and(|bundle| bundle.dispatched);
-        if duplicate || invalid_terminal || unbound_attempt {
+        if invalid_terminal || unbound_attempt {
             return Err(AnalyticsProjectionError::InvalidInput);
         }
     }
     if input.response.bundles.iter().any(|(name, bundle)| {
-        bundle.dispatched && !input.receivers.iter().any(|row| row.requested == name)
+        bundle.dispatched
+            && input
+                .receivers
+                .binary_search_by(|row| row.requested.cmp(name))
+                .is_err()
     }) {
         return Err(AnalyticsProjectionError::InvalidInput);
     }

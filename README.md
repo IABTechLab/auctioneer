@@ -44,6 +44,7 @@ see the [vision](vision.md) for the distinction from the existing library.
 - **Signed user sync**: `/cookie_sync`, `/setuid`, `/getuids`, and the preflight use the generated App; issued UID state requires a MAC envelope. [Recorded native and Chromium loopback checks](docs/superpowers/plans/2026-09-30-usersync-verification.md) do not establish third-party-cookie acceptance or hosted-provider readiness.
 - **Bounded diagnostics**: permission-gated capture and sanitized projection into auction `ext.debug` are implemented. [Local diagnostic and qualification evidence](docs/testing/evidence/diagnostics-qualification-verification-20261015.md) retains explicit provider, resource, and publisher-readiness limitations.
 - **Controlled-native bidder delivery**: source registration is generated, and all 14 priority selected flows, including Sharethrough, Rubicon, and APS, are implemented under the [approved native contract](docs/superpowers/specs/2026-10-30-controlled-native-bidders-completion-design.md). [Recorded local acceptance](docs/testing/evidence/controlled-native-bidders-20261030.md) is not full-catalog completion or complete worst-case resource certification. New priority publications are native-only and inactive by default; existing guest publications remain unchanged.
+- **Request-scoped modules**: discovered General hooks, contextual enrichment and post-egress analytics controllers use the single runtime policy. No production module ships by default. Activation requires accepted host timing, resource and privacy facts; controller tests do not certify physical adapter readiness.
 
 Complete resource certification is outstanding; affected guest production
 readiness remains blocked. Hosted execution, Trusted Server embedding, and
@@ -59,8 +60,8 @@ The next priorities are direct Trusted Server embedding and a selected-bidder
 publisher pilot, then demand-led bidder expansion. Stored requests/accounts,
 currency/multibid/auction identity, creative caching, and full video delivery
 follow. Other shared parity work covers first-party data, floors/adjustments,
-AMP/native, privacy/transparency, compressed ingress, hooks/modules,
-metrics/analytics, and browser privacy compatibility. Residual full-catalog
+AMP/native, privacy/transparency, compressed ingress,
+metrics and browser privacy compatibility. Further module implementations and physical certification remain separate from the existing controllers. Residual full-catalog
 migration remains distinct from priority-flow delivery and bidder expansion.
 These plans do not claim implementation or production readiness.
 
@@ -169,7 +170,7 @@ unavailable HTTP 500 category and operator diagnostic
 certificate; no shipped adapter is declared module-ready by the native fixture.
 
 Module operator diagnostics use the `auctioneer::modules` log target and bounded
-fixed messages, never rejected config values or request aliases. Most messages
+fixed messages and compiled module keys, never rejected config values or request aliases. Most messages
 are reason names; the three quoted sentence messages below are also fixed:
 
 | Reason | Operator action |
@@ -184,8 +185,11 @@ are reason names; the three quoted sentence messages below are also fixed:
 | `general_host_ceiling_unavailable` | Supply the missing role-specific host answer; a policy push does not supply host capabilities. |
 | `general_host_read_too_slow` | Bring the host lookup within its qualified synchronous bound. |
 | `general_host_execution_denied` | Check the host's execution ceiling; the owner was deliberately skipped. |
+| `general_required_facts_unavailable` | Supply the declared protected facts and permissions; this hook was skipped. |
+| `general_callback_failed` / `general_action_discarded` / `general_work_limit_exceeded` | Inspect the compiled owner and stage; its change was discarded or its callback failed/exceeded its work bound. Ordinary policy rejection does not emit these warnings. |
 | `enrichment_contribution_discarded` | Inspect the fixed classification and compiled owner; that contribution was not committed. |
 | `enrichment_stage_unavailable` / `enrichment_bidder_window_unavailable` | Supply any missing enrichment host answer; check effective tmax, stage latency and the protected bidder/construction window. |
+| `enrichment_host_read_too_slow` | Bring this compiled owner's host lookup within its qualified synchronous bound; no enrichment owner runs with an unavailable answer. |
 | `enrichment_construction_allowance_exceeded` / `enrichment_dispatch_window_unavailable` | Check construction/credential latency against the configured allowance and original dispatch window. No unsent batch is dispatched. |
 | `general_bid_metadata_invalid` | Inspect the compiled bidder's metadata conversion; valid sibling bids survive. |
 | `general_response_diagnostic_omitted` | Check the funded response-bookkeeping capacity; the omitted warning does not restore refused bids. |
@@ -193,12 +197,15 @@ are reason names; the three quoted sentence messages below are also fixed:
 | `analytics_response_not_completed` | Delivery was not started because response egress did not complete successfully. |
 | `analytics_expired` / `analytics_clock_regressed` / `analytics_window_unavailable` | Check the productive lifetime and monotonic host clock. |
 | `analytics_executor_unavailable` / `analytics_executor_capacity_unavailable` | Supply an available executor with funded capacity. |
-| `analytics_recipient_unavailable` / `analytics_access_denied` | Check the selected recipient's required facts and current privacy/authorization decision; no denied delivery is attempted. |
+| `analytics_recipient_unavailable` | Check the selected recipient's required facts and current privacy/authorization decision; no denied delivery is attempted. |
+| `analytics_recipient_denied` (INFO) | This compiled recipient was intentionally withheld by privacy/activity or derived-data authorization; no delivery is attempted. |
 | `analytics_capacity_unavailable` / `analytics_work_limit_exceeded` | Check accepted analytics storage/work funding and recipient execution against its qualified bounds. |
 | `analytics_endpoint_invalid` / `analytics_construction_discarded` | Correct the recipient's admitted endpoint or bounded request construction; no discarded request is sent. |
 | `analytics_transport_failed` / `analytics_transport_count_invalid` / `analytics_acknowledgement_failed` | Inspect the host transport's availability, result cardinality and bounded acknowledgement handling. |
-| "analytics auxiliary admission unavailable" | Check post-egress auxiliary funding and capacity; delivery was not admitted. |
-| "analytics outcome projection unavailable" | Check funded outcome-projection capacity; no unfunded analytics summary is handed off. |
+| "analytics auxiliary admission unavailable" | Check post-egress auxiliary funding/capacity and the remaining productive lifetime; delivery was not admitted. |
+| "analytics outcome projection unavailable" | Check funded outcome-projection capacity and missing/slow analytics host answers; no valid summary was handed off. |
+
+`analytics_access_denied` is a defensive delivery-time recheck failure, not a normal admission outcome. Analytics terminal statuses include `owner=<compiled key>`; shared transport errors use neutral outbound-call text, with module role/key attribution on failed module batches.
 | "general final diagnostic omitted: response metadata capacity unavailable" | Check funded response-bookkeeping capacity; the diagnostic was omitted. |
 
 Analytics completion failures retain their typed terminal classifications;

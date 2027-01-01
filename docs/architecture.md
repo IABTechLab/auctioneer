@@ -136,10 +136,15 @@ flowchart LR
     Host --> Core["auctioneer-core: HTTP and host integration"]
     Core --> Exchange["auctioneer-exchange: auction orchestration"]
     Exchange --> Privacy["auctioneer-privacy: policy decisions"]
+    Exchange --> General["Local General request/response hooks"]
+    Exchange --> Enrichment["Contextual enrichment before bidder construction"]
+    Enrichment --> Fanout
     Exchange --> Bidders["auctioneer-provider: request / response conversion"]
     Exchange --> Fanout["Auctioneer fanout bridge"]
     Fanout --> Outbound["EdgeZero outbound HTTP"]
     Outbound --> Remote["External bidder endpoints"]
+    Core --> Analytics["Analytics after successful response completion"]
+    Analytics --> Fanout
     Store["Provider config / secret stores"] --> Host
     Baked["Embedded config + GVL/GCL data"] --> Core
 ```
@@ -452,7 +457,7 @@ operator runtime config
 
 The authoring file [`auctioneer.toml`](../auctioneer.toml) is the direct payload:
 required root `schema_version = 1`, `host`, `account_defaults`, `accounts`,
-`bidders`, `features` and `floor_currency`. There are no baked/startup/runtime
+`bidders`, `features`, `floor_currency` and `modules`. There are no baked/startup/runtime
 root wrappers, source modes or backward wire aliases. Builds never read operator
 policy. The SDK trait wrapper preserves model and wire layout. Accounts are carried in that runtime
 blob, not fetched from separate account records. Runtime-field environment

@@ -60,7 +60,7 @@ impl ModuleTransport for ModuleTransportAdapter<'_> {
 /// General refuses before reading clocks or touching shared capacity.
 pub(crate) async fn drive_modules(
     role: Role,
-    _key: &'static str,
+    key: &'static str,
     calls: Vec<BidderCall>,
     cutoff: MonotonicInstant,
     fetch: &BoundedFetch,
@@ -70,7 +70,15 @@ pub(crate) async fn drive_modules(
     match role {
         Role::General => Err(FanoutInternalError::NoOutboundCapability),
         Role::Enrichment | Role::Analytics => {
-            drive_until(calls, cutoff, host, fetch, fetch.limits(), gate).await
+            let result = drive_until(calls, cutoff, host, fetch, fetch.limits(), gate).await;
+            let failed = match &result {
+                Ok(results) => results.iter().any(|call| call.result.is_err()),
+                Err(_) => true,
+            };
+            if failed {
+                log::warn!(target: "auctioneer::fanout", "module_outbound_error; role={}; owner={key}", role.name());
+            }
+            result
         }
     }
 }

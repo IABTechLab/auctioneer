@@ -151,7 +151,7 @@ impl GeneralModule for FakeGeneral<'_> {
         actions: &mut dyn AggregateActions,
     ) -> Result<(), GeneralError> {
         if let Some(program) = &self.program {
-            return program.aggregate.apply_aggregate(actions);
+            return program.aggregate.apply_aggregate(facts, actions);
         }
         self.aggregate.map_or(Ok(()), |hook| hook(facts, actions))
     }

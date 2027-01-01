@@ -52,16 +52,34 @@ pub fn scan(crate_dir: &Path) -> Result<Discovery, String> {
                 .map_err(|error| error.to_string())?;
             let file = directory.join(format!("{}.toml", role.name()));
             let bytes = build_catalog::read_file(&file).map_err(|error| error.to_string())?;
-            let text =
-                from_utf8(&bytes).map_err(|_error| "non UTF-8 module manifest".to_owned())?;
-            let manifest: Manifest =
-                toml::from_str(text).map_err(|_error| "invalid module manifest".to_owned())?;
-            validate(&directory, role, &manifest, &cargo.features)?;
+            let text = from_utf8(&bytes).map_err(|error| {
+                format!(
+                    "non UTF-8 module manifest\nmanifest: {}\n{error}",
+                    file.display()
+                )
+            })?;
+            let manifest: Manifest = toml::from_str(text).map_err(|error| {
+                format!(
+                    "invalid module manifest\nmanifest: {}\n{error}",
+                    file.display()
+                )
+            })?;
+            validate(&directory, role, &manifest, &cargo.features).map_err(|error| {
+                format!(
+                    "{error}\nmanifest: {}\nmodule: {}",
+                    file.display(),
+                    manifest.key
+                )
+            })?;
             if manifests
                 .keys()
                 .any(|key| simple_fold_eq(key, &manifest.key))
             {
-                return Err("ambiguous module identity".into());
+                return Err(format!(
+                    "ambiguous module identity\nmanifest: {}\nmodule: {}",
+                    file.display(),
+                    manifest.key
+                ));
             }
             let key = manifest.key.clone();
             build_catalog::validate_provenance_data(
@@ -226,6 +244,17 @@ fn validate(
     if row.adapters.is_empty() || !distinct(&row.adapters) {
         return Err("module adapter declarations invalid".into());
     }
+    if ![
+        Adapter::Axum,
+        Adapter::Cloudflare,
+        Adapter::Fastly,
+        Adapter::Spin,
+    ]
+    .iter()
+    .all(|adapter| row.adapters.contains(adapter))
+    {
+        return Err("module authoring currently requires all four adapters".into());
+    }
     if row.required_feature.as_ref().is_some_and(|feature| {
         !features.contains_key(feature)
             || matches!(
@@ -335,7 +364,7 @@ pub(crate) mod test_support {
             fs::create_dir_all(&directory).unwrap();
             let mut row = json!({
                 "key": key, "role": role.name(), "factory": true,
-                "adapters": ["axum", "fastly"], "resource_contract": "fake_contract",
+                "adapters": ["axum", "cloudflare", "fastly", "spin"], "resource_contract": "fake_contract",
                 "provenance": {"origin": "local"}
             });
             if role == Role::General {
@@ -387,6 +416,33 @@ mod tests {
         inputs
     }
 
+    fn primary_refusal(fixture: &Fixture) -> String {
+        let error = scan(fixture.root()).unwrap_err();
+        if error.starts_with(&fixture.root().display().to_string()) {
+            return error;
+        }
+        let (reason, context) = error
+            .split_once("\nmanifest: ")
+            .expect("every manifest refusal identifies its input");
+        let path = Path::new(context.lines().next().unwrap());
+        assert!(path.starts_with(fixture.root()), "{error}");
+        assert!(
+            matches!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some("general.toml" | "enrichment.toml" | "analytics.toml")
+            ),
+            "{error}"
+        );
+        assert!(path.is_file(), "{error}");
+        if reason != "invalid module manifest" {
+            assert!(
+                context.lines().any(|line| line.starts_with("module: ")),
+                "{error}"
+            );
+        }
+        reason.to_owned()
+    }
+
     fn set_general_stages(directory: &Path, stages: serde_json::Value) {
         Fixture::edit(directory, Role::General, |row| row["stages"] = stages);
     }
@@ -403,17 +459,15 @@ mod tests {
     #[test]
     fn bidder_collisions_reserve_every_module_even_when_it_cannot_link() {
         for role in [Role::Enrichment, Role::Analytics, Role::General] {
-            for (factory, feature, adapter, linked_count) in [
-                (true, None, Adapter::Axum, 1),
-                (true, Some("fake_feature"), Adapter::Axum, 0),
-                (true, None, Adapter::Fastly, 0),
-                (false, None, Adapter::Axum, 0),
+            for (factory, feature, linked_count) in [
+                (true, None, 1),
+                (true, Some("fake_feature"), 0),
+                (false, None, 0),
             ] {
                 let fixture = Fixture::new();
                 let owner = fixture.add(role, "fake_reserved");
                 Fixture::edit(&owner, role, |row| {
                     row["factory"] = json!(factory);
-                    row["adapters"] = json!([adapter]);
                     if let Some(required_feature) = feature {
                         row["required_feature"] = json!(required_feature);
                     }
@@ -480,7 +534,7 @@ mod tests {
             scan(fixture.root()).expect("the adjacent stage table must first pass");
             set_raw_declaration(&owner, Role::General, "stages", declaration);
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 "invalid module manifest",
                 "a positional stage must not become a second wire form: {declaration}"
             );
@@ -507,7 +561,7 @@ mod tests {
             );
             set_raw_declaration(&owner, Role::General, "stages", &declaration);
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 "invalid module manifest",
                 "a positional fact must not become a second wire form: {requirement}"
             );
@@ -525,7 +579,7 @@ mod tests {
                 let owner = fixture.add(role, "fake_recipient");
                 scan(fixture.root()).expect("the adjacent recipient table must first pass");
                 set_raw_declaration(&owner, role, "recipient", declaration);
-                assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
+                assert_eq!(primary_refusal(&fixture), "invalid module manifest");
             }
         }
     }
@@ -543,7 +597,7 @@ mod tests {
             });
             scan(fixture.root()).expect("the adjacent settings table must first pass");
             set_raw_declaration(&owner, Role::General, "settings", declaration);
-            assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
+            assert_eq!(primary_refusal(&fixture), "invalid module manifest");
         }
     }
 
@@ -561,7 +615,7 @@ mod tests {
                 });
                 scan(fixture.root()).expect("the adjacent endpoint table must first pass");
                 set_raw_declaration(&owner, role, "endpoint", declaration);
-                assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
+                assert_eq!(primary_refusal(&fixture), "invalid module manifest");
             }
         }
     }
@@ -591,7 +645,7 @@ mod tests {
                 let owner = fixture.add(role, "fake_owner");
                 scan(fixture.root()).expect("the adjacent provenance table must first pass");
                 set_raw_declaration(&owner, role, "provenance", declaration);
-                assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
+                assert_eq!(primary_refusal(&fixture), "invalid module manifest");
             }
         }
     }
@@ -741,7 +795,7 @@ mod tests {
                 }),
             );
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 expected,
                 "invalid facts were accepted: {facts}"
             );
@@ -772,7 +826,7 @@ mod tests {
             .remove("may_add_blocking");
         set_general_stages(&owner, missing);
         assert_eq!(
-            scan(fixture.root()).unwrap_err(),
+            primary_refusal(&fixture),
             "invalid module manifest",
             "the write flag has no default"
         );
@@ -792,7 +846,7 @@ mod tests {
             stages[write_stage]["may_add_blocking"] = json!(true);
             set_general_stages(&owner, stages);
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 "General protected reader cannot add blocking",
                 "read/write conflict at {read_stage}/{write_stage}"
             );
@@ -818,13 +872,13 @@ mod tests {
             ]), false)}),
             );
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 "General stage input declarations invalid",
                 "response read at {stage}"
             );
             set_general_stages(&owner, json!({(stage): stage_inputs(json!([]), true)}));
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 "General stage input declarations invalid",
                 "response write at {stage}"
             );
@@ -837,7 +891,7 @@ mod tests {
         let owner = fixture.add(Role::General, "fake_guard");
         set_general_stages(&owner, json!(["bidder_request"]));
         assert_eq!(
-            scan(fixture.root()).unwrap_err(),
+            primary_refusal(&fixture),
             "invalid module manifest",
             "legacy stage lists must be retired"
         );
@@ -894,7 +948,7 @@ mod tests {
             let owner = fixture.add(Role::General, "fake_guard");
             scan(fixture.root()).expect("the replacement map must first be valid");
             set_general_stages(&owner, stages);
-            assert_eq!(scan(fixture.root()).unwrap_err(), expected);
+            assert_eq!(primary_refusal(&fixture), expected);
         }
     }
 
@@ -920,7 +974,7 @@ mod tests {
                 });
             });
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 "module stage declarations invalid"
             );
         }
@@ -936,7 +990,7 @@ mod tests {
         assert!(input.contains("[stages.bidder_request]"));
         input.push_str("\n[stages.bidder_request]\nfacts = []\nmay_add_blocking = false\n");
         fs::write(path, input).unwrap();
-        assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
+        assert_eq!(primary_refusal(&fixture), "invalid module manifest");
     }
 
     #[test]
@@ -985,7 +1039,7 @@ mod tests {
             let fixture = Fixture::new();
             let owner = fixture.add(role, "fake_portable");
             Fixture::edit(&owner, role, |row| {
-                row["adapters"] = json!(["axum", "cloudflare", "fastly", "spin"])
+                row["adapters"] = json!(["axum", "cloudflare", "fastly", "spin"]);
             });
             let complete = scan(fixture.root()).unwrap();
             for adapter in [
@@ -1000,7 +1054,7 @@ mod tests {
                 let mut adapters = vec!["axum", "cloudflare", "fastly", "spin"];
                 adapters.remove(missing);
                 Fixture::edit(&owner, role, |row| row["adapters"] = json!(adapters));
-                let error = scan(fixture.root()).unwrap_err();
+                let error = primary_refusal(&fixture);
                 assert!(
                     error.contains("module authoring currently requires all four adapters"),
                     "{error}"
@@ -1015,7 +1069,7 @@ mod tests {
         let directory = fixture.add(Role::General, "fake_diagnostic");
         scan(fixture.root()).unwrap();
         Fixture::edit(&directory, Role::General, |row| {
-            row["resource_contract"] = json!("")
+            row["resource_contract"] = json!("");
         });
         let error = scan(fixture.root()).unwrap_err();
         assert!(error.contains("fake_diagnostic"), "{error}");
@@ -1031,22 +1085,24 @@ mod tests {
             row["resource_contract"] = json!("fake_contract");
             row["settings"] = json!({"fields": {"token": "optional_secret_reference"}});
         });
-        let error = scan(fixture.root()).unwrap_err();
+        let parser_error = scan(fixture.root()).unwrap_err();
         assert!(
-            error.contains(&directory.join("general.toml").display().to_string()),
-            "{error}"
+            parser_error.contains(&directory.join("general.toml").display().to_string()),
+            "{parser_error}"
         );
-        assert!(error.contains("unknown variant"), "{error}");
-        assert!(error.contains("optional_secret_reference"), "{error}");
+        assert!(parser_error.contains("unknown variant"), "{parser_error}");
+        assert!(
+            parser_error.contains("optional_secret_reference"),
+            "{parser_error}"
+        );
     }
 
     #[test]
-    fn feature_adapter_and_declaration_membership_are_independent() {
+    fn feature_and_role_membership_are_independent_on_every_adapter() {
         let fixture = Fixture::new();
         let owner = fixture.add(Role::General, "fake_guard");
         Fixture::edit(&owner, Role::General, |row| {
             row["required_feature"] = json!("fake_feature");
-            row["adapters"] = json!(["fastly"]);
         });
         let found = scan(fixture.root()).unwrap();
         assert_eq!(found.manifests().len(), 1);
@@ -1060,10 +1116,19 @@ mod tests {
                 .linked(Role::General, Adapter::Fastly, &BTreeSet::new())
                 .is_empty()
         );
-        assert!(
+        assert_eq!(
+            found.linked(Role::General, Adapter::Axum, &enabled).len(),
+            1
+        );
+        assert_eq!(
             found
-                .linked(Role::General, Adapter::Axum, &enabled)
-                .is_empty()
+                .linked(Role::General, Adapter::Cloudflare, &enabled)
+                .len(),
+            1
+        );
+        assert_eq!(
+            found.linked(Role::General, Adapter::Spin, &enabled).len(),
+            1
         );
         assert!(
             found
@@ -1090,7 +1155,7 @@ mod tests {
                 row["required_feature"] = json!(feature);
             });
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 "module feature is not a serving capability",
                 "{feature} must reach the intended refusal"
             );
@@ -1153,7 +1218,7 @@ mod tests {
             let owner = fixture.add(Role::General, "fake_guard");
             scan(fixture.root()).unwrap();
             Fixture::edit(&owner, Role::General, change);
-            assert_eq!(scan(fixture.root()).unwrap_err(), *expected);
+            assert_eq!(primary_refusal(&fixture), *expected);
         }
     }
 
@@ -1164,7 +1229,7 @@ mod tests {
         scan(fixture.root()).unwrap();
         Fixture::edit(&owner, Role::General, |row| row["factory"] = json!(false));
         assert_eq!(
-            scan(fixture.root()).unwrap_err(),
+            primary_refusal(&fixture),
             "reference-only module cannot own executable code"
         );
     }
@@ -1179,7 +1244,7 @@ mod tests {
                 row.as_object_mut().unwrap().remove("recipient");
             });
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 "transmitting module requires a recipient"
             );
         }
@@ -1204,7 +1269,7 @@ mod tests {
             scan(fixture.root()).unwrap();
             Fixture::edit(&owner, Role::Enrichment, |row| row["recipient"] = recipient);
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 "module recipient requirements invalid"
             );
         }
@@ -1226,7 +1291,7 @@ mod tests {
             scan(fixture.root()).unwrap();
             Fixture::edit(&owner, Role::Analytics, |row| row["endpoint"] = endpoint);
             assert_eq!(
-                scan(fixture.root()).unwrap_err(),
+                primary_refusal(&fixture),
                 "module endpoint declaration invalid"
             );
         }
@@ -1237,10 +1302,7 @@ mod tests {
         let fixture = Fixture::new();
         fixture.add(Role::General, "fake_shared");
         fixture.add(Role::Analytics, "fake_shared");
-        assert_eq!(
-            scan(fixture.root()).unwrap_err(),
-            "ambiguous module identity"
-        );
+        assert_eq!(primary_refusal(&fixture), "ambiguous module identity");
         let missing_source = Fixture::new();
         let owner = missing_source.add(Role::General, "fake_guard");
         fs::remove_file(owner.join("mod.rs")).unwrap();
@@ -1266,7 +1328,7 @@ mod tests {
             row["required_feature"] = json!("fake_feature");
         });
         assert_eq!(
-            scan(fixture.root()).unwrap_err(),
+            primary_refusal(&fixture),
             "ambiguous module Cargo feature names"
         );
     }
@@ -1303,7 +1365,7 @@ mod tests {
             row["required_feature"] = json!("fake-\u{00df}");
         });
         assert_eq!(
-            scan(fixture.root()).unwrap_err(),
+            primary_refusal(&fixture),
             "ambiguous module Cargo feature names"
         );
     }
@@ -1319,7 +1381,7 @@ mod tests {
         let link = fixture.root().join("src/general/fake_link");
         symlink(valid, &link).unwrap();
         assert_eq!(
-            scan(fixture.root()).unwrap_err(),
+            primary_refusal(&fixture),
             format!("{}: symlink input", link.display())
         );
     }

@@ -1,9 +1,9 @@
 //! Closed request-local test effects, never raw JSON or a global callback table.
 
 use crate::general::{
-    AggregateActions, AuctionDecision, BidderActions, BidderFacts, BlockingAddition, FinalFacts,
-    GeneralData, GeneralError, Precision, ProcessedActions, ProcessedFacts, RawResponseActions,
-    ReceiverDecision,
+    AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts,
+    BlockingAddition, FinalFacts, GeneralData, GeneralError, Precision, ProcessedActions,
+    ProcessedFacts, RawResponseActions, ReceiverDecision,
 };
 use auctioneer_config::modules::GeneralFact;
 
@@ -53,6 +53,7 @@ pub enum SelectionProgram {
     Exclude(usize),
     Error,
     IgnoreInvalid(usize),
+    VerifyBlockingReceivers(usize),
 }
 
 /// Owned finite controls, converted from the isolated owner's typed settings.
@@ -204,6 +205,7 @@ impl SelectionProgram {
             Self::Keep(index) => actions.restrict_to(&[index]),
             Self::Exclude(index) => actions.exclude(&[index]),
             Self::Error => Err(GeneralError::InvalidAction),
+            Self::VerifyBlockingReceivers(_) => Err(GeneralError::InvalidAction),
             Self::IgnoreInvalid(index) => {
                 let _ignored = actions.exclude(&[index]);
                 Ok(())
@@ -213,6 +215,7 @@ impl SelectionProgram {
 
     pub(super) fn apply_aggregate(
         self,
+        facts: &AggregateFacts<'_>,
         actions: &mut dyn AggregateActions,
     ) -> Result<(), GeneralError> {
         match self {
@@ -220,6 +223,28 @@ impl SelectionProgram {
             Self::Keep(index) => actions.restrict_to(&[index]),
             Self::Exclude(index) => actions.exclude(&[index]),
             Self::Error => Err(GeneralError::InvalidAction),
+            Self::VerifyBlockingReceivers(expected) => {
+                let mut actual = 0_usize;
+                for state in facts.blocking_states {
+                    let shift = u32::try_from(state.receiver_index)
+                        .map_err(|_error| GeneralError::InvalidAction)?;
+                    let bit = 1_usize
+                        .checked_shl(shift)
+                        .ok_or(GeneralError::InvalidAction)?;
+                    if actual & bit != 0 {
+                        return Err(GeneralError::InvalidAction);
+                    }
+                    actual |= bit;
+                }
+                if actual != expected {
+                    return Err(GeneralError::InvalidAction);
+                }
+                let first = facts
+                    .candidates
+                    .first()
+                    .ok_or(GeneralError::InvalidAction)?;
+                actions.exclude(&[first.original_index])
+            }
             Self::IgnoreInvalid(index) => {
                 let _ignored = actions.exclude(&[index]);
                 Ok(())

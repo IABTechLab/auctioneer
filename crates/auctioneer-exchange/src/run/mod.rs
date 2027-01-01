@@ -287,21 +287,23 @@ pub async fn run_auction(
         )?
         .into_general_rejection();
     }
-    request_modules
-        .enrich(
-            &modules::RequestModuleInput {
-                ctx,
-                plan,
-                request: underlying,
-                privacy: &privacy,
-                host: frozen_module_host,
-                host_failed: module_host_failed,
-            },
-            &call_budget,
-            &mut module_root,
-            &mut bookkeeping,
-        )
-        .await?;
+    if !live.is_empty() && underlying.site.is_some() {
+        request_modules
+            .enrich(
+                &modules::RequestModuleInput {
+                    ctx,
+                    plan,
+                    request: underlying,
+                    privacy: &privacy,
+                    host: frozen_module_host,
+                    host_failed: module_host_failed,
+                },
+                &call_budget,
+                &mut module_root,
+                &mut bookkeeping,
+            )
+            .await?;
+    }
     let modules::RequestModuleOutput {
         reads: general_reads,
         scope: module_scope,

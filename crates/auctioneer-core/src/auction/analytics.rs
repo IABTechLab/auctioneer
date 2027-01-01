@@ -393,7 +393,7 @@ enum DeliveryFailure {
 }
 
 impl DeliveryFailure {
-    fn record(self) {
+    fn record(self, key: &'static str) {
         let diagnostic = match self {
             Self::WindowUnavailable => "analytics_window_unavailable",
             Self::CapacityUnavailable => "analytics_capacity_unavailable",
@@ -405,13 +405,13 @@ impl DeliveryFailure {
             Self::TransportCountInvalid => "analytics_transport_count_invalid",
             Self::AcknowledgementFailed => "analytics_acknowledgement_failed",
         };
-        log::warn!(target: "auctioneer::modules", "{diagnostic}");
+        log::warn!(target: "auctioneer::modules", "{diagnostic}; owner={key}");
     }
 }
 
 fn record_failed_recipients(view: &AnalyticsView<'_>, failure: DeliveryFailure) {
-    for _recipient in view.recipients {
-        failure.record();
+    for recipient in view.recipients {
+        failure.record(recipient.registration.key);
     }
 }
 
@@ -497,12 +497,12 @@ async fn deliver(operation: &AnalyticsOperation) -> AnalyticsDelivery {
         // not invoked after shared capacity or time is exhausted.
         match result {
             Ok(RecipientDelivery::Delivered) => {
-                log::info!(target: "auctioneer::modules", "analytics_recipient_delivered");
+                log::info!(target: "auctioneer::modules", "analytics_recipient_delivered; owner={}", recipient.registration.key);
             }
             Ok(RecipientDelivery::NoRequests) => {
-                log::info!(target: "auctioneer::modules", "analytics_recipient_no_requests");
+                log::info!(target: "auctioneer::modules", "analytics_recipient_no_requests; owner={}", recipient.registration.key);
             }
-            Err(failure) => failure.record(),
+            Err(failure) => failure.record(recipient.registration.key),
         }
     }
     delivery
@@ -1286,12 +1286,20 @@ mod tests {
     #[test]
     fn analytics_transport_and_status_failures_do_not_cancel_a_healthy_sibling() {
         for (status, id, failure) in [
-            (None, "delivered", Some("analytics_transport_failed")),
-            (Some(500), "delivered", Some("analytics_transport_failed")),
+            (
+                None,
+                "delivered",
+                Some("analytics_transport_failed; owner=fake_analytics_recipient"),
+            ),
+            (
+                Some(500),
+                "delivered",
+                Some("analytics_transport_failed; owner=fake_analytics_recipient"),
+            ),
             (
                 Some(200),
                 "rejected",
-                Some("analytics_acknowledgement_failed"),
+                Some("analytics_acknowledgement_failed; owner=fake_analytics_recipient"),
             ),
             (Some(200), "delivered", None),
         ] {
@@ -1335,14 +1343,14 @@ mod tests {
             let (owners, expected_warnings, callbacks, acknowledgements, dispatched) = match case {
                 0 => (
                     vec![&INVALID_OWNER, &SECOND_OWNER],
-                    vec!["analytics_endpoint_invalid"],
+                    vec!["analytics_endpoint_invalid; owner=fake_analytics_invalid"],
                     1,
                     1,
                     vec![SECOND],
                 ),
                 1 => (
                     vec![&FIRST_OWNER, &SECOND_OWNER, &OVER_BUDGET_OWNER],
-                    vec!["analytics_capacity_unavailable"],
+                    vec!["analytics_capacity_unavailable; owner=fake_analytics_third"],
                     2,
                     2,
                     vec![ENDPOINT, SECOND],
@@ -1350,8 +1358,8 @@ mod tests {
                 2 => (
                     vec![&FIRST_OWNER, &SECOND_OWNER],
                     vec![
-                        "analytics_window_unavailable",
-                        "analytics_window_unavailable",
+                        "analytics_window_unavailable; owner=fake_analytics_recipient",
+                        "analytics_window_unavailable; owner=fake_analytics_second",
                     ],
                     0,
                     0,
@@ -1359,7 +1367,7 @@ mod tests {
                 ),
                 _ => (
                     vec![&FAILURE_OWNER, &SECOND_OWNER],
-                    vec!["analytics_construction_discarded"],
+                    vec!["analytics_construction_discarded; owner=fake_analytics_recipient"],
                     2,
                     1,
                     vec![SECOND],
@@ -1389,7 +1397,11 @@ mod tests {
                     .iter()
                     .filter(|entry| {
                         entry.target == "auctioneer::modules"
-                            && entry.body == "analytics_recipient_delivered"
+                            && matches!(
+                                entry.body.as_str(),
+                                "analytics_recipient_delivered; owner=fake_analytics_recipient"
+                                    | "analytics_recipient_delivered; owner=fake_analytics_second"
+                            )
                     })
                     .count();
                 assert_eq!(successes, usize::try_from(acknowledgements).unwrap());

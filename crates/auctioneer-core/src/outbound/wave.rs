@@ -957,7 +957,7 @@ fn classify_edge(
             // The untrusted upstream string goes NOWHERE: not the wire,
             // not the log. Scrubbing it is bypassable, so the only safe
             // rule is to emit the fixed category and drop the free text.
-            log::warn!(target: "auctioneer::fanout", "bidder outbound error");
+            log::warn!(target: "auctioneer::fanout", "outbound call error");
             Err(FanoutError::Transport(TransportError {
                 kind: TransportErrorKind::Initial,
             }))

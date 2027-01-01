@@ -1046,7 +1046,7 @@ fn participation_receivers_recipe() -> syn::ImplItemFn {
     syn::parse_quote! {
     pub(crate) fn retain_receivers(&mut self, permitted: &[BidderName]) {
         self.per_bidder_imps
-            .retain(|name, _indices| permitted.contains(name));
+            .retain(|name, _indices| permitted.binary_search(name).is_ok());
     }
     }
 }
@@ -2259,7 +2259,15 @@ fn execution_receiver_recipe() -> syn::ImplItemFn {
         disclosure: Disclosure,
     ) -> Result<ReceiverOutcome, GeneralExecutionError> {
         self.pending_receiver = None;
-        self.request_fence()?;
+        let now = self.clock.now_monotonic();
+        if now >= self.deadline.deadline_at {
+            return Err(GeneralExecutionError::Expired);
+        }
+        self.require_initialized()?;
+        if !self.plan.for_stage(GeneralStage::BidderRequest).iter().any(|owner| self.grant(owner).is_some()) {
+            return Ok(ReceiverOutcome { decision: ReceiverDecision::Continue, warnings: Vec::new() });
+        }
+        self.request_fence_at(now)?;
         #[cfg(any(test, feature = "test-support"))]
         if general_faults::should_refuse(GeneralStage::BidderRequest, Some(receiver.original_index))
         {
@@ -2269,7 +2277,6 @@ fn execution_receiver_recipe() -> syn::ImplItemFn {
         self.receiver_limits
             .ensure(request)
             .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
-        self.require_initialized()?;
         validate_impressions(request, original_impressions)?;
         let mut outcome = ReceiverOutcome {
             decision: ReceiverDecision::Continue,
@@ -3334,10 +3341,7 @@ pub(crate) async fn execute(
     let Some(answers) = host_answers(&input, &mut fence, &mut outcome)? else {
         return Ok(outcome);
     };
-    for (owner, answer) in input.owners.iter().copied().zip(answers) {
-        let Some(ceilings) = answer else {
-            continue;
-        };
+    for (owner, ceilings) in input.owners.iter().copied().zip(answers) {
         let result = execute_owner(
             request,
             &input,

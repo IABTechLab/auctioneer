@@ -1089,7 +1089,7 @@ mod tests {
         });
         let excluded = fixture.add(Role::Enrichment, "fake_rtd_excluded");
         Fixture::edit(&excluded, Role::Enrichment, |row| {
-            row["adapters"] = json!(["fastly"]);
+            row["required_feature"] = json!("fake_feature");
         });
         let found = scan(fixture.root()).unwrap();
         assert_eq!(found.manifests().len(), 4);
@@ -1732,7 +1732,6 @@ mod tests {
             });
             Fixture::edit(&gated, role, |row| {
                 row["required_feature"] = json!("fake_feature");
-                row["adapters"] = json!(["fastly"]);
                 row["resource_contract"] = json!("fake_gated_contract");
             });
             let reference = fixture.add(role, "fake_reference");
@@ -1754,7 +1753,10 @@ mod tests {
                 (
                     Adapter::Axum,
                     BTreeSet::from(["fake_feature".to_owned()]),
-                    vec![("fake_plain", "fake_plain_contract")],
+                    vec![
+                        ("fake_gated", "fake_gated_contract"),
+                        ("fake_plain", "fake_plain_contract"),
+                    ],
                 ),
                 (
                     Adapter::Fastly,
@@ -1767,9 +1769,16 @@ mod tests {
                 (
                     Adapter::Cloudflare,
                     BTreeSet::from(["fake_feature".to_owned()]),
-                    vec![],
+                    vec![
+                        ("fake_gated", "fake_gated_contract"),
+                        ("fake_plain", "fake_plain_contract"),
+                    ],
                 ),
-                (Adapter::Spin, BTreeSet::new(), vec![]),
+                (
+                    Adapter::Spin,
+                    BTreeSet::new(),
+                    vec![("fake_plain", "fake_plain_contract")],
+                ),
             ] {
                 let generated = syn::parse_file(
                     &render_sources(&found, fixture.root(), role, adapter, &features).unwrap(),
@@ -2154,13 +2163,12 @@ mod tests {
     }
 
     #[test]
-    fn settings_free_owners_and_feature_adapter_exclusions_keep_exact_membership() {
+    fn settings_free_owners_and_feature_gates_keep_exact_portable_membership() {
         let fixture = Fixture::new();
         let plain = fixture.add(Role::General, "fake_plain");
         let gated = fixture.add(Role::General, "fake_gated");
         Fixture::edit(&gated, Role::General, |row| {
             row["required_feature"] = json!("fake_feature");
-            row["adapters"] = json!(["fastly"]);
         });
         let found = scan(fixture.root()).unwrap();
         for (adapter, features, expected) in [
@@ -2174,8 +2182,9 @@ mod tests {
             (
                 Adapter::Cloudflare,
                 BTreeSet::from(["fake_feature".to_owned()]),
-                vec![],
+                vec!["fake_gated", "fake_plain"],
             ),
+            (Adapter::Spin, BTreeSet::new(), vec!["fake_plain"]),
         ] {
             let generated = syn::parse_file(&render(&found, adapter, &features).unwrap()).unwrap();
             let general = child(&generated.items, "general");

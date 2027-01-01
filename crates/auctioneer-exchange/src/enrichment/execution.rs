@@ -214,7 +214,7 @@ fn host_answers(
     input: &EnrichmentExecutionInput<'_>,
     fence: &mut Fence<'_>,
     outcome: &mut EnrichmentOutcome,
-) -> Result<Option<Vec<Option<HostRestrictions>>>, EnrichmentExecutionError> {
+) -> Result<Option<Vec<HostRestrictions>>, EnrichmentExecutionError> {
     let mut answers = slots(input.owners.len())?;
     for owner in input.owners {
         let measured = match fence.measured(|_remaining| {
@@ -233,15 +233,11 @@ fn host_answers(
         let answer = measured
             .value
             .ok_or(EnrichmentExecutionError::Unavailable)?;
-        if measured.within_work {
-            answers.push(Some(answer));
-        } else {
-            outcome.warnings.push(EnrichmentWarning {
-                owner: owner.key,
-                kind: EnrichmentWarningKind::WorkLimitExceeded,
-            });
-            answers.push(None);
+        if !measured.within_work {
+            log::warn!(target: "auctioneer::modules", "enrichment_host_read_too_slow; owner={}", owner.key);
+            return Err(EnrichmentExecutionError::Unavailable);
         }
+        answers.push(answer);
     }
     Ok(Some(answers))
 }
@@ -265,10 +261,7 @@ pub(crate) async fn execute(
     let Some(answers) = host_answers(&input, &mut fence, &mut outcome)? else {
         return Ok(outcome);
     };
-    for (owner, answer) in input.owners.iter().copied().zip(answers) {
-        let Some(ceilings) = answer else {
-            continue;
-        };
+    for (owner, ceilings) in input.owners.iter().copied().zip(answers) {
         let result = execute_owner(
             request,
             &input,
@@ -1640,27 +1633,32 @@ mod tests {
 
     #[test]
     fn a_synchronous_host_query_overrun_does_not_reach_endpoint_or_factory() {
-        let fixture = Fixture::new(Vec::new(), 1);
-        let restrictions = Restrictions {
-            missing: None,
-            ceilings: allowed(),
-            lag: Some(fixture.clock.as_ref()),
-        };
-        let selected_owners = [&HOST_GATED];
+        struct SlowSecond<'a>(&'a FakeClock);
+        impl HostRestrictionSource for SlowSecond<'_> {
+            fn restrictions(&self, _: &str, _: &str) -> HostRestrictions {
+                panic!("module test cannot read bidder permissions")
+            }
+            fn module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions> {
+                if matches!(component, Component::Rtd("fake_forbidden")) {
+                    self.0.advance(Duration::from_millis(29));
+                }
+                Some(allowed())
+            }
+        }
+        let fixture = Fixture::new(Vec::new(), 2);
+        let restrictions = SlowSecond(fixture.clock.as_ref());
+        let selected_owners = [&NORMAL, &HOST_GATED];
         let mut input = fixture.input(&selected_owners);
         input.restrictions = &restrictions;
         let mut input_request = request();
-        let outcome = block_on(execute(&mut input_request, input)).unwrap();
-        assert!(!outcome.invoked);
-        assert_eq!(
-            outcome.warnings,
-            [warning(
-                "fake_forbidden",
-                EnrichmentWarningKind::WorkLimitExceeded
-            )]
-        );
+        let before = to_value(&input_request).unwrap();
+        assert!(matches!(
+            block_on(execute(&mut input_request, input)),
+            Err(EnrichmentExecutionError::Unavailable)
+        ));
+        assert_eq!(to_value(&input_request).unwrap(), before);
         assert!(fixture.host.sent.lock().unwrap().is_empty());
-        assert_eq!(fixture.budget.remaining(), 1);
+        assert_eq!(fixture.budget.remaining(), 2);
     }
 
     #[test]

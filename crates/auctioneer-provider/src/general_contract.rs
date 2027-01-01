@@ -84,7 +84,9 @@ pub struct RequestedEntryFacts<'a> {
 }
 
 /// Scoped decoded facts, not a bid, creative, price or unrestricted response.
-/// The engine validates codes/shapes before constructing this projection.
+/// The engine validates JSON shapes before constructing this projection.
+/// Unknown integer enum codes remain valid OpenRTB inputs; consumers must not
+/// assume that every code is known or supported by their policy.
 pub struct CandidateFacts<'a> {
     pub original_index: usize,
     pub receiver: ReceiverFacts<'a>,

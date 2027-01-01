@@ -231,7 +231,7 @@ impl<'host> PreparedAuction<'host> {
                     (Some(input), Some(admission), Some(projection)) => state
                         .analytics_payload(
                             projection,
-                            services.resources.inputs().limits,
+                            state.host.resource_limits,
                             input.resources().envelope().maximum_sync_duration,
                         )
                         .map(|payload| admission.bind_owned(payload)),

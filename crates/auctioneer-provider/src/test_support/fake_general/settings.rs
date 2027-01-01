@@ -150,6 +150,9 @@ fn selection(
         "keep" => Ok(SelectionProgram::Keep(index(value, index_field)?)),
         "exclude" => Ok(SelectionProgram::Exclude(index(value, index_field)?)),
         "ignore_invalid" => Ok(SelectionProgram::IgnoreInvalid(index(value, index_field)?)),
+        "states" if action_field == "aggregate_action" => Ok(
+            SelectionProgram::VerifyBlockingReceivers(index(value, index_field)?),
+        ),
         _ => Err(invalid(action_field)),
     }
 }

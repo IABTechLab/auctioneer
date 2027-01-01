@@ -3210,8 +3210,9 @@ than cancelling this completed run or claiming its matrix was GREEN.
   variants. Freeze the executed child functions
   `check_selected_general_data_before_copy` and
   `check_projection_data_for_every_role`. Use independent literal payload
-  oracles for ordinary/secret strings, UTF-8, list cell storage, scalar-only
+  oracles for ordinary strings, UTF-8, list cell storage, scalar-only
   and empty/absent inputs, each/none/all selection and all three roles.
+  Modules cannot declare secret-reference fields; retire their unused non-null decoder and its obsolete test. The existing bidder credential decoder and all its boundary tests remain.
   Pin the native consumer's String layout independently to 24 bytes; this is
   an ABI witness for that existing native child, not a guest/allocator proof
   or new runtime reserve. Increase source capacities without changing lengths

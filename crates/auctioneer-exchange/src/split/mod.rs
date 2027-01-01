@@ -50,7 +50,7 @@ impl BidderParticipation {
     /// Establish the post-privacy baseline without rediscovery or new identities.
     pub(crate) fn retain_receivers(&mut self, permitted: &[BidderName]) {
         self.per_bidder_imps
-            .retain(|name, _indices| permitted.contains(name));
+            .retain(|name, _indices| permitted.binary_search(name).is_ok());
     }
 
     pub(crate) fn retain_entries(&mut self, keep: &[bool]) -> Result<(), AuctionError> {

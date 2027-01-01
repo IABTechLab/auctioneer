@@ -322,7 +322,23 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         disclosure: Disclosure,
     ) -> Result<ReceiverOutcome, GeneralExecutionError> {
         self.pending_receiver = None;
-        self.request_fence()?;
+        let now = self.clock.now_monotonic();
+        if now >= self.deadline.deadline_at {
+            return Err(GeneralExecutionError::Expired);
+        }
+        self.require_initialized()?;
+        if !self
+            .plan
+            .for_stage(GeneralStage::BidderRequest)
+            .iter()
+            .any(|owner| self.grant(owner).is_some())
+        {
+            return Ok(ReceiverOutcome {
+                decision: ReceiverDecision::Continue,
+                warnings: Vec::new(),
+            });
+        }
+        self.request_fence_at(now)?;
         #[cfg(any(test, feature = "test-support"))]
         if general_faults::should_refuse(GeneralStage::BidderRequest, Some(receiver.original_index))
         {
@@ -332,7 +348,6 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         self.receiver_limits
             .ensure(request)
             .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
-        self.require_initialized()?;
         validate_impressions(request, original_impressions)?;
         let mut outcome = ReceiverOutcome {
             decision: ReceiverDecision::Continue,

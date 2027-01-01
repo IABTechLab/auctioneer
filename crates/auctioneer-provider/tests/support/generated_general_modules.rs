@@ -4254,7 +4254,7 @@ mod tests {
         use auctioneer_config_data::types::BidderImplementationBinding;
         use auctioneer_core::auction::{
             AnalyticsHost, AuctionFunding, AuctionInput, AuctionResourceProfile, AuctionServices,
-            CompletedResponse, CompletionStatus, prepare_auction,
+            CompletedAuction, CompletedResponse, CompletionStatus, prepare_auction,
         };
         use auctioneer_core::test_support::bidder_fixture;
         use auctioneer_exchange::test_support::general_faults::with_failure;
@@ -5080,6 +5080,7 @@ mod tests {
                     AuctionFunding::prepay(&host.profile, &ledger, gate.try_acquire().unwrap())
                         .unwrap();
                 let original = to_value(&request).unwrap();
+                let timing_logs = super::finite_tcf::LogScope::new();
                 let prepared = prepare_auction(
                     &settings,
                     AuctionInput::Typed {
@@ -5094,6 +5095,10 @@ mod tests {
                     .expect("a recipient-local refusal is not an Internal error");
                 assert!(!completed.outcome().is_general_rejected());
                 assert_eq!(completed.outcome().selected_bid(0).is_some(), bidders != 0);
+                assert_eq!(
+                    timing_logs.counts().enrichment_window,
+                    [usize::from(late == Some(30)), 0]
+                );
                 let expected_warnings: Option<&[&str]> = match (enrichment, tmax, late) {
                     (true, 40, None) => Some(&["enrichment stage unavailable"]),
                     (true, 100, Some(0)) => Some(&[
@@ -5145,6 +5150,347 @@ mod tests {
                 assert_eq!(host.aux_gate.in_use(), 0);
             }
             assert_eq!(checked_warning_rows, 4);
+        }
+
+        fn run_subset(
+            host: &Fixture,
+            request: &BidRequest,
+            config: &auctioneer_core::config::AuctioneerAppConfig,
+            failure: Option<(GeneralStage, Option<usize>)>,
+        ) -> (CompletedAuction, Arc<AuctionBudget>, Arc<AdmissionGate>) {
+            let demand = ModuleDemand::measure(config.modules.as_deref().unwrap()).unwrap();
+            host.profile
+                .module_resources()
+                .unwrap()
+                .admit_demand(&demand)
+                .unwrap();
+            let total = host.profile.derived().auction_charges.total().unwrap();
+            let ledger = Arc::new(AuctionBudget::new(total));
+            let gate = AdmissionGate::new(host.profile.inputs().limits.max_concurrent_auctions);
+            let funding =
+                AuctionFunding::prepay(&host.profile, &ledger, gate.try_acquire().unwrap())
+                    .unwrap();
+            let prepared = prepare_auction(
+                config,
+                AuctionInput::Typed {
+                    request,
+                    headers: RequestHeaders::default(),
+                },
+                host.services(),
+                funding,
+            )
+            .unwrap();
+            let completed = match failure {
+                Some((stage, receiver)) => block_on(with_failure(stage, receiver, prepared.run())),
+                None => block_on(prepared.run()),
+            }
+            .unwrap();
+            (completed, ledger, gate)
+        }
+
+        fn transport_reach_controls_retained_general_state(binding: &NativeBinding<'_>) {
+            use auctioneer_core::test_support::bidder_fixture::fake_bidder::FakeBidder;
+            use auctioneer_exchange::{FanoutError, TransportReach};
+            let case = Case::Processed {
+                writer_first: false,
+                raw: Action::Continue,
+                aggregate: Action::Exclude,
+                final_selected: 1,
+            };
+            for row in 0_u8..3 {
+                let corpus = GeneralCorpus::new(case).unwrap();
+                corpus.admit().unwrap();
+                let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+                let mut host = Fixture::new(profile, Case::Receiver);
+                host.script.boundary_case(None, None);
+                let mut registry = BidderRegistry::new();
+                for info in bidder_fixture::registry().infos() {
+                    let coverage = match (row, info.name.as_str()) {
+                        (1, "fake_aaa") => Some(vec![vec!["fake_imp"], vec!["fake_imp"]]),
+                        (1, "fake_bbb") | (2, "fake_aaa") => Some(Vec::new()),
+                        _ => None,
+                    };
+                    registry
+                        .register_with_implementation(
+                            info,
+                            "fake_protocol",
+                            Box::new(FakeBidder {
+                                request_coverage: coverage,
+                                ..FakeBidder::default()
+                            }),
+                        )
+                        .unwrap();
+                }
+                host.registry = Some(registry);
+                let mut replies = bidder_results(Case::Receiver);
+                if row == 2 {
+                    replies.truncate(1);
+                } else {
+                    replies[1].transport_reach = TransportReach::NotReached;
+                    replies[1].result = Err(FanoutError::Preflight);
+                }
+                host.script.replace_bidder_responses(replies);
+                let (request, mut policy) = corpus.into_parts();
+                policy.general.processed_auction_request = vec!["fake_general_writer".into()];
+                policy.general.raw_bidder_response.clear();
+                policy.general.auction_response.clear();
+                let writer = &mut policy
+                    .general_settings
+                    .as_mut()
+                    .unwrap()
+                    .fake_general_writer
+                    .as_mut()
+                    .unwrap()
+                    .settings;
+                writer.aggregate_action = Some("states".into());
+                writer.aggregate_index = Some(if row == 2 { 2 } else { 1 });
+                // Same two requested identities and lengths; use the second
+                // existing synthetic owner to vary zero/split calls independently.
+                let mut config = direct_config(policy);
+                *config
+                    .host
+                    .aliases
+                    .as_mut()
+                    .unwrap()
+                    .get_mut("fake_alias")
+                    .unwrap() = "fake_bbb".into();
+                let (completed, ledger, gate) = run_subset(&host, &request, &config, None);
+                assert!(
+                    completed.outcome().selected_bid(0).is_none(),
+                    "row {row}: aggregate must execute its exclusion"
+                );
+                assert!(
+                    completed
+                        .outcome()
+                        .response_material()
+                        .prebid_warnings
+                        .is_empty(),
+                    "row {row}: state mismatch must not be hidden as a callback warning"
+                );
+                assert!(
+                    completed
+                        .outcome()
+                        .bidders()
+                        .values()
+                        .all(|bundle| bundle.warnings.is_empty())
+                );
+                assert_eq!(
+                    host.script.counts().bidder_calls,
+                    if row == 2 { 1 } else { 2 }
+                );
+                drop(completed);
+                assert_eq!((ledger.in_use(), gate.in_use()), (0, 0));
+            }
+        }
+
+        fn denied_general_preserves_late_bidder_dispatch(binding: &NativeBinding<'_>) {
+            let case = Case::Processed {
+                writer_first: false,
+                raw: Action::Continue,
+                aggregate: Action::Continue,
+                final_selected: 1,
+            };
+            let corpus = GeneralCorpus::new(case).unwrap();
+            corpus.admit().unwrap();
+            let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+            let mut host = Fixture::new(profile, Case::Receiver);
+            host.boundary_read = BoundaryRead::DeniedGeneral;
+            host.script.boundary_case(None, Some(b"\"tmax\":100"));
+            let original = bidder_fixture::registry();
+            let mut registry = BidderRegistry::new();
+            for info in original.infos() {
+                let (_, delegate) = original.get(info.name.as_str()).unwrap();
+                registry
+                    .register_with_implementation(
+                        info,
+                        "fake_protocol",
+                        Box::new(ConstructionBidder {
+                            delegate,
+                            clock: Arc::clone(&host.clock),
+                            advance: if info.name == "fake_aaa" {
+                                Duration::from_millis(75)
+                            } else {
+                                Duration::ZERO
+                            },
+                            advertised: 100,
+                        }),
+                    )
+                    .unwrap();
+            }
+            host.registry = Some(registry);
+            let (request, mut policy) = corpus.into_parts();
+            policy.general.processed_auction_request.clear();
+            policy.general.raw_bidder_response.clear();
+            policy.general.all_processed_bid_responses.clear();
+            policy.general.auction_response.clear();
+            policy.general.bidder_request = vec!["fake_general_writer".into()];
+            policy
+                .general_settings
+                .as_mut()
+                .unwrap()
+                .fake_general_writer
+                .as_mut()
+                .unwrap()
+                .settings
+                .forbid_factory = Some(true);
+            let mut config = direct_config(policy);
+            *config
+                .host
+                .aliases
+                .as_mut()
+                .unwrap()
+                .get_mut("fake_alias")
+                .unwrap() = "fake_bbb".into();
+            let start = host.clock.now_monotonic();
+            let (completed, ledger, gate) = run_subset(&host, &request, &config, None);
+            assert_eq!(
+                host.clock.now_monotonic().checked_duration_since(start),
+                Some(Duration::from_millis(75))
+            );
+            assert_eq!(host.script.counts().bidder_calls, 2);
+            assert!(
+                completed
+                    .outcome()
+                    .bidders()
+                    .values()
+                    .all(|bundle| bundle.dispatched
+                        && bundle.bids.len() == 1
+                        && bundle.warnings.is_empty())
+            );
+            drop(completed);
+            assert_eq!((ledger.in_use(), gate.in_use()), (0, 0));
+        }
+
+        fn response_engine_failure_discards_browser_auctions(binding: &NativeBinding<'_>) {
+            let case = Case::Processed {
+                writer_first: false,
+                raw: Action::Continue,
+                aggregate: Action::Continue,
+                final_selected: 1,
+            };
+            for failure in [
+                None,
+                Some((GeneralStage::RawBidderResponse, Some(0))),
+                Some((GeneralStage::AllProcessedBidResponses, None)),
+            ] {
+                let corpus = GeneralCorpus::new(case).unwrap();
+                corpus.admit().unwrap();
+                let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+                let host = Fixture::new(profile, Case::Receiver);
+                host.script.boundary_case(None, None);
+                let replies = (0..2).map(|_| BidderCallResult {
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
+                    result: Ok(BidderHttpResponse::new(200, Vec::new(), serde_json::to_vec(&json!({
+                        "id": "fake_module_auction", "cur": "USD",
+                        "ext": {"auctionconfigs": [{"impid": "fake_imp", "config": {"fake_config": true}}]},
+                        "seatbid": [{"seat": "fake_upstream", "bid": [{"id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64, "adm": "fake_creative", "crid": "fake_creative_id", "w": 300_u32, "h": 250_u32, "mtype": 1_u8}]}]
+                    })).unwrap())), elapsed: Duration::ZERO,
+                }).collect();
+                host.script.replace_bidder_responses(replies);
+                let (request, mut policy) = corpus.into_parts();
+                policy.general.processed_auction_request.clear();
+                policy.general.auction_response.clear();
+                let config = direct_config(policy);
+                let (completed, ledger, gate) = run_subset(&host, &request, &config, failure);
+                for name in ["fake_aaa", "fake_alias"] {
+                    let rejected = matches!(
+                        failure,
+                        Some((GeneralStage::AllProcessedBidResponses, None))
+                    ) || (name == "fake_aaa"
+                        && matches!(failure, Some((GeneralStage::RawBidderResponse, Some(0)))));
+                    let bundle = &completed.outcome().bidders()[name];
+                    assert_eq!(bundle.bids.len(), usize::from(!rejected));
+                    assert_eq!(
+                        bundle.browser_auctions.is_some(),
+                        !rejected,
+                        "{name}: {failure:?}"
+                    );
+                }
+                assert_eq!(host.script.counts().bidder_calls, 2);
+                drop(completed);
+                assert_eq!((ledger.in_use(), gate.in_use()), (0, 0));
+            }
+        }
+
+        fn inapplicable_enrichment_makes_no_call(binding: &NativeBinding<'_>) {
+            let case = Case::Processed {
+                writer_first: false,
+                raw: Action::Continue,
+                aggregate: Action::Continue,
+                final_selected: 1,
+            };
+            for no_live in [true, false] {
+                let corpus = GeneralCorpus::with_recipients(case).unwrap();
+                corpus.admit().unwrap();
+                let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+                let mut host = Fixture::new(profile, Case::Receiver);
+                host.script.boundary_case(None, Some(b"\"tmax\":100"));
+                let (mut request, mut policy) = corpus.into_parts();
+                policy.analytics.clear();
+                policy.general.raw_bidder_response.clear();
+                policy.general.all_processed_bid_responses.clear();
+                policy.general.auction_response.clear();
+                policy
+                    .enrichment_settings
+                    .as_mut()
+                    .unwrap()
+                    .fake_enrichment_recipient
+                    .as_mut()
+                    .unwrap()
+                    .settings
+                    .forbid_construction = Some(true);
+                if no_live {
+                    let writer = &mut policy
+                        .general_settings
+                        .as_mut()
+                        .unwrap()
+                        .fake_general_writer
+                        .as_mut()
+                        .unwrap()
+                        .settings;
+                    writer.processed_action = Some("exclude".into());
+                    writer.processed_index = Some(1);
+                } else {
+                    request.site = None;
+                    request.app = Some(serde_json::from_value(json!({"id": "fake_app"})).unwrap());
+                    policy.general.processed_auction_request.clear();
+                    policy.general_settings = None;
+                    let mut registry = BidderRegistry::new();
+                    for info in bidder_fixture::registry().infos() {
+                        let mut app_info = info.clone();
+                        // Move the same capability vector; no added population.
+                        app_info.capabilities.app = std::mem::take(&mut app_info.capabilities.site);
+                        registry
+                            .register_with_implementation(
+                                Box::leak(Box::new(app_info)),
+                                "fake_protocol",
+                                Box::<bidder_fixture::fake_bidder::FakeBidder>::default(),
+                            )
+                            .unwrap();
+                    }
+                    host.registry = Some(registry);
+                }
+                let before = to_value(&request).unwrap();
+                let config = direct_config(policy);
+                let (completed, ledger, gate) = run_subset(&host, &request, &config, None);
+                assert_eq!(
+                    host.script.counts(),
+                    native_script::Counts {
+                        enrichment: 0,
+                        analytics: 0,
+                        bidder_calls: if no_live { 0 } else { 2 }
+                    }
+                );
+                assert_eq!(completed.outcome().selected_bid(0).is_some(), !no_live);
+                let response = completed.into_wire_response().unwrap();
+                assert_eq!(
+                    to_value(response.response()).unwrap()["ext"]["tmaxrequest"],
+                    json!(100)
+                );
+                assert_eq!(to_value(&request).unwrap(), before);
+                drop(response);
+                assert_eq!((ledger.in_use(), gate.in_use()), (0, 0));
+            }
         }
 
         fn response_metadata_siblings(binding: &NativeBinding<'_>) {
@@ -6044,6 +6390,10 @@ mod tests {
             host_capability_admission(binding);
             construction_pair(binding);
             timing_and_role_boundaries();
+            transport_reach_controls_retained_general_state(binding);
+            denied_general_preserves_late_bidder_dispatch(binding);
+            response_engine_failure_discards_browser_auctions(binding);
+            inapplicable_enrichment_makes_no_call(binding);
             response_metadata_siblings(binding);
             live_outcomes(binding);
             hot_path_measurements(binding);
@@ -6741,9 +7091,10 @@ mod tests {
             pub(super) demand_exceeded: usize,
             pub(super) host_admission: [usize; 4],
             pub(super) construction_exceeded: usize,
+            pub(super) enrichment_window: [usize; 2],
         }
         thread_local! { static LOGS: Cell<Logs> = const { Cell::new(Logs {
-            active: false, missing: 0, denied: 0, other: 0, started: 0, acknowledged: 0, uncompleted: 0, enrichment: 0, analytics_denied: 0, metadata_invalid: 0, timing_infeasible: 0, demand_exceeded: 0, host_admission: [0; 4], construction_exceeded: 0,
+            active: false, missing: 0, denied: 0, other: 0, started: 0, acknowledged: 0, uncompleted: 0, enrichment: 0, analytics_denied: 0, metadata_invalid: 0, timing_infeasible: 0, demand_exceeded: 0, host_admission: [0; 4], construction_exceeded: 0, enrichment_window: [0; 2],
         }) }; }
         struct Logger;
         impl log::Log for Logger {
@@ -6781,6 +7132,8 @@ mod tests {
                         Some(b"module_analytics_funding_unavailable") => &mut state.host_admission[2],
                         Some(b"module_analytics_owner_mismatch") => &mut state.host_admission[3],
                         Some(b"enrichment_construction_allowance_exceeded") => &mut state.construction_exceeded,
+                        Some(b"enrichment_bidder_window_unavailable") => &mut state.enrichment_window[0],
+                        Some(b"enrichment_dispatch_window_unavailable") => &mut state.enrichment_window[1],
                         Some(
                             b"enrichment_contribution_discarded: HostExecutionDenied"
                             | b"enrichment_contribution_discarded: ActivityExecutionDenied"

@@ -3179,7 +3179,10 @@ fn snapshot_capture_recipe() -> syn::ImplItemFn {
         }
         for owner in selection.enrichment {
             let cutoff = host_request_cutoff(&window, original_deadline, request_timing, true);
-            snapshot.capture_entry(Component::Rtd(owner.key), source, &mut window, cutoff)?;
+            let captured = snapshot.capture_entry(Component::Rtd(owner.key), source, &mut window, cutoff)?;
+            if matches!(captured, HostCapture::Slow) && window.clock.now_monotonic() < original_deadline {
+                log::warn!(target: "auctioneer::modules", "enrichment_host_read_too_slow; owner={}", owner.key);
+            }
         }
         for owner in selection.analytics {
             snapshot.capture_entry(Component::Analytics(owner.key), source, &mut window, Some(original_deadline),)?;
@@ -3250,10 +3253,10 @@ impl ModuleHostSnapshot {
             return;
         }
         for (component, answer) in &self.entries {
-            if matches!(component, Component::General(_))
+            if let Component::General(key) = component
                 && answer.is_some_and(|ceilings| !ceilings.allow_fetch)
             {
-                log::warn!(target: "auctioneer::modules", "general_host_execution_denied");
+                log::warn!(target: "auctioneer::modules", "general_host_execution_denied; owner={key}");
             }
         }
     }
@@ -4085,9 +4088,9 @@ fn dispatch_log_recipe() -> syn::ItemFn {
                 ModuleTimingError::ConstructionAllowanceExceeded => {
                     "enrichment_construction_allowance_exceeded"
                 }
+            ModuleTimingError::WindowUnavailable => return,
                 ModuleTimingError::Expired
                 | ModuleTimingError::InvalidSettings
-                | ModuleTimingError::WindowUnavailable
                 | ModuleTimingError::ClockRegressed
                 | ModuleTimingError::AdvertisedWindowExceeded => "enrichment_dispatch_window_unavailable",
             };
@@ -4820,6 +4823,7 @@ fn module_rejection_recipe() -> syn::Block {
 #[rustfmt::skip]
 fn module_request_end_recipe() -> syn::Block {
     syn::parse_quote! {{
+        if !live.is_empty() && underlying.site.is_some() {
         request_modules.enrich(
             &modules::RequestModuleInput {
                 ctx, plan, request: underlying, privacy: &privacy,
@@ -4827,6 +4831,7 @@ fn module_request_end_recipe() -> syn::Block {
             },
             &call_budget, &mut module_root, &mut bookkeeping,
         ).await?;
+        }
         let modules::RequestModuleOutput {
             reads: general_reads, scope: module_scope, mut general, tmax: module_tmax,
             warnings: mut module_warnings, construction: enriched_construction, ..

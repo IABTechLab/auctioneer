@@ -648,6 +648,13 @@ schema_version = 1
 enrichment = ["fake_context_a", "fake_context_b"]
 analytics = ["fake_metrics_a"]
 
+[modules.request_timing]
+minimum_bidder_window_ms = 17
+construction_allowance_ms = 29
+
+[modules.analytics_timing]
+total_lifetime_ms = 31
+
 [modules.general]
 processed_auction_request = ["fake_request_guard"]
 bidder_request = ["fake_blocking_policy"]
@@ -740,6 +747,8 @@ including settings-free owners, not all imported declarations or only owners
 which declare settings. Qualification remains a separate effective-admission
 gate. Harness aggregates are generated separately and never merged into those
 serving aggregates, including in test-support builds.
+
+Maintainer authoring amendment, 2027-01-01: until CLI authoring is target-aware, every module declaration, including a reference-only declaration, must explicitly list all four adapters (`axum`, `cloudflare`, `fastly`, `spin`). Discovery refuses any partial list before code generation. This prevents the native CLI from accepting/refusing a guest policy against a different adapter's module population. Feature and factory gates remain independent; no second validation path or bidder-eligibility change is introduced. This declaration rule is not physical qualification or an activation grant.
 
 All objects reject positional arrays, null sections and unknown fields. The
 shared `Validate` traversal checks every supplied settings aggregate, even for
@@ -1194,6 +1203,7 @@ PBS's `ortb2blocking` taxonomy setter.
 
 Request changes enumerate only root `badv`, `bapp`, `bcat` and its `cattax`,
 plus existing impressions' `banner.btype` and banner/video/audio `battr`.
+`imp.ext.prebid.imp.<bidder>` is merged after the processed stage and can replace these lists; a restriction that must survive publisher bidder-specific overrides belongs in `bidder_request`.
 Use typed domain, app-bundle, category/taxonomy and media-attribute values with
 bounded lists. Fill an absent/empty field, or union additional restrictions
 under the same taxonomy. Never remove an existing block, replace a nonempty
@@ -2812,8 +2822,11 @@ If the initial enrichment window is unavailable, or its own host answer is
 missing/too slow, skip uninvoked enrichment with a fixed warning, keep the
 original tmax, and continue bidders. A recipient read failure cannot erase
 another role's accepted answer. Clock regression remains an engine refusal.
+Implementation reconciliation, 2027-01-01: contextual enrichment is also skipped without a call when no bidder remains after privacy/processed filtering, or when the request has no `site` to receive the sole supported patch. Keep original bidder tmax in both cases. Slow host answers refuse the whole enrichment stage before any factory, not only the slow owner. A host-denied General owner imposes neither General's request cutoff nor its receiver-input limit when no receiver-stage owner may run; original auction expiry remains mandatory.
 If an invoked stage genuinely loses its construction/bidder window, use a
 typed no-dispatch/no-bid path, not Internal and not an unstamped fallback.
+
+Response failure reconciliation, 2027-01-01: raw-response engine failure discards both decoded bids and in-browser auction configurations for that receiver; aggregate engine failure discards both for every receiver. Valid raw-stage siblings survive. Analytics delivery copies the same effective policy limits used by bidder/enrichment work, not the larger installed host limits. General callback/required-fact/action/work refusals emit fixed WARN diagnostics with stage and compiled owner independently of response-warning capacity; normal policy rejection does not. One enrichment window failure emits one terminal diagnostic.
 
 If at least one authorized enrichment module was actually invoked, compute
 outbound bidder `tmax` once at **construction entry**: after the last RTD

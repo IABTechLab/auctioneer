@@ -628,7 +628,13 @@ impl ModuleHostSnapshot {
         }
         for owner in selection.enrichment {
             let cutoff = host_request_cutoff(&window, original_deadline, request_timing, true);
-            snapshot.capture_entry(Component::Rtd(owner.key), source, &mut window, cutoff)?;
+            let captured =
+                snapshot.capture_entry(Component::Rtd(owner.key), source, &mut window, cutoff)?;
+            if matches!(captured, HostCapture::Slow)
+                && window.clock.now_monotonic() < original_deadline
+            {
+                log::warn!(target: "auctioneer::modules", "enrichment_host_read_too_slow; owner={}", owner.key);
+            }
         }
         for owner in selection.analytics {
             snapshot.capture_entry(
@@ -708,10 +714,10 @@ impl ModuleHostSnapshot {
             return;
         }
         for (component, answer) in &self.entries {
-            if matches!(component, Component::General(_))
+            if let Component::General(key) = component
                 && answer.is_some_and(|ceilings| !ceilings.allow_fetch)
             {
-                log::warn!(target: "auctioneer::modules", "general_host_execution_denied");
+                log::warn!(target: "auctioneer::modules", "general_host_execution_denied; owner={key}");
             }
         }
     }
@@ -877,9 +883,11 @@ pub(super) fn log_dispatch_refusal(
         ModuleTimingError::ConstructionAllowanceExceeded => {
             "enrichment_construction_allowance_exceeded"
         }
+        // Entry already recorded this terminal state; it cannot come from a
+        // successfully stamped construction's dispatch check.
+        ModuleTimingError::WindowUnavailable => return,
         ModuleTimingError::Expired
         | ModuleTimingError::InvalidSettings
-        | ModuleTimingError::WindowUnavailable
         | ModuleTimingError::ClockRegressed
         | ModuleTimingError::AdvertisedWindowExceeded => "enrichment_dispatch_window_unavailable",
     };
@@ -1177,6 +1185,21 @@ fn warning_message(warning: &GeneralWarning) -> Option<&'static str> {
     })
 }
 
+fn record_general_warning(warning: &GeneralWarning) {
+    let diagnostic = match warning.kind {
+        GeneralWarningKind::RequiredFactsUnavailable => Some("general_required_facts_unavailable"),
+        GeneralWarningKind::CallbackFailed => Some("general_callback_failed"),
+        GeneralWarningKind::InvalidAction => Some("general_action_discarded"),
+        GeneralWarningKind::WorkLimitExceeded => Some("general_work_limit_exceeded"),
+        GeneralWarningKind::HostExecutionDenied
+        | GeneralWarningKind::HostUnavailable
+        | GeneralWarningKind::PreDispatchDrop => None,
+    };
+    if let Some(diagnostic) = diagnostic {
+        log::warn!(target: "auctioneer::modules", "{diagnostic}; stage={:?}; owner={}", warning.stage, warning.owner);
+    }
+}
+
 pub(super) fn append_warnings(
     warnings: &[GeneralWarning],
     scope: &OriginalModuleScope,
@@ -1185,6 +1208,7 @@ pub(super) fn append_warnings(
     prebid: &mut Vec<ErrorEntry>,
 ) -> Result<(), AuctionError> {
     for warning in warnings {
+        record_general_warning(warning);
         let Some(message) = warning_message(warning) else {
             continue;
         };
@@ -1453,6 +1477,7 @@ pub(super) fn response_stages(
             Err(_error) => {
                 for bundle in bundles.values_mut() {
                     bundle.bids.clear();
+                    bundle.browser_auctions = None;
                 }
                 for ids in identities.values_mut() {
                     ids.clear();
@@ -1498,11 +1523,9 @@ fn raw_response_stages(
                 retain_candidates(retained_bundle, retained_ids, &outcome.keep)?;
             }
             Err(_error) => {
-                bundles
-                    .get_mut(name)
-                    .ok_or_else(invalid_scope)?
-                    .bids
-                    .clear();
+                let bundle = bundles.get_mut(name).ok_or_else(invalid_scope)?;
+                bundle.bids.clear();
+                bundle.browser_auctions = None;
                 identities.get_mut(name).ok_or_else(invalid_scope)?.clear();
                 response_engine_warning(
                     "general receiver processing unavailable",
@@ -1571,6 +1594,11 @@ fn append_final_diagnostics(
     prebid: &mut Vec<ErrorEntry>,
     fund: impl FnOnce(u64) -> Result<(), AuctionError>,
 ) -> Result<(), AuctionError> {
+    if let Ok(outcome) = result {
+        for warning in &outcome.warnings {
+            record_general_warning(warning);
+        }
+    }
     if result.as_ref().is_ok_and(|outcome| {
         outcome
             .warnings
@@ -2031,6 +2059,43 @@ mod tests {
             100
         );
         assert_eq!(EnrichmentConstruction::Skipped.check_dispatch(now), Ok(()));
+    }
+
+    #[test]
+    fn dispatch_refusal_does_not_repeat_entry_warning_or_log_after_original_expiry() {
+        let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
+        let deadline = AuctionDeadline {
+            deadline_at: clock
+                .now_monotonic()
+                .checked_add(Duration::from_millis(100))
+                .unwrap(),
+            source: TmaxSource::Request,
+        };
+        testing_logger::setup();
+        super::log_dispatch_refusal(ModuleTimingError::WindowUnavailable, &clock, deadline);
+        testing_logger::validate(|captured| assert!(captured.is_empty()));
+        super::log_dispatch_refusal(
+            ModuleTimingError::ConstructionAllowanceExceeded,
+            &clock,
+            deadline,
+        );
+        testing_logger::validate(|captured| {
+            assert_eq!(captured.len(), 1);
+            assert_eq!(
+                captured[0].body,
+                "enrichment_construction_allowance_exceeded"
+            );
+            assert_eq!(captured[0].level, log::Level::Warn);
+        });
+        testing_logger::setup();
+        clock.advance(Duration::from_millis(100));
+        super::log_dispatch_refusal(ModuleTimingError::Expired, &clock, deadline);
+        super::log_dispatch_refusal(
+            ModuleTimingError::ConstructionAllowanceExceeded,
+            &clock,
+            deadline,
+        );
+        testing_logger::validate(|captured| assert!(captured.is_empty()));
     }
 
     #[test]
@@ -2565,7 +2630,7 @@ mod tests {
                     .collect();
                 let expected: &[&str] = match case {
                     3 | 6 => &["general_host_ceiling_unavailable"],
-                    4 => &["general_host_execution_denied"],
+                    4 => &["general_host_execution_denied; owner=fake_host_general"],
                     7 | 8 => &["general_host_read_too_slow"],
                     _ => &[],
                 };
