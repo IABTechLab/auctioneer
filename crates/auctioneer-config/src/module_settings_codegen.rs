@@ -1739,47 +1739,27 @@ mod tests {
             fs::remove_file(reference.join("mod.rs")).unwrap();
             fixture.add(Role::General, "fake_other_role");
             let found = scan(fixture.root()).unwrap();
-            for (adapter, features, expected) in [
-                (
-                    Adapter::Axum,
-                    BTreeSet::new(),
-                    vec![("fake_plain", "fake_plain_contract")],
-                ),
-                (
-                    Adapter::Fastly,
-                    BTreeSet::new(),
-                    vec![("fake_plain", "fake_plain_contract")],
-                ),
-                (
-                    Adapter::Axum,
-                    BTreeSet::from(["fake_feature".to_owned()]),
-                    vec![
-                        ("fake_gated", "fake_gated_contract"),
-                        ("fake_plain", "fake_plain_contract"),
-                    ],
-                ),
-                (
-                    Adapter::Fastly,
-                    BTreeSet::from(["fake_feature".to_owned()]),
-                    vec![
-                        ("fake_gated", "fake_gated_contract"),
-                        ("fake_plain", "fake_plain_contract"),
-                    ],
-                ),
-                (
-                    Adapter::Cloudflare,
-                    BTreeSet::from(["fake_feature".to_owned()]),
-                    vec![
-                        ("fake_gated", "fake_gated_contract"),
-                        ("fake_plain", "fake_plain_contract"),
-                    ],
-                ),
-                (
-                    Adapter::Spin,
-                    BTreeSet::new(),
-                    vec![("fake_plain", "fake_plain_contract")],
-                ),
+            for (adapter, feature_enabled) in [
+                (Adapter::Axum, false),
+                (Adapter::Fastly, false),
+                (Adapter::Axum, true),
+                (Adapter::Fastly, true),
+                (Adapter::Cloudflare, true),
+                (Adapter::Spin, false),
             ] {
+                let features = if feature_enabled {
+                    BTreeSet::from(["fake_feature".to_owned()])
+                } else {
+                    BTreeSet::new()
+                };
+                let expected = if feature_enabled {
+                    vec![
+                        ("fake_gated", "fake_gated_contract"),
+                        ("fake_plain", "fake_plain_contract"),
+                    ]
+                } else {
+                    vec![("fake_plain", "fake_plain_contract")]
+                };
                 let generated = syn::parse_file(
                     &render_sources(&found, fixture.root(), role, adapter, &features).unwrap(),
                 )

@@ -257,6 +257,12 @@ impl<'host> PreparedAuction<'host> {
     }
 }
 
+impl fmt::Debug for PreparedAuction<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedAuction").finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::analytics_limits;
@@ -285,11 +291,5 @@ mod tests {
             );
             assert_eq!(limits.aux_route_peak_bytes, envelope.aux_route_peak_bytes);
         }
-    }
-}
-
-impl fmt::Debug for PreparedAuction<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PreparedAuction").finish_non_exhaustive()
     }
 }
