@@ -768,6 +768,7 @@ mod tests {
     fn response(body: Option<String>) -> BidderCallResult {
         let bytes = body.map_or_else(Vec::new, String::into_bytes);
         BidderCallResult {
+            transport_reach: crate::fanout::TransportReach::Reached,
             result: Ok(BidderHttpResponse::from_transport(
                 200,
                 vec![("content-type".into(), "application/json".into())],
@@ -816,6 +817,7 @@ mod tests {
             capture.complete(
                 association,
                 &BidderCallResult {
+                    transport_reach: crate::fanout::TransportReach::Reached,
                     result: Err(FanoutError::Timeout(TimeoutCause::Bidder)),
                     elapsed: Duration::from_micros(17_345),
                 },

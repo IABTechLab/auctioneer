@@ -81,6 +81,7 @@ mod tests {
                 Behavior::Parked => pending().await,
                 Behavior::Fail => Err(FanoutInternalError::NoOutboundCapability),
                 Behavior::Malformed => Ok(vec![BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::from_transport(
                         200,
                         vec![("content-type".into(), "application/json".into())],
@@ -96,6 +97,7 @@ mod tests {
                     elapsed: Duration::from_millis(1),
                 }]),
                 Behavior::Empty => Ok(vec![BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::from_transport(
                         204,
                         vec![("content-type".into(), "application/json".into())],

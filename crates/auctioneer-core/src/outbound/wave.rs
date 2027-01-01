@@ -54,7 +54,7 @@ use super::{
     policy_from_limits, to_outbound,
 };
 use crate::host_primitives::fanout::is_biddable_status;
-use auctioneer_exchange::fanout::{TransportError, TransportErrorKind};
+use auctioneer_exchange::fanout::{TransportError, TransportErrorKind, TransportReach};
 use auctioneer_exchange::{
     AuctionDeadline, BidderCall, BidderCallResult, FanoutError, FanoutInternalError,
     OversizeOrigin, OversizeRequestStage, TimeoutCause,
@@ -88,6 +88,10 @@ pub struct Slot {
     pub deadline: ComposedDeadline,
     /// The decode caps copied out of its policy before conversion.
     pub decode: DecodePolicy,
+    /// Whether this call entered the host transport's batch API.
+    /// SDK preparation may still refuse it; provider scheduling, network
+    /// transmission and delivery are not implied.
+    pub transport_reach: TransportReach,
 }
 
 /// A call that cleared preflight and is going upstream.
@@ -423,6 +427,7 @@ pub async fn run_wave(
                     result: BoundedSlotResult::expired(elapsed),
                     deadline,
                     decode,
+                    transport_reach: TransportReach::Reached,
                 },
             )?;
         }
@@ -463,6 +468,7 @@ fn drain_expired(
                 result: BoundedSlotResult::expired(elapsed),
                 deadline: call.deadline,
                 decode,
+                transport_reach: TransportReach::NotReached,
             },
         )?;
     }
@@ -551,6 +557,7 @@ fn preflight(
                         },
                         deadline,
                         decode,
+                        transport_reach: TransportReach::NotReached,
                     },
                 )?;
             }
@@ -706,6 +713,7 @@ async fn finish_slot(
             result,
             deadline,
             decode,
+            transport_reach: TransportReach::Reached,
         },
     )
 }
@@ -976,6 +984,7 @@ fn split_composed(
                     },
                     deadline,
                     decode,
+                    transport_reach: TransportReach::NotReached,
                 },
             )?,
         }
@@ -1159,6 +1168,7 @@ fn publish_slots(out: Vec<Option<Slot>>) -> Result<Vec<BidderCallResult>, Fanout
             result,
             deadline,
             decode,
+            transport_reach,
         }) = entry
         else {
             return Err(FanoutInternalError::BatchContractViolation {
@@ -1168,6 +1178,7 @@ fn publish_slots(out: Vec<Option<Slot>>) -> Result<Vec<BidderCallResult>, Fanout
         };
         results.push(BidderCallResult {
             elapsed: result.elapsed,
+            transport_reach,
             result: classify_slot(
                 result.outcome,
                 deadline.selected_cause,
@@ -1191,7 +1202,7 @@ pub(crate) mod tests {
         MAX_CHUNK_BYTES, MAX_RESPONSE_HEADER_BYTES, MAX_RESPONSE_HEADER_COUNT, ResponseBodyPolicy,
     };
     use async_trait::async_trait;
-    use auctioneer_exchange::fanout::{TransportError, TransportErrorKind};
+    use auctioneer_exchange::fanout::{TransportError, TransportErrorKind, TransportReach};
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, Compression, FanoutError, FanoutInternalError,
         OversizeRequestStage, TimeoutCause, TmaxSource, UndecodableEncoding, fanout_error_codes,
@@ -2137,11 +2148,13 @@ pub(crate) mod tests {
         )
         .expect("a cutoff is a normal termination");
         let first = out[0].as_ref().expect("slot 0 published");
+        assert_eq!(first.transport_reach, TransportReach::Reached);
         assert!(
             first.result.outcome.is_ok(),
             "the slot that completed before the cutoff keeps its result",
         );
         let second = out[1].as_ref().expect("slot 1 published");
+        assert_eq!(second.transport_reach, TransportReach::Reached);
         assert!(
             matches!(second.result.outcome, Err(BoundedSlotError::Expired)),
             "the unresolved slot becomes a positional expiry",
@@ -2522,6 +2535,16 @@ pub(crate) mod tests {
             Duration::ZERO,
             "a clock that never advanced measures zero (a legal reading)",
         );
+        assert_eq!(
+            out.iter()
+                .map(|slot| slot.as_ref().unwrap().transport_reach)
+                .collect::<Vec<_>>(),
+            [
+                TransportReach::Reached,
+                TransportReach::NotReached,
+                TransportReach::Reached
+            ],
+        );
     }
 
     /// An all-invalid wave never constructs an upstream batch.
@@ -2544,6 +2567,103 @@ pub(crate) mod tests {
             )),
             "every slot is its own preflight failure",
         );
+    }
+
+    #[test]
+    fn transport_reach_separates_preflight_from_sent_timeout() {
+        let clock = Arc::new(FakeClock::new(time::OffsetDateTime::UNIX_EPOCH));
+        let client = ScriptedClient::new(&clock, vec![ScriptEvent::Cutoff]);
+        let limits = test_limits();
+        let gate = StreamGate::new(2);
+        let results = block_on(drive_fanout(
+            vec![
+                invalid_header_call(50),
+                call("https://timeout.example/rtb", 50),
+            ],
+            &auction(&clock, 1_000),
+            host(&clock),
+            &client,
+            &limits,
+            &gate,
+        ))
+        .expect("preflight and a sent timeout remain positional");
+        assert_eq!(client.dispatched.get(), 1);
+        assert_eq!(client.slot_count.get(), 1);
+        assert_gate_is_idle(&gate);
+        assert_eq!(results.len(), 2);
+        assert_eq!(
+            results
+                .iter()
+                .map(|result| result.transport_reach)
+                .collect::<Vec<_>>(),
+            [TransportReach::NotReached, TransportReach::Reached],
+        );
+        assert!(matches!(results[0].result, Err(FanoutError::Preflight)));
+        assert!(matches!(
+            results[1].result,
+            Err(FanoutError::Timeout(TimeoutCause::Bidder))
+        ));
+        assert_eq!(results[1].elapsed, Duration::from_millis(50));
+    }
+
+    #[test]
+    fn legacy_timer_timeout_reports_whether_send_was_polled() {
+        use crate::host_primitives::{FanoutStrategy as _, ProxyClientApi, RaceTimersStrategy};
+
+        struct CountingProxy(SharedCell<usize>);
+
+        #[async_trait(?Send)]
+        impl ProxyClientApi for CountingProxy {
+            async fn send_one(
+                &self,
+                _request: BidderHttpRequest,
+            ) -> Result<auctioneer_provider::BidderHttpResponse, auctioneer_provider::ProxyError>
+            {
+                self.0.set(self.0.get().saturating_add(1));
+                std::future::pending().await
+            }
+        }
+
+        for ready_at_entry in [true, false] {
+            let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+            let client = CountingProxy(SharedCell::new(0));
+            let deadline = auction(&clock, 1_000);
+            let strategy = RaceTimersStrategy;
+            let mut driving = strategy.drive_one(
+                &client,
+                call(
+                    "https://timeout.example/rtb",
+                    if ready_at_entry { 0 } else { 50 },
+                ),
+                &deadline,
+                &clock,
+                &clock,
+            );
+            let mut context = Context::from_waker(Waker::noop());
+            let first = driving.as_mut().poll(&mut context);
+            let result = if ready_at_entry {
+                let Poll::Ready(result) = first else {
+                    panic!("the zero timeout wins before the send arm");
+                };
+                assert_eq!(client.0.get(), 0);
+                assert_eq!(result.transport_reach, TransportReach::NotReached);
+                result
+            } else {
+                assert!(first.is_pending());
+                assert_eq!(client.0.get(), 1);
+                clock.advance(Duration::from_millis(50));
+                let Poll::Ready(result) = driving.as_mut().poll(&mut context) else {
+                    panic!("the timer expires an already-polled send");
+                };
+                assert_eq!(client.0.get(), 1);
+                assert_eq!(result.transport_reach, TransportReach::Reached);
+                result
+            };
+            assert!(matches!(
+                result.result,
+                Err(FanoutError::Timeout(TimeoutCause::Bidder))
+            ));
+        }
     }
 
     /// Slot A finishes well inside its deadline while slot B delays the
@@ -4375,6 +4495,11 @@ pub(crate) mod tests {
 
         let results = outcome.expect("the scheduler publishes every position");
         assert_eq!(results.len(), 1, "one published result per input call");
+        assert_eq!(results[0].transport_reach, TransportReach::NotReached);
+        assert!(matches!(
+            results[0].result,
+            Err(FanoutError::Timeout(TimeoutCause::Bidder))
+        ));
         let reported = results[0].elapsed;
         assert!(
             reported >= Duration::from_millis(BIDDER_TIMEOUT_MS),
@@ -4398,6 +4523,7 @@ pub(crate) mod tests {
             block_on, call, completed_pair, compose_all, dispatched, drive_fanout,
             finalize_for_transport, policy, test_limits,
         };
+        use auctioneer_exchange::fanout::TransportReach;
         use auctioneer_runtime::Clock as _;
         use std::future::Future;
         use std::sync::Mutex;
@@ -4611,6 +4737,7 @@ pub(crate) mod tests {
             assert_gate_is_idle(&gate);
             assert_eq!(results.len(), 2, "exactly one result per input call");
             for result in results {
+                assert_eq!(result.transport_reach, TransportReach::NotReached);
                 assert_eq!(result.elapsed, Duration::ZERO);
                 assert!(matches!(
                     result.result,
@@ -4678,6 +4805,17 @@ pub(crate) mod tests {
                 Err(FanoutError::Timeout(TimeoutCause::Bidder))
             ));
             assert_eq!(results[1].elapsed, Duration::ZERO);
+            assert_eq!(
+                results
+                    .iter()
+                    .map(|result| result.transport_reach)
+                    .collect::<Vec<_>>(),
+                [
+                    TransportReach::Reached,
+                    TransportReach::NotReached,
+                    TransportReach::Reached
+                ],
+            );
             assert_eq!(results[2].result.as_ref().unwrap().status(), 200);
             assert_eq!(results[2].elapsed, Duration::from_millis(20));
             assert_eq!(

@@ -127,6 +127,7 @@ rules = [{allow = false, condition = {componentName = ["fake_retention_alias"]}}
             })
             .await;
             Ok(vec![BidderCallResult {
+                transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                 result: Ok(BidderHttpResponse::from_transport(
                     200,
                     Vec::new(),

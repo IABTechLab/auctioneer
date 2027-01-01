@@ -152,13 +152,48 @@ the reference leaves every module list empty and supplies no timing defaults.
 General request stages reserve `M + R`; enrichment reserves `M + 2R`, where
 `M` is `minimum_bidder_window_ms` and `R` is `construction_allowance_ms`.
 The additional enrichment allowance protects timeout completion before construction.
+Authoring validates feasibility against `max_tmax_ms`, not every request's
+effective tmax. A smaller `default_tmax_ms` can therefore leave requests that
+omit tmax without the required window; set it above the applicable reservation
+if those requests must execute modules. An explicit short tmax is not enlarged.
 Native acceptance does not certify a physical adapter.
+When no requested bidder can dispatch, the response uses OpenRTB Invalid
+Request (`nbr = 2`), correcting the previous erroneous value 7. A live bidder
+returning no bids or failing does not set this reason; explicit General
+rejection remains `nbr = 0`.
 Typed validate/diff/push checks module declarations, not adapter execution
 qualification. Selecting linked modules without accepted target resource facts
 refuses serving before any module factory or network request, using the fixed
 unavailable HTTP 500 category and operator diagnostic
 `module_qualification_unavailable`. A successful policy push is not a readiness
 certificate; no shipped adapter is declared module-ready by the native fixture.
+
+Module operator diagnostics use the `auctioneer::modules` log target and fixed
+reason names, never rejected config values or request aliases:
+
+| Reason | Operator action |
+| --- | --- |
+| `module_qualification_unavailable` | Supply accepted facts for this adapter, selected modules and settings. |
+| `module_timing_infeasible` | Leave stage time below `max_tmax_ms` after the applicable reservation. |
+| `module_transport_unavailable` | Install the module transport owned by this host service. |
+| `module_analytics_host_unavailable` / `module_analytics_funding_unavailable` | Supply the productive completion host and accepted post-egress funding. |
+| `module_analytics_owner_mismatch` | Use the same transport and clock for the auction and completion owner. |
+| `general_host_ceiling_unavailable` | Supply the missing role-specific host answer; a policy push does not supply host capabilities. |
+| `general_host_read_too_slow` | Bring the host lookup within its qualified synchronous bound. |
+| `general_host_execution_denied` | Check the host's execution ceiling; the owner was deliberately skipped. |
+| `enrichment_contribution_discarded` | Inspect the fixed classification and compiled owner; that contribution was not committed. |
+| `enrichment_stage_unavailable` / `enrichment_bidder_window_unavailable` | Check effective tmax, stage latency and the protected bidder/construction window. |
+| `general_bid_metadata_invalid` | Inspect the compiled bidder's metadata conversion; valid sibling bids survive. |
+| `general_response_diagnostic_omitted` | Check the funded response-bookkeeping capacity; the omitted warning does not restore refused bids. |
+| `analytics_start_expired` | Check the post-egress lifetime and host scheduling; no late delivery is started. |
+| `analytics_response_not_completed` | Delivery was not started because response egress did not complete successfully. |
+| `analytics_expired` / `analytics_clock_regressed` / `analytics_window_unavailable` | Check the productive lifetime and monotonic host clock. |
+| `analytics_executor_unavailable` / `analytics_executor_capacity_unavailable` | Supply an available executor with funded capacity. |
+
+Analytics completion failures retain their typed terminal classifications;
+they do not change an already completed auction response. Original auction
+expiry takes precedence over live-window diagnostics.
+
 Activity configuration accepts at most 128 rules per activity, 128 combined
 name/type entries per rule, and 128 UTF-8 bytes per component name. Runtime
 rule arrays replace inherited arrays; `rules = []` clears them.

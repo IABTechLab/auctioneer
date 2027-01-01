@@ -170,7 +170,7 @@ dependency boundaries within one system, not independently deployed services.
 | [`auctioneer-config-data`](../crates/auctioneer-config-data/src/lib.rs) | Compiled defaults, generated metadata/accessors, disclosure tables and reference-data archive | Build-time file reading/code generation; no request-time filesystem access |
 | [`auctioneer-runtime`](../crates/auctioneer-runtime/src/lib.rs)   | Clock/RNG/timer abstractions, portable limits, budgets, admission and egress accounting                            | Models resource policy without importing provider SDKs                                                         |
 | [`auctioneer-privacy`](../crates/auctioneer-privacy/src/lib.rs)   | Signal resolution, TCF parsing, GVL/GCL lookup, legal-basis and bidder permissions                                 | Determines policy; does not send HTTP or own the bidder registry                                               |
-| [`auctioneer-provider`](../crates/auctioneer-provider/src/lib.rs)     | Bidder trait, registry, endpoint/request helpers, protocol-specific bidder implementations                         | Synchronous conversion, no network I/O                                                                         |
+| [`auctioneer-provider`](../crates/auctioneer-provider/src/lib.rs)     | Bidder and module contracts, discovery registries, endpoint/request helpers, protocol-specific implementations | Synchronous conversion; host-owned module execution and transport remain outside this crate |
 | [`auctioneer-exchange`](../crates/auctioneer-exchange/src/lib.rs) | Aliases, request splitting, privacy enforcement, limits, fanout scheduling interface, targeting, response assembly | Reusable auction engine, no EdgeZero dependency                                                                |
 
 These seven libraries do not depend on EdgeZero, Tokio, reqwest, or provider
@@ -227,8 +227,8 @@ The main normal-dependency direction is:
 
 ```text
 provider adapters -> auctioneer-core -> auctioneer-exchange
-                               -> config / config-data / openrtb / privacy / bidder / runtime
-                     auctioneer-exchange -> bidder / privacy / config-data / openrtb / runtime
+                               -> config / config-data / openrtb / privacy / provider / runtime
+                     auctioneer-exchange -> provider / privacy / config-data / openrtb / runtime
                      auctioneer-provider   -> config-data / openrtb
                      auctioneer-privacy  -> config-data / gvl-schema / openrtb / runtime
                      auctioneer-config-data -> config / gvl-schema

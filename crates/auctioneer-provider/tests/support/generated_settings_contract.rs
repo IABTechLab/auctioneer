@@ -11,6 +11,195 @@ mod generated_general_modules;
 #[global_allocator]
 static ALLOCATOR: alloc_track::CountingAllocator = alloc_track::CountingAllocator;
 
+mod module_hot_path_measurement {
+    use serde::Serialize;
+    use std::io::{Write as _, stdout};
+    use std::time::Duration;
+
+    pub(crate) const WARMUPS: usize = 16;
+    pub(crate) const SAMPLES: usize = 128;
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub(crate) enum Case {
+        Absent,
+        Disabled,
+        EnrichmentAuthorized,
+        EnrichmentDenied,
+        AnalyticsReady,
+        AnalyticsPending,
+    }
+
+    #[derive(Clone, Copy, Eq, PartialEq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub(crate) enum Phase {
+        Response,
+        Handoff,
+        Delivery,
+    }
+
+    #[derive(Clone, Copy, Default, Serialize)]
+    pub(crate) struct Dispatch {
+        pub(crate) bidder_calls: u64,
+        pub(crate) enrichment_calls: u64,
+        pub(crate) analytics_calls: u64,
+        pub(crate) handoffs: u64,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "snake_case")]
+    enum MeasurementKind {
+        AllocatorInstrumentedSyntheticCpuAllocation,
+    }
+
+    #[derive(Serialize)]
+    struct Frame {
+        schema_version: u32,
+        measurement_kind: MeasurementKind,
+        case: Case,
+        phase: Phase,
+        warmups: usize,
+        samples: usize,
+        dispatch: Dispatch,
+        debug_assertions: bool,
+        min_ns: u128,
+        p50_ns: u128,
+        p95_ns: u128,
+        max_ns: u128,
+        peak_bytes: u64,
+        retained_bytes: u64,
+        timing_bound: bool,
+        physical_qualification: bool,
+    }
+
+    // Fixed, stack-owned observations do not grow the measured auction heap.
+    pub(crate) struct Series {
+        nanos: [u128; SAMPLES],
+        peak_bytes: [u64; SAMPLES],
+        retained_bytes: [u64; SAMPLES],
+        samples: usize,
+        dispatch: Dispatch,
+    }
+
+    impl Series {
+        pub(crate) const fn new() -> Self {
+            Self {
+                nanos: [0; SAMPLES],
+                peak_bytes: [0; SAMPLES],
+                retained_bytes: [0; SAMPLES],
+                samples: 0,
+                dispatch: Dispatch {
+                    bidder_calls: 0,
+                    enrichment_calls: 0,
+                    analytics_calls: 0,
+                    handoffs: 0,
+                },
+            }
+        }
+
+        pub(crate) fn record(
+            &mut self,
+            index: usize,
+            elapsed: Duration,
+            peak_bytes: u64,
+            retained_bytes: u64,
+            dispatch: Dispatch,
+        ) {
+            assert_eq!(index, self.samples);
+            self.nanos[index] = elapsed.as_nanos();
+            self.peak_bytes[index] = peak_bytes;
+            self.retained_bytes[index] = retained_bytes;
+            self.samples = self.samples.checked_add(1).unwrap();
+            self.dispatch.bidder_calls = self
+                .dispatch
+                .bidder_calls
+                .checked_add(dispatch.bidder_calls)
+                .unwrap();
+            self.dispatch.enrichment_calls = self
+                .dispatch
+                .enrichment_calls
+                .checked_add(dispatch.enrichment_calls)
+                .unwrap();
+            self.dispatch.analytics_calls = self
+                .dispatch
+                .analytics_calls
+                .checked_add(dispatch.analytics_calls)
+                .unwrap();
+            self.dispatch.handoffs = self
+                .dispatch
+                .handoffs
+                .checked_add(dispatch.handoffs)
+                .unwrap();
+        }
+
+        pub(crate) fn report(&self, case: Case, phase: Phase) {
+            assert_eq!(self.samples, SAMPLES);
+            assert!(self.samples > 0);
+            let population = u64::try_from(SAMPLES).unwrap();
+            assert_eq!(
+                self.dispatch.bidder_calls,
+                if phase == Phase::Response {
+                    population.checked_mul(2).unwrap()
+                } else {
+                    0
+                }
+            );
+            assert_eq!(
+                self.dispatch.enrichment_calls,
+                if case == Case::EnrichmentAuthorized && phase == Phase::Response {
+                    population
+                } else {
+                    0
+                }
+            );
+            assert_eq!(
+                self.dispatch.analytics_calls,
+                if phase == Phase::Delivery {
+                    population
+                } else {
+                    0
+                }
+            );
+            assert_eq!(
+                self.dispatch.handoffs,
+                if phase == Phase::Handoff {
+                    population
+                } else {
+                    0
+                }
+            );
+            let mut nanos = self.nanos;
+            nanos.sort_unstable();
+            let frame = Frame {
+                schema_version: 1,
+                measurement_kind: MeasurementKind::AllocatorInstrumentedSyntheticCpuAllocation,
+                case,
+                phase,
+                warmups: WARMUPS,
+                samples: self.samples,
+                dispatch: self.dispatch,
+                debug_assertions: cfg!(debug_assertions),
+                min_ns: nanos[0],
+                p50_ns: nanos[SAMPLES / 2 - 1],
+                p95_ns: nanos[(SAMPLES * 95).div_ceil(100) - 1],
+                max_ns: nanos[SAMPLES - 1],
+                peak_bytes: self.peak_bytes.iter().copied().max().unwrap(),
+                retained_bytes: self.retained_bytes.iter().copied().max().unwrap(),
+                timing_bound: false,
+                physical_qualification: false,
+            };
+            let mut output = stdout().lock();
+            // The parent removes each complete frame before reconciling libtest;
+            // an observation must not split its original test-name/status line.
+            output
+                .write_all(b"\x1eauctioneer.module_hot_path.v1:")
+                .unwrap();
+            serde_json::to_writer(&mut output, &frame).unwrap();
+            output.write_all(b"\x1f").unwrap();
+        }
+    }
+}
+
 mod allocation_meter {
     use super::alloc_track;
     use std::hint::black_box;
@@ -1041,6 +1230,7 @@ mod runtime {
             Ok(calls
                 .iter()
                 .map(|_| BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Err(FanoutError::Timeout(TimeoutCause::Bidder)),
                     elapsed: Duration::ZERO,
                 })
@@ -1749,14 +1939,17 @@ mod config_callbacks {
             if enrichment {
                 wire["modules"]["enrichment"] = json!(["fake_enrichment_recipient"]);
                 wire["modules"]["enrichment_settings"] = json!({
-                    "fake_enrichment_recipient": {"settings": {"forbid_construction": true}}
+                    "fake_enrichment_recipient": {"settings": {
+                        "endpoint": "https://recipient.example.test/patch?role=enrichment",
+                        "forbid_construction": true
+                    }}
                 });
             }
             wire["host"] = json!({"resource_limits": {"default_tmax_ms": 1_u64}});
             let boundary = if enrichment { 75_u64 } else { 46_u64 };
             for (maximum, expected) in [
                 (boundary, Err(PolicyValidationError::ModuleTiming)),
-                (boundary + 1, Ok(())),
+                (boundary.checked_add(1).unwrap(), Ok(())),
             ] {
                 wire["host"]["resource_limits"]["max_tmax_ms"] = json!(maximum);
                 let candidate = serde_json::from_value(wire.clone()).unwrap();

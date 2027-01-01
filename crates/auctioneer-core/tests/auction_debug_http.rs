@@ -61,6 +61,7 @@ mod tests {
                 .unwrap()
                 .push(calls[0].request.body().to_vec());
             Ok(vec![BidderCallResult {
+                transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                 result: Ok(BidderHttpResponse::from_transport(
                     200,
                     vec![("content-type".into(), "application/json".into())],

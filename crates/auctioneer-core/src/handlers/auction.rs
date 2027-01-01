@@ -643,6 +643,18 @@ fn egress_leg(
         .map_err(|e| HandlerError::Internal(format!("response builder: {e}")))
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn render_completed_fixture(
+    completed: &mut crate::auction::CompletedResponse,
+    clock: &(dyn Clock + Send + Sync),
+) -> Result<Response, EdgeError> {
+    match egress_leg(completed.response_mut(), clock, None) {
+        Ok(response) => Ok(response),
+        Err(error) => handler_error_to_response(error)
+            .map(|response| bound(response, EgressDeadline::for_refusal(clock.now_monotonic()))),
+    }
+}
+
 fn handler_error_to_response(err: HandlerError) -> Result<Response, EdgeError> {
     let (status, content_type, body) = err.into_parts();
     response_builder()

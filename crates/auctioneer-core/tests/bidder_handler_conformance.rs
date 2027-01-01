@@ -86,6 +86,7 @@ mod tests {
                 .map(|call| {
                     endpoints.push(call.request);
                     BidderCallResult {
+                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                         result: Ok(BidderHttpResponse::new(200, vec![], response.clone())),
                         elapsed: Duration::ZERO,
                     }

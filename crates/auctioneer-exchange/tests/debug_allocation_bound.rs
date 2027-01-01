@@ -55,6 +55,7 @@ mod tests {
 
     fn response(value: &Value) -> BidderCallResult {
         BidderCallResult {
+            transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
             result: Ok(BidderHttpResponse::from_transport(
                 200,
                 vec![
@@ -180,6 +181,7 @@ mod tests {
             thread::spawn(move || {
                 let request = outbound(&json!({"test": 1_i32}), headers);
                 let empty = BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Ok(
                         BidderHttpResponse::new(204, vec![], vec![]).within_node_budget(4096)
                     ),
@@ -518,6 +520,7 @@ mod tests {
             capture.complete(
                 slot,
                 &BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result,
                     elapsed: Duration::ZERO,
                 },
@@ -543,6 +546,7 @@ mod tests {
 
     fn engine_results(count: usize, mime: &str) -> Vec<BidderCallResult> {
         iter::repeat_with(|| BidderCallResult {
+            transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
             result: Ok(BidderHttpResponse::from_transport(
                 200,
                 vec![("Content-Type".into(), mime.into())],

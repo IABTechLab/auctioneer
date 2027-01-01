@@ -108,6 +108,7 @@ mod tests {
                 Ok(calls
                     .iter()
                     .map(|_| BidderCallResult {
+                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                         result: Err(FanoutError::Timeout(TimeoutCause::Bidder)),
                         elapsed: Duration::ZERO,
                     })
@@ -347,6 +348,7 @@ mod tests {
                 Ok(calls
                     .iter()
                     .map(|_| BidderCallResult {
+                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                         result: Err(FanoutError::Timeout(TimeoutCause::Bidder)),
                         elapsed: Duration::ZERO,
                     })
@@ -469,6 +471,7 @@ mod tests {
                 Ok(calls
                     .iter()
                     .map(|_| BidderCallResult {
+                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                         // Raw byte-string fixture: this is a wire body, a `&[u8]`/`Vec<u8>`.
                         // `serde_json::json!` yields a `Value`, so converting would mean
                         // `.to_string().into_bytes()` at the call site for no gain.

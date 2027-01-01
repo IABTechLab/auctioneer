@@ -248,6 +248,7 @@ mod tests {
                         })
                         .collect();
                     BidderCallResult {
+                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                         result: Ok(BidderHttpResponse::new(
                             200,
                             vec![],
@@ -493,6 +494,7 @@ mod tests {
             Ok(calls
                 .iter()
                 .map(|_| BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Err(FanoutError::Timeout(TimeoutCause::Bidder)),
                     elapsed: Duration::ZERO,
                 })

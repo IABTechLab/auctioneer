@@ -346,6 +346,7 @@ mod tests {
             Ok(calls
                 .into_iter()
                 .map(|_| BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::new(204, vec![], vec![])),
                     elapsed: Duration::ZERO,
                 })

@@ -154,6 +154,9 @@ pub(super) fn record_analytics(
                 let result = results.get(index).ok_or_else(|| {
                     AuctionError::Internal("module outcome attribution unavailable".into())
                 })?;
+                if result.transport_reach != crate::fanout::TransportReach::Reached {
+                    continue;
+                }
                 attribution
                     .record(&slot.bidder, result.result.is_ok())
                     .map_err(|_error| {
@@ -430,6 +433,7 @@ fn finish_enrichment(
         return Err(unavailable());
     }
     if outcome.failure.is_some() && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
+        log::warn!(target: "auctioneer::modules", "enrichment_stage_unavailable");
         let message = "enrichment stage unavailable";
         bookkeeping.warning(message)?;
         warnings.push(ErrorEntry {
@@ -447,6 +451,7 @@ fn finish_enrichment(
         ) {
             Ok(stamp) => stamp,
             Err(ModuleTimingError::WindowUnavailable) => {
+                log::warn!(target: "auctioneer::modules", "enrichment_bidder_window_unavailable");
                 let message = "enrichment bidder window unavailable";
                 bookkeeping.warning(message)?;
                 warnings.push(ErrorEntry {
@@ -477,6 +482,13 @@ enum HostReadFailure {
     WindowUnavailable,
     ClockRegressed,
     SyncDurationExceeded,
+}
+
+enum HostCapture {
+    Available,
+    Missing,
+    Slow,
+    WindowUnavailable,
 }
 
 impl<'a> HostReadWindow<'a> {
@@ -575,7 +587,8 @@ impl ModuleHostSnapshot {
             entries: Vec::with_capacity(count),
         };
         let original_deadline = window.cutoff;
-        let mut general_window_available = true;
+        let mut general_missing = false;
+        let mut general_slow = false;
         if let Some(plan) = selection.general {
             for stage in stages {
                 for owner in plan.for_stage(stage) {
@@ -594,12 +607,14 @@ impl ModuleHostSnapshot {
                     } else {
                         Some(original_deadline)
                     };
-                    general_window_available &= snapshot.capture_entry(
+                    let captured = snapshot.capture_entry(
                         Component::General(owner.key),
                         source,
                         &mut window,
                         cutoff,
                     )?;
+                    general_missing |= matches!(captured, HostCapture::Missing);
+                    general_slow |= matches!(captured, HostCapture::Slow);
                 }
             }
         }
@@ -619,10 +634,9 @@ impl ModuleHostSnapshot {
         // refusals. Original expiry takes precedence, including later roles.
         window.cutoff = original_deadline;
         match window.sample() {
-            Ok(_) if general_window_available => snapshot.log_general_host_answers(),
+            Ok(_) => snapshot.log_general_host_answers(general_missing, general_slow),
             Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
-            Ok(_)
-            | Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {}
+            Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {}
         }
         Ok(snapshot)
     }
@@ -633,34 +647,56 @@ impl ModuleHostSnapshot {
         source: Option<&dyn HostRestrictionSource>,
         window: &mut HostReadWindow<'_>,
         cutoff: Option<MonotonicInstant>,
-    ) -> Result<bool, AuctionError> {
+    ) -> Result<HostCapture, AuctionError> {
         if self
             .entries
             .iter()
             .any(|(earlier, _)| *earlier == component)
         {
-            return Ok(true);
+            // Its first read already contributed the diagnostic disposition.
+            return Ok(HostCapture::Available);
         }
         // A failed or slow role-local read is an unavailable answer for this
         // owner, never a permissive ceiling or a loss of other roles' answers.
+        let mut captured = HostCapture::WindowUnavailable;
         if let Some(active_cutoff) = cutoff {
             window.cutoff = active_cutoff;
             match self.insert(component, source, window) {
-                Ok(()) => return Ok(true),
-                Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
-                Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {
+                Ok(()) => {
+                    return Ok(
+                        if self
+                            .entries
+                            .last()
+                            .is_some_and(|(_, answer)| answer.is_none())
+                        {
+                            HostCapture::Missing
+                        } else {
+                            HostCapture::Available
+                        },
+                    );
                 }
+                Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
+                Err(HostReadFailure::SyncDurationExceeded) => captured = HostCapture::Slow,
+                Err(HostReadFailure::WindowUnavailable) => {}
             }
         }
         self.entries.push((component, None));
-        Ok(false)
+        Ok(captured)
     }
 
-    fn log_general_host_answers(&self) {
+    fn log_general_host_answers(&self, missing: bool, slow: bool) {
+        if missing {
+            log::warn!(target: "auctioneer::modules", "general_host_ceiling_unavailable");
+            return;
+        }
+        if slow {
+            log::warn!(target: "auctioneer::modules", "general_host_read_too_slow");
+            return;
+        }
         if self.entries.iter().any(|(component, answer)| {
             matches!(component, Component::General(_)) && answer.is_none()
         }) {
-            log::warn!(target: "auctioneer::modules", "general_host_ceiling_unavailable");
+            // A request-stage window failure is not a host policy denial.
             return;
         }
         for (component, answer) in &self.entries {
@@ -1247,6 +1283,7 @@ pub(super) struct ResponseScope<'a> {
 
 fn discard_unsupported_metadata(
     driver: &GeneralExecution<'_, '_>,
+    aliases: &AliasMap,
     bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
     bookkeeping: &mut BookkeepingBudget,
 ) {
@@ -1257,15 +1294,25 @@ fn discard_unsupported_metadata(
         let original = bundle.bids.len();
         bundle.bids.retain(candidate_metadata_supported);
         if bundle.bids.len() != original {
-            log::warn!(target: "auctioneer::modules", "general_bid_metadata_invalid; bidder={name}");
-            let message = "general bid metadata invalid";
-            if bookkeeping.warning(message).is_ok() {
-                bundle.warnings.push(ErrorEntry {
-                    code: 10999,
-                    message: message.into(),
-                });
-            }
+            record_metadata_warning(name, aliases, bundle, bookkeeping);
         }
+    }
+}
+
+fn record_metadata_warning(
+    requested: &BidderName,
+    aliases: &AliasMap,
+    bundle: &mut BidderResultBundle,
+    bookkeeping: &mut BookkeepingBudget,
+) {
+    let canonical = aliases.bases.get(requested).unwrap_or(requested);
+    log::warn!(target: "auctioneer::modules", "general_bid_metadata_invalid; bidder={canonical}");
+    let message = "general bid metadata invalid";
+    if bookkeeping.warning(message).is_ok() {
+        bundle.warnings.push(ErrorEntry {
+            code: 10999,
+            message: message.into(),
+        });
     }
 }
 
@@ -1280,7 +1327,7 @@ pub(super) fn response_stages(
     let plan = input.plan;
     let aliases = input.aliases;
     let request = input.request;
-    discard_unsupported_metadata(driver, bundles, bookkeeping);
+    discard_unsupported_metadata(driver, aliases, bundles, bookkeeping);
     let mut identities = candidate_ids(bundles)?;
     let Some(general) = plan.general_plan() else {
         return Err(unavailable());
@@ -1509,24 +1556,28 @@ fn unavailable() -> AuctionError {
 #[cfg(test)]
 mod tests {
     use super::{
-        EnrichmentConstruction, HostReadWindow, ModuleHostSnapshot, OriginalModuleScope,
-        append_final_diagnostics, append_warnings, plans_match, response_engine_warning,
+        AnalyticsReceivers, EnrichmentConstruction, HostReadWindow, ModuleHostSnapshot,
+        OriginalModuleScope, PreparedSlot, append_final_diagnostics, append_warnings, plans_match,
+        record_analytics, response_engine_warning,
     };
     use crate::bookkeeping::BookkeepingBudget;
-    use crate::fanout::TmaxSource;
+    use crate::fanout::{
+        FanoutError, OversizeRequestStage, TimeoutCause, TmaxSource, TransportReach,
+    };
     use crate::general::execution::{
         FinalOutcome, GeneralExecutionError, GeneralWarning, GeneralWarningKind,
     };
     use crate::module_timing::{EnrichedConstruction, ModuleTimingError};
     use crate::response::ErrorEntry;
     use crate::tmax::TmaxResolution;
-    use crate::{AuctionDeadline, AuctionError};
+    use crate::{AuctionDeadline, AuctionError, BidderCallResult};
     use auctioneer_config_data::modules::{GeneralStage, GeneralStages, ModuleRequestTiming};
     use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions};
     use auctioneer_provider::analytics::AnalyticsRegistration;
     use auctioneer_provider::general::{GeneralPlan, GeneralRegistration};
     use auctioneer_provider::module_resources::ModuleExecutionSelection;
     use auctioneer_provider::module_settings::SettingsView;
+    use auctioneer_provider::{BidderHttpResponse, BidderName, DebugBodySchema, TransportFinalize};
     use auctioneer_runtime::{Clock as _, FakeClock};
     use std::cell::Cell;
     use std::collections::BTreeMap;
@@ -1535,8 +1586,328 @@ mod tests {
     use std::time::Duration;
     use time::OffsetDateTime;
 
+    fn analytics_prepared_slot(
+        bidder: &BidderName,
+        call_index: usize,
+        max_encoded_bytes: u64,
+    ) -> PreparedSlot {
+        use crate::validate_endpoint::ExchangeEndpointValidator;
+        use auctioneer_config_data::types::BidderInfo;
+        use auctioneer_provider::{
+            BidderRequestInfo, CallBudget, EntryPoint, OutboundRequestSink, SinkLimits,
+        };
+
+        let endpoint = "https://bidder.example/auction";
+        let info = BidderRequestInfo::new(
+            bidder.clone(),
+            BidderName::new("fake_shared_implementation"),
+            "fake_account",
+            None,
+            endpoint,
+            &[],
+            None,
+            None,
+            EntryPoint::Auction,
+            &[],
+        );
+        let bidder_info = BidderInfo {
+            endpoint: Some(endpoint.into()),
+            ..BidderInfo::default()
+        };
+        let budget = CallBudget::new(1);
+        let validator = ExchangeEndpointValidator::new(&bidder_info);
+        let mut sink = OutboundRequestSink::new(SinkLimits::new(4096, 1), &budget, &validator);
+        let body =
+            serde_json::to_vec(&serde_json::json!({"id": "fake_analytics_request"})).unwrap();
+        sink.push_request(
+            &info,
+            |meta| {
+                meta.set_method("POST")?;
+                meta.set_url(endpoint)?;
+                meta.header("Content-Type", "application/json")
+            },
+            |writer| writer.write_all(&body),
+        )
+        .unwrap();
+        let outbound = sink.into_outcome().accepted.pop().unwrap();
+        let (slot, finalized) = PreparedSlot::finalize(
+            bidder.clone(),
+            outbound,
+            &TransportFinalize {
+                gpc: None,
+                compression: None,
+                max_encoded_bytes,
+            },
+            call_index,
+            DebugBodySchema::OpenRtb,
+        );
+        assert_eq!(finalized.is_some(), slot.call_index.is_some());
+        slot
+    }
+
+    fn analytics_result(
+        transport_reach: TransportReach,
+        result: Result<BidderHttpResponse, FanoutError>,
+        elapsed: Duration,
+    ) -> BidderCallResult {
+        BidderCallResult {
+            transport_reach,
+            result,
+            elapsed,
+        }
+    }
+
+    fn analytics_counts(receivers: &AnalyticsReceivers) -> (usize, usize, usize, usize) {
+        let facts = receivers.facts().unwrap();
+        (
+            facts.len(),
+            facts.iter().filter(|row| row.attempted).count(),
+            facts.iter().filter(|row| row.successful).count(),
+            facts.iter().filter(|row| row.failed).count(),
+        )
+    }
+
+    #[test]
+    fn record_analytics_skips_finalized_oversize_without_a_call_index() {
+        let names = [BidderName::new("fake_private_finalization_alias")];
+        let mut receivers = AnalyticsReceivers::capture(&names, 1).unwrap();
+        let slot = analytics_prepared_slot(&names[0], 0, 0);
+        assert_eq!(slot.call_index, None);
+        let rejection = slot.rejected.as_ref().unwrap();
+        assert_eq!(rejection.transport_reach, TransportReach::NotReached);
+        assert!(matches!(
+            rejection.result,
+            Err(FanoutError::OversizeRequest {
+                stage: OversizeRequestStage::Encoded,
+            })
+        ));
+        assert_eq!(analytics_counts(&receivers), (1, 0, 0, 0));
+
+        testing_logger::setup();
+        record_analytics(Some(&mut receivers), &[slot], &[]).unwrap();
+        assert_eq!(analytics_counts(&receivers), (1, 0, 0, 0));
+        assert_eq!(receivers.facts().unwrap()[0].requested, &names[0]);
+        testing_logger::validate(|captured| assert!(captured.is_empty()));
+    }
+
+    #[test]
+    fn record_analytics_counts_transport_reach_not_errors_or_elapsed() {
+        let names = [
+            "fake_private_preflight_alias",
+            "fake_private_oversize_alias",
+            "fake_private_queued_alias",
+            "fake_private_timeout_alias",
+            "fake_private_success_alias",
+        ]
+        .map(BidderName::new);
+        let mut receivers = AnalyticsReceivers::capture(&names, 5).unwrap();
+        let slots: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let slot = analytics_prepared_slot(name, index, 4096);
+                assert_eq!(slot.call_index, Some(index));
+                assert!(slot.rejected.is_none());
+                slot
+            })
+            .collect();
+        let results = [
+            analytics_result(
+                TransportReach::NotReached,
+                Err(FanoutError::Preflight),
+                Duration::ZERO,
+            ),
+            analytics_result(
+                TransportReach::NotReached,
+                Err(FanoutError::OversizeRequest {
+                    stage: OversizeRequestStage::Encoded,
+                }),
+                Duration::ZERO,
+            ),
+            analytics_result(
+                TransportReach::NotReached,
+                Err(FanoutError::Timeout(TimeoutCause::AuctionDeadline)),
+                Duration::from_millis(80),
+            ),
+            analytics_result(
+                TransportReach::Reached,
+                Err(FanoutError::Timeout(TimeoutCause::AuctionDeadline)),
+                Duration::from_millis(80),
+            ),
+            analytics_result(
+                TransportReach::Reached,
+                Ok(BidderHttpResponse::new(204, Vec::new(), Vec::new())),
+                Duration::ZERO,
+            ),
+        ];
+        assert_eq!(analytics_counts(&receivers), (5, 0, 0, 0));
+
+        testing_logger::setup();
+        record_analytics(Some(&mut receivers), &slots, &results).unwrap();
+        let facts = receivers.facts().unwrap();
+        assert_eq!(
+            facts
+                .iter()
+                .map(|row| (
+                    row.requested.as_str(),
+                    row.attempted,
+                    row.successful,
+                    row.failed
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("fake_private_preflight_alias", false, false, false),
+                ("fake_private_oversize_alias", false, false, false),
+                ("fake_private_queued_alias", false, false, false),
+                ("fake_private_timeout_alias", true, false, true),
+                ("fake_private_success_alias", true, true, false),
+            ],
+        );
+        assert_eq!(analytics_counts(&receivers), (5, 2, 1, 1));
+        testing_logger::validate(|captured| assert!(captured.is_empty()));
+    }
+
+    #[test]
+    fn record_analytics_preserves_split_terminals_and_requested_sibling_aliases() {
+        let names = [
+            "fake_private_split_alias",
+            "fake_private_sibling_alias",
+            "fake_private_unsent_alias",
+        ]
+        .map(BidderName::new);
+        let mut receivers = AnalyticsReceivers::capture(&names, 3).unwrap();
+        let slots = [0, 1, 0, 0, 0, 2]
+            .into_iter()
+            .enumerate()
+            .map(|(index, receiver)| {
+                let slot = analytics_prepared_slot(&names[receiver], index, 4096);
+                assert_eq!(slot.call_index, Some(index));
+                slot
+            })
+            .collect::<Vec<_>>();
+        let results = [
+            analytics_result(
+                TransportReach::Reached,
+                Ok(BidderHttpResponse::new(204, Vec::new(), Vec::new())),
+                Duration::ZERO,
+            ),
+            analytics_result(
+                TransportReach::Reached,
+                Ok(BidderHttpResponse::new(204, Vec::new(), Vec::new())),
+                Duration::ZERO,
+            ),
+            analytics_result(
+                TransportReach::Reached,
+                Err(FanoutError::Timeout(TimeoutCause::AuctionDeadline)),
+                Duration::from_millis(80),
+            ),
+            analytics_result(
+                TransportReach::NotReached,
+                Err(FanoutError::OversizeRequest {
+                    stage: OversizeRequestStage::Encoded,
+                }),
+                Duration::ZERO,
+            ),
+            analytics_result(
+                TransportReach::Reached,
+                Ok(BidderHttpResponse::new(204, Vec::new(), Vec::new())),
+                Duration::ZERO,
+            ),
+            analytics_result(
+                TransportReach::NotReached,
+                Err(FanoutError::Preflight),
+                Duration::ZERO,
+            ),
+        ];
+        assert_eq!(analytics_counts(&receivers), (3, 0, 0, 0));
+
+        testing_logger::setup();
+        record_analytics(Some(&mut receivers), &slots, &results).unwrap();
+        assert_eq!(
+            receivers
+                .facts()
+                .unwrap()
+                .iter()
+                .map(|row| (
+                    row.requested.as_str(),
+                    row.attempted,
+                    row.successful,
+                    row.failed
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("fake_private_split_alias", true, true, true),
+                ("fake_private_sibling_alias", true, true, false),
+                ("fake_private_unsent_alias", false, false, false),
+            ],
+        );
+        assert_eq!(analytics_counts(&receivers), (3, 2, 2, 1));
+        testing_logger::validate(|captured| assert!(captured.is_empty()));
+    }
+
+    #[test]
+    fn record_analytics_refuses_a_missing_indexed_result_without_alias_logging() {
+        let names = [BidderName::new("fake_private_missing_result_alias")];
+        let mut receivers = AnalyticsReceivers::capture(&names, 1).unwrap();
+        let slot = analytics_prepared_slot(&names[0], 0, 4096);
+        assert_eq!(slot.call_index, Some(0));
+
+        testing_logger::setup();
+        let result = record_analytics(Some(&mut receivers), &[slot], &[]);
+        assert!(
+            matches!(result, Err(AuctionError::Internal(message)) if message == "module outcome attribution unavailable")
+        );
+        assert_eq!(analytics_counts(&receivers), (1, 0, 0, 0));
+        testing_logger::validate(|captured| assert!(captured.is_empty()));
+    }
+
     fn empty_general_plan() -> GeneralPlan {
         GeneralPlan::try_new(&GeneralStages::default(), &[]).unwrap()
+    }
+
+    #[test]
+    fn metadata_warning_logs_only_canonical_identity_and_retains_requested_attribution() {
+        let requested = BidderName::new("fake_alias\ninjected_metadata");
+        let canonical = BidderName::new("fake_bidder");
+        let mut aliases = crate::AliasMap::default();
+        aliases.bases.insert(requested.clone(), canonical.clone());
+        for nodes in [7, 8] {
+            let mut bundles =
+                BTreeMap::from([(requested.clone(), crate::BidderResultBundle::default())]);
+            // Independent exact fixed-message byte/node boundary; no qualification record.
+            let mut budget = BookkeepingBudget::new(60, nodes).unwrap();
+            testing_logger::setup();
+            super::record_metadata_warning(
+                &requested,
+                &aliases,
+                bundles.get_mut(&requested).unwrap(),
+                &mut budget,
+            );
+            testing_logger::validate(|logs| {
+                assert_eq!(logs.len(), 1);
+                assert_eq!(logs[0].target, "auctioneer::modules");
+                assert_eq!(
+                    logs[0].body,
+                    "general_bid_metadata_invalid; bidder=fake_bidder"
+                );
+                assert!(!logs[0].body.contains('\n'));
+                assert!(!logs[0].body.contains("injected_metadata"));
+            });
+            assert_eq!(bundles.keys().collect::<Vec<_>>(), [&requested]);
+            assert_eq!(aliases.bases.get(&requested), Some(&canonical));
+            let warnings = &bundles[&requested].warnings;
+            if nodes == 8 {
+                assert_eq!(
+                    warnings,
+                    &[ErrorEntry {
+                        code: 10999,
+                        message: "general bid metadata invalid".into()
+                    }]
+                );
+            } else {
+                assert!(warnings.is_empty());
+            }
+        }
     }
 
     #[test]

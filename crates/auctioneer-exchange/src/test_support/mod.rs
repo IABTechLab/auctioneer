@@ -1,5 +1,6 @@
 //! Test fixtures excluded from ordinary serving builds.
 
+pub mod general_faults;
 pub mod privacy_fixture;
 mod response_budgets;
 

@@ -82,6 +82,8 @@ pub(super) fn observe_final(
 struct Selection<'scope, 'scratch> {
     scope: &'scope [usize],
     keep: &'scratch mut [bool],
+    // The caller's qualified stage peak includes one population-sized work mask.
+    selected: Vec<bool>,
     refusal: Option<GeneralError>,
 }
 
@@ -97,10 +99,16 @@ impl<'scope, 'scratch> Selection<'scope, 'scratch> {
         {
             return Err(GeneralError::InvalidAction);
         }
+        let mut selected = Vec::new();
+        selected
+            .try_reserve_exact(scope.len())
+            .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        selected.resize(scope.len(), false);
         keep.fill(true);
         Ok(Self {
             scope,
             keep,
+            selected,
             refusal: None,
         })
     }
@@ -110,7 +118,9 @@ impl<'scope, 'scratch> Selection<'scope, 'scratch> {
             return Err(error);
         }
         let invalid = indices.len() > self.scope.len()
-            || indices.iter().any(|value| !self.scope.contains(value));
+            || indices
+                .iter()
+                .any(|value| self.scope.binary_search(value).is_err());
         if invalid {
             self.refusal = Some(GeneralError::InvalidAction);
             return Err(GeneralError::InvalidAction);
@@ -120,16 +130,36 @@ impl<'scope, 'scratch> Selection<'scope, 'scratch> {
 
     fn restrict(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
         self.validate_indices(indices)?;
-        for (index, retained) in self.scope.iter().zip(self.keep.iter_mut()) {
-            *retained &= indices.contains(index);
+        self.selected.fill(false);
+        for index in indices {
+            let position = self
+                .scope
+                .binary_search(index)
+                .map_err(|_error| GeneralError::InvalidAction)?;
+            let selected = self
+                .selected
+                .get_mut(position)
+                .ok_or(GeneralError::CapacityUnavailable)?;
+            *selected = true;
+        }
+        for (retained, selected) in self.keep.iter_mut().zip(&self.selected) {
+            *retained &= *selected;
         }
         Ok(())
     }
 
     fn exclude_indices(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
         self.validate_indices(indices)?;
-        for (index, retained) in self.scope.iter().zip(self.keep.iter_mut()) {
-            *retained &= !indices.contains(index);
+        for index in indices {
+            let position = self
+                .scope
+                .binary_search(index)
+                .map_err(|_error| GeneralError::InvalidAction)?;
+            let retained = self
+                .keep
+                .get_mut(position)
+                .ok_or(GeneralError::CapacityUnavailable)?;
+            *retained = false;
         }
         Ok(())
     }
@@ -311,6 +341,31 @@ mod tests {
             Selection::new(&[1, 2, 1, 14], &mut scratch).err(),
             Some(GeneralError::InvalidAction)
         );
+    }
+
+    #[test]
+    fn large_sparse_reversed_masks_accept_duplicates_without_resurrection() {
+        let count: usize = 65_536;
+        let last = count.checked_sub(1).unwrap();
+        let scope: Vec<_> = (0..count)
+            .map(|index| index.checked_mul(3).unwrap())
+            .collect();
+        let indices: Vec<_> = scope.iter().rev().step_by(2).copied().collect();
+        let mut scratch = vec![false; count];
+        let mut selection = Selection::new(&scope, &mut scratch).unwrap();
+        selection.restrict(&indices).unwrap();
+        selection
+            .exclude_indices(&[scope[last], scope[last]])
+            .unwrap();
+        selection.restrict(&indices).unwrap();
+        let mask = selection.finish(Ok(())).unwrap();
+        assert_eq!(
+            mask.iter().filter(|kept| **kept).count(),
+            count.checked_div(2).unwrap().checked_sub(1).unwrap()
+        );
+        for (index, kept) in mask.iter().enumerate() {
+            assert_eq!(*kept, index % 2 == 1 && index != last);
+        }
     }
 
     #[test]

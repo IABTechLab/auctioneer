@@ -98,6 +98,7 @@ mod tests {
                 release.await.unwrap();
             }
             Ok(vec![BidderCallResult {
+                transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                 result: Ok(BidderHttpResponse::from_transport(
                     204,
                     Vec::new(),

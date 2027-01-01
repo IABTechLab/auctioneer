@@ -3,6 +3,7 @@
 /// Closed failure reasons without provider text or rejected input values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GeneralMembershipError {
+    ScratchLength,
     TooManyIndices,
     IndexOutOfScope,
 }
@@ -11,8 +12,9 @@ pub enum GeneralMembershipError {
 /// The engine must fund that storage and bind the stage's original indices.
 /// No operation can restore a false entry or grant access to another scope.
 #[must_use = "finish the staged selection and handle its refusal before committing"]
-pub struct GeneralMembership<'a> {
+pub struct GeneralMembership<'a, 'scratch> {
     entries: &'a mut [bool],
+    scratch: &'scratch mut [bool],
     refusal: Option<GeneralMembershipError>,
 }
 
@@ -21,24 +23,41 @@ pub struct GeneralSelection<'a> {
     entries: &'a [bool],
 }
 
-impl<'a> GeneralMembership<'a> {
-    /// Borrow an already-funded staging mask; this allocates no storage.
-    pub fn new(entries: &'a mut [bool]) -> Self {
-        Self {
-            entries,
-            refusal: None,
+impl<'a, 'scratch> GeneralMembership<'a, 'scratch> {
+    /// Borrow an already-funded staging mask and equally sized work mask.
+    /// Neither storage is allocated here; scratch never changes live membership.
+    ///
+    /// # Errors
+    /// Refuses a work mask whose length differs from the original population.
+    pub fn new(
+        entries: &'a mut [bool],
+        scratch: &'scratch mut [bool],
+    ) -> Result<Self, GeneralMembershipError> {
+        if entries.len() != scratch.len() {
+            return Err(GeneralMembershipError::ScratchLength);
         }
+        Ok(Self {
+            entries,
+            scratch,
+            refusal: None,
+        })
     }
 
     /// Intersect with original indices; a refusal must invalidate the whole stage.
-    /// Uses population times list-length comparisons without allocating scratch.
+    /// Uses one pass over the list and population with caller-funded scratch.
     ///
     /// # Errors
     /// Refuses overlength lists and indices outside the original population.
     pub fn restrict_to(&mut self, indices: &[usize]) -> Result<(), GeneralMembershipError> {
         self.validate_indices(indices)?;
-        for (index, retained) in self.entries.iter_mut().enumerate() {
-            *retained &= indices.contains(&index);
+        self.scratch.fill(false);
+        for index in indices {
+            if let Some(selected) = self.scratch.get_mut(*index) {
+                *selected = true;
+            }
+        }
+        for (retained, selected) in self.entries.iter_mut().zip(self.scratch.iter()) {
+            *retained &= *selected;
         }
         Ok(())
     }
@@ -106,7 +125,8 @@ mod tests {
     #[test]
     fn intersection_preserves_input_order_and_does_not_resurrect_removed_entries() {
         let mut entries = [true, false, true, true];
-        let mut mask = GeneralMembership::new(&mut entries);
+        let mut scratch = [false; 4];
+        let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
         mask.restrict_to(&[3, 1, 2]).unwrap();
         assert_eq!(
             mask.finish().unwrap().indices().collect::<Vec<_>>(),
@@ -117,7 +137,8 @@ mod tests {
     #[test]
     fn successive_intersections_can_only_shrink_membership() {
         let mut entries = [true; 4];
-        let mut mask = GeneralMembership::new(&mut entries);
+        let mut scratch = [false; 4];
+        let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
         mask.restrict_to(&[0, 2]).unwrap();
         mask.restrict_to(&[1, 2, 3]).unwrap();
         assert_eq!(
@@ -129,7 +150,8 @@ mod tests {
     #[test]
     fn exclusion_removes_only_named_entries_and_cannot_be_reversed() {
         let mut entries = [true; 4];
-        let mut mask = GeneralMembership::new(&mut entries);
+        let mut scratch = [false; 4];
+        let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
         mask.exclude(&[3, 1]).unwrap();
         mask.restrict_to(&[0, 1, 2, 3]).unwrap();
         assert_eq!(
@@ -141,7 +163,8 @@ mod tests {
     #[test]
     fn empty_intersection_and_exclusion_have_distinct_meanings() {
         let mut entries = [true, false, true];
-        let mut mask = GeneralMembership::new(&mut entries);
+        let mut scratch = [false; 3];
+        let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
         mask.exclude(&[]).unwrap();
         assert_eq!(&*mask.entries, &[true, false, true]);
         mask.restrict_to(&[]).unwrap();
@@ -151,7 +174,8 @@ mod tests {
     #[test]
     fn duplicate_indices_are_idempotent_within_the_population_bound() {
         let mut entries = [true; 3];
-        let mut mask = GeneralMembership::new(&mut entries);
+        let mut scratch = [false; 3];
+        let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
         mask.exclude(&[1, 1]).unwrap();
         assert_eq!(&*mask.entries, &[true, false, true]);
         mask.restrict_to(&[2, 2]).unwrap();
@@ -166,7 +190,8 @@ mod tests {
     fn out_of_scope_refusal_is_atomic_and_survives_a_later_valid_operation() {
         for restrict in [true, false] {
             let mut entries = [true; 3];
-            let mut mask = GeneralMembership::new(&mut entries);
+            let mut scratch = [false; 3];
+            let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
             let result = if restrict {
                 mask.restrict_to(&[1, 3])
             } else {
@@ -198,7 +223,8 @@ mod tests {
     fn overlength_refusal_precedes_mutation_even_when_every_index_is_in_range() {
         for restrict in [true, false] {
             let mut entries = [true; 2];
-            let mut mask = GeneralMembership::new(&mut entries);
+            let mut scratch = [false; 2];
+            let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
             let result = if restrict {
                 mask.restrict_to(&[0, 0, 0])
             } else {
@@ -220,11 +246,12 @@ mod tests {
     #[test]
     fn an_empty_population_has_no_valid_index() {
         let mut entries = [];
-        let mut mask = GeneralMembership::new(&mut entries);
+        let mut scratch = [];
+        let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
         mask.restrict_to(&[]).unwrap();
         mask.exclude(&[]).unwrap();
         assert_eq!(mask.finish().unwrap().indices().count(), 0);
-        let mut empty_scope = GeneralMembership::new(&mut entries);
+        let mut empty_scope = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
         assert_eq!(
             empty_scope.exclude(&[0]),
             Err(GeneralMembershipError::TooManyIndices)
@@ -239,7 +266,8 @@ mod tests {
     fn a_refusal_preserves_preceding_shrinkage_but_never_returns_a_selection() {
         for restrict in [true, false] {
             let mut entries = [true; 3];
-            let mut mask = GeneralMembership::new(&mut entries);
+            let mut scratch = [false; 3];
+            let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
             mask.exclude(&[1]).unwrap();
             assert_eq!(&*mask.entries, &[true, false, true]);
             let result = if restrict {
@@ -260,7 +288,8 @@ mod tests {
     fn population_length_refusal_precedes_out_of_scope_indices() {
         for restrict in [true, false] {
             let mut entries = [true; 2];
-            let mut mask = GeneralMembership::new(&mut entries);
+            let mut scratch = [false; 2];
+            let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
             let result = if restrict {
                 mask.restrict_to(&[9, 9, 9])
             } else {
@@ -278,9 +307,52 @@ mod tests {
     #[test]
     fn a_selection_borrows_the_original_staging_storage() {
         let mut entries = [false, true];
+        let mut scratch = [false; 2];
         let original = entries.as_ptr();
-        let selection = GeneralMembership::new(&mut entries).finish().unwrap();
+        let selection = GeneralMembership::new(&mut entries, &mut scratch)
+            .unwrap()
+            .finish()
+            .unwrap();
         assert_eq!(selection.entries.as_ptr(), original);
         assert_eq!(selection.indices().collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn work_mask_must_cover_exactly_the_population_before_any_mutation() {
+        for length in [2, 4] {
+            let mut entries = [true, false, true];
+            let mut scratch = vec![true; length];
+            assert!(matches!(
+                GeneralMembership::new(&mut entries, &mut scratch),
+                Err(GeneralMembershipError::ScratchLength)
+            ));
+            assert_eq!(entries, [true, false, true]);
+            assert!(scratch.iter().all(|value| *value));
+        }
+    }
+
+    #[test]
+    fn large_reversed_restrictions_preserve_duplicates_and_never_resurrect() {
+        let count: usize = 65_536;
+        let mut entries = vec![true; count];
+        entries[2] = false;
+        let mut scratch = vec![true; count];
+        let mut indices: Vec<_> = (0..count).rev().filter(|value| value % 2 == 0).collect();
+        indices.push(0);
+        let mut mask = GeneralMembership::new(&mut entries, &mut scratch).unwrap();
+        mask.restrict_to(&indices).unwrap();
+        mask.exclude(&[0, 0]).unwrap();
+        mask.restrict_to(&indices).unwrap();
+        let kept: Vec<_> = mask.finish().unwrap().indices().collect();
+        assert_eq!(
+            kept.len(),
+            count.checked_div(2).unwrap().checked_sub(2).unwrap()
+        );
+        assert_eq!(kept.first(), Some(&4));
+        assert_eq!(kept.last(), Some(&count.checked_sub(2).unwrap()));
+        assert!(
+            kept.windows(2)
+                .all(|pair| pair[0].checked_add(2) == Some(pair[1]))
+        );
     }
 }

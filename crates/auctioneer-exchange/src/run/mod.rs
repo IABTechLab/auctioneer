@@ -1797,6 +1797,7 @@ impl PreparedSlot {
             Err(error) => (
                 None,
                 Some(BidderCallResult {
+                    transport_reach: crate::fanout::TransportReach::NotReached,
                     result: Err(match error {
                         FinalizeError::OversizeEncoded { .. } => FanoutError::OversizeRequest {
                             stage: OversizeRequestStage::Encoded,

@@ -49,8 +49,8 @@ positives. Do not add a duplicate enforcement call that masks deletion of the
 original storage join.
 
 The finite ledger's third-party review depends on `url`, `http`, `bytes`,
-`idna`, `percent-encoding`, `ipnetwork`, `futures-executor`, `hashbrown`, `lru`
-and `serde_json` identities, not every unrelated package in Cargo.lock.
+`idna`, `percent-encoding`, `ipnetwork`, `futures-executor`, `hashbrown`, `lru`,
+`once_cell` and `serde_json` identities, not every unrelated package in Cargo.lock.
 Verify each reviewed version/checksum/source, refuse
 missing/duplicate/drifted entries with that package's name, and retain the full
 actual lock as build identity. Historical whole-lock captures remain unchanged.
@@ -4425,8 +4425,23 @@ Reopened in the 2026-12-31 review: the earlier evidence did not exercise every
 required body/HTTP and engine-capacity outcome. The expanded controls and
 refusal-only test-support scope need hosted RED/GREEN before this item is
 complete. The no-live-bidders oracle remains code 2; the maintainer approved
-including #286's correction here under the dated amendment above. Expired-GCL build failure is not intended
-behavioral RED and supplies no passing result for these controls.
+including #286's correction here under the dated amendment above. Expired-GCL
+build failure is not intended behavioral RED and supplies no passing result
+for these controls.
+
+The refreshed tests-first checkpoint `06a06ec3` normally merges `main` after
+archive refresh #293. In run `53071648189`, settings job `164340304097`
+confirms the independent once_cell-roster RED (actual ten packages versus
+eleven required): `test result: FAILED. 25 passed; 2 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 379.77s`, exit 101. Its other failure
+is a new timing-fixture setup error: the enrichment endpoint was absent,
+so the child refused settings before timing. Add that fixed endpoint without
+changing the one-field maximum-tmax variation or its exact boundaries; do not
+credit this setup error as timing RED. Secure job `164340303974` confirms the
+GPP no-bid RED at the same head: actual `nbr: 7` versus expected `nbr: 2`,
+`test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured;
+0 filtered out; finished in 0.08s`, exit 101. These are hosted failures, not
+GREEN or closure of this item.
 
 ## Task 9: Implement response stages and post-response analytics
 

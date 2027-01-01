@@ -58,17 +58,31 @@ mod tests {
                 "generated_settings_contract",
                 "--",
                 "--test-threads=1",
-                "--show-output",
             ],
             true,
         );
         let stdout = from_utf8(&output.stdout).unwrap();
-        writeln!(stderr(), "{stdout}").unwrap();
         let reference = workspace.bidder().join("src/general/fake_sibling");
         fs::remove_file(reference.join("general.toml")).unwrap();
         fs::remove_dir(reference).unwrap();
         require_success(&output, "fake generated-settings contract");
-        reconcile_tests(stdout);
+        // This child has no --target override; its native cfg matches this runner.
+        let measurement_host = if cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            MeasurementHost::GnuX86_64
+        } else {
+            MeasurementHost::Unsupported
+        };
+        let (report, measurements) = parse_measurement_frames_for_host(stdout, measurement_host)
+            .expect("the exact typed hot-path measurements must be present");
+        reconcile_tests(&report);
+        emit_child_summary(&report);
+        for measurement in measurements {
+            emit_measurement(&measurement);
+        }
         run_catalog_resource_variants(&workspace);
     }
 
@@ -577,7 +591,7 @@ mod tests {
 
     // Only these crates supply leaves/algorithms used by the finite native
     // storage ledger. The full lock still identifies the actual child build.
-    const LAYOUT_DEPENDENCIES: [(&str, &str, &str); 10] = [
+    const LAYOUT_DEPENDENCIES: [(&str, &str, &str); 11] = [
         (
             "bytes",
             "1.12.1",
@@ -612,6 +626,11 @@ mod tests {
             "lru",
             "0.19.1",
             "83be4da409554841af087163ad187608824ad8ca8713d8e124c8e0f704a2f92f",
+        ),
+        (
+            "once_cell",
+            "1.21.4",
+            "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
         ),
         (
             "percent-encoding",
@@ -865,6 +884,277 @@ mod tests {
         fs::write(path, quote::quote!(#parsed).to_string()).unwrap();
     }
 
+    const MEASUREMENT_PREFIX: &str = "\x1eauctioneer.module_hot_path.v1:";
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum MeasurementCase {
+        Absent,
+        Disabled,
+        EnrichmentAuthorized,
+        EnrichmentDenied,
+        AnalyticsReady,
+        AnalyticsPending,
+    }
+
+    impl MeasurementCase {
+        const fn label(self) -> &'static str {
+            match self {
+                Self::Absent => "absent",
+                Self::Disabled => "disabled",
+                Self::EnrichmentAuthorized => "enrichment_authorized",
+                Self::EnrichmentDenied => "enrichment_denied",
+                Self::AnalyticsReady => "analytics_ready",
+                Self::AnalyticsPending => "analytics_pending",
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum MeasurementPhase {
+        Response,
+        Handoff,
+        Delivery,
+    }
+
+    impl MeasurementPhase {
+        const fn label(self) -> &'static str {
+            match self {
+                Self::Response => "response",
+                Self::Handoff => "handoff",
+                Self::Delivery => "delivery",
+            }
+        }
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum MeasurementKind {
+        AllocatorInstrumentedSyntheticCpuAllocation,
+    }
+
+    #[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct MeasurementDispatch {
+        bidder_calls: u64,
+        enrichment_calls: u64,
+        analytics_calls: u64,
+        handoffs: u64,
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct MeasurementFrame {
+        schema_version: u32,
+        measurement_kind: MeasurementKind,
+        case: MeasurementCase,
+        phase: MeasurementPhase,
+        warmups: usize,
+        samples: usize,
+        dispatch: MeasurementDispatch,
+        debug_assertions: bool,
+        min_ns: u128,
+        p50_ns: u128,
+        p95_ns: u128,
+        max_ns: u128,
+        peak_bytes: u64,
+        retained_bytes: u64,
+        timing_bound: bool,
+        physical_qualification: bool,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum MeasurementError {
+        Delimiter,
+        Truncated,
+        Count,
+        Json,
+        Order,
+        Schema,
+        Workload,
+        Dispatch,
+        Numbers,
+    }
+
+    #[derive(Clone, Copy)]
+    enum MeasurementHost {
+        GnuX86_64,
+        Unsupported,
+    }
+
+    impl MeasurementHost {
+        const fn expected(self) -> &'static [(MeasurementCase, MeasurementPhase)] {
+            match self {
+                Self::GnuX86_64 => &EXPECTED_MEASUREMENTS,
+                Self::Unsupported => &[],
+            }
+        }
+    }
+
+    const EXPECTED_MEASUREMENTS: [(MeasurementCase, MeasurementPhase); 10] = [
+        (MeasurementCase::Absent, MeasurementPhase::Response),
+        (MeasurementCase::Disabled, MeasurementPhase::Response),
+        (
+            MeasurementCase::EnrichmentAuthorized,
+            MeasurementPhase::Response,
+        ),
+        (
+            MeasurementCase::EnrichmentDenied,
+            MeasurementPhase::Response,
+        ),
+        (MeasurementCase::AnalyticsReady, MeasurementPhase::Response),
+        (MeasurementCase::AnalyticsReady, MeasurementPhase::Handoff),
+        (MeasurementCase::AnalyticsReady, MeasurementPhase::Delivery),
+        (
+            MeasurementCase::AnalyticsPending,
+            MeasurementPhase::Response,
+        ),
+        (MeasurementCase::AnalyticsPending, MeasurementPhase::Handoff),
+        (
+            MeasurementCase::AnalyticsPending,
+            MeasurementPhase::Delivery,
+        ),
+    ];
+
+    fn parse_measurement_frames(
+        stdout: &str,
+    ) -> Result<(String, Vec<MeasurementFrame>), MeasurementError> {
+        parse_measurement_frames_for_host(stdout, MeasurementHost::GnuX86_64)
+    }
+
+    fn parse_measurement_frames_for_host(
+        stdout: &str,
+        host: MeasurementHost,
+    ) -> Result<(String, Vec<MeasurementFrame>), MeasurementError> {
+        let expected_frames = host.expected();
+        let mut report = String::with_capacity(stdout.len());
+        let mut remainder = stdout;
+        let mut frames = Vec::with_capacity(expected_frames.len());
+        while let Some((before, framed)) = remainder.split_once('\x1e') {
+            if before.contains('\x1f') {
+                return Err(MeasurementError::Delimiter);
+            }
+            report.push_str(before);
+            let payload = framed
+                .strip_prefix("auctioneer.module_hot_path.v1:")
+                .ok_or(MeasurementError::Delimiter)?;
+            let (json, after) = payload
+                .split_once('\x1f')
+                .ok_or(MeasurementError::Truncated)?;
+            if json.contains('\x1e') {
+                return Err(MeasurementError::Delimiter);
+            }
+            if frames.len() == expected_frames.len() {
+                return Err(MeasurementError::Count);
+            }
+            let frame: MeasurementFrame =
+                serde_json::from_str(json).map_err(|_error| MeasurementError::Json)?;
+            frames.push(frame);
+            remainder = after;
+        }
+        if remainder.contains('\x1f') {
+            return Err(MeasurementError::Delimiter);
+        }
+        report.push_str(remainder);
+        if frames.len() != expected_frames.len() {
+            return Err(MeasurementError::Count);
+        }
+        for (frame, expected) in frames.iter().zip(expected_frames.iter().copied()) {
+            if (frame.case, frame.phase) != expected {
+                return Err(MeasurementError::Order);
+            }
+            if frame.schema_version != 1
+                || !frame.debug_assertions
+                || frame.timing_bound
+                || frame.physical_qualification
+                || !matches!(
+                    frame.measurement_kind,
+                    MeasurementKind::AllocatorInstrumentedSyntheticCpuAllocation
+                )
+            {
+                return Err(MeasurementError::Schema);
+            }
+            if frame.warmups != 16 || frame.samples != 128 {
+                return Err(MeasurementError::Workload);
+            }
+            let expected_dispatch = MeasurementDispatch {
+                bidder_calls: if frame.phase == MeasurementPhase::Response {
+                    256
+                } else {
+                    0
+                },
+                enrichment_calls: if frame.case == MeasurementCase::EnrichmentAuthorized
+                    && frame.phase == MeasurementPhase::Response
+                {
+                    128
+                } else {
+                    0
+                },
+                analytics_calls: if frame.phase == MeasurementPhase::Delivery {
+                    128
+                } else {
+                    0
+                },
+                handoffs: if frame.phase == MeasurementPhase::Handoff {
+                    128
+                } else {
+                    0
+                },
+            };
+            if frame.dispatch != expected_dispatch {
+                return Err(MeasurementError::Dispatch);
+            }
+            if frame.min_ns > frame.p50_ns
+                || frame.p50_ns > frame.p95_ns
+                || frame.p95_ns > frame.max_ns
+                || frame.retained_bytes > frame.peak_bytes
+            {
+                return Err(MeasurementError::Numbers);
+            }
+        }
+        Ok((report, frames))
+    }
+
+    fn emit_measurement(frame: &MeasurementFrame) {
+        // Only closed enum labels and checked numeric fields reach the hosted log.
+        writeln!(stderr(),
+            "module-hot-path: case={} phase={} instrumented=allocator synthetic=true samples={} warmups={} ns[min,p50,p95,max]=[{},{},{},{}] bytes[peak,retained]=[{},{}] dispatch[bidder,enrichment,analytics,handoff]=[{},{},{},{}] timing_bound=false physical_qualification=false",
+            frame.case.label(), frame.phase.label(), frame.samples, frame.warmups,
+            frame.min_ns, frame.p50_ns, frame.p95_ns, frame.max_ns, frame.peak_bytes, frame.retained_bytes,
+            frame.dispatch.bidder_calls, frame.dispatch.enrichment_calls,
+            frame.dispatch.analytics_calls, frame.dispatch.handoffs).unwrap();
+    }
+
+    fn emit_child_summary(report: &str) {
+        const PREFIX: &str = "test result: ok. 66 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in ";
+        assert_eq!(
+            report
+                .lines()
+                .filter(|line| line.starts_with("running "))
+                .collect::<Vec<_>>(),
+            ["running 66 tests"]
+        );
+        assert_eq!(
+            report
+                .lines()
+                .filter(|line| line.starts_with("test result:"))
+                .count(),
+            1
+        );
+        let mut summaries = report.lines().filter_map(|line| line.strip_prefix(PREFIX));
+        let duration = summaries.next().unwrap().strip_suffix('s').unwrap();
+        assert!(summaries.next().is_none());
+        let mut components = duration.split('.');
+        let whole = components.next().unwrap();
+        assert!(!whole.is_empty() && whole.bytes().all(|byte| byte.is_ascii_digit()));
+        if let Some(fraction) = components.next() {
+            assert!(!fraction.is_empty() && fraction.bytes().all(|byte| byte.is_ascii_digit()));
+        }
+        assert!(components.next().is_none());
+        writeln!(stderr(), "running 66 tests\n{PREFIX}{duration}s").unwrap();
+    }
+
     const EXPECTED_TESTS: [&str; 66] = [
         "config_callbacks::effective_policy_accepts_linked_authoring_but_runtime_still_requires_qualification",
         "config_callbacks::effective_policy_authoring_checks_general_and_enrichment_timing_boundaries",
@@ -962,6 +1252,171 @@ mod tests {
         );
     }
 
+    fn measurement_fixture() -> Vec<serde_json::Value> {
+        [
+            ("absent", "response", 256_u64, 0_u64, 0_u64, 0_u64),
+            ("disabled", "response", 256, 0, 0, 0),
+            ("enrichment_authorized", "response", 256, 128, 0, 0),
+            ("enrichment_denied", "response", 256, 0, 0, 0),
+            ("analytics_ready", "response", 256, 0, 0, 0),
+            ("analytics_ready", "handoff", 0, 0, 0, 128),
+            ("analytics_ready", "delivery", 0, 0, 128, 0),
+            ("analytics_pending", "response", 256, 0, 0, 0),
+            ("analytics_pending", "handoff", 0, 0, 0, 128),
+            ("analytics_pending", "delivery", 0, 0, 128, 0),
+        ].into_iter().map(|(case, phase, bidder, enrichment, analytics, handoffs)| serde_json::json!({
+            "schema_version": 1, "measurement_kind": "allocator_instrumented_synthetic_cpu_allocation",
+            "case": case, "phase": phase, "warmups": 16, "samples": 128,
+            "dispatch": {"bidder_calls": bidder, "enrichment_calls": enrichment,
+                "analytics_calls": analytics, "handoffs": handoffs},
+            "debug_assertions": true, "min_ns": 1, "p50_ns": 2, "p95_ns": 3, "max_ns": 4,
+            "peak_bytes": 64, "retained_bytes": 32, "timing_bound": false, "physical_qualification": false
+        })).collect()
+    }
+
+    fn frame_report(report: &str, frames: &[serde_json::Value]) -> String {
+        let (prefix, suffix) = report.split_once(" ... ok").unwrap();
+        let mut output = prefix.to_owned();
+        for frame in frames {
+            write!(
+                output,
+                "{MEASUREMENT_PREFIX}{}\x1f",
+                serde_json::to_string(frame).unwrap()
+            )
+            .unwrap();
+        }
+        write!(output, " ... ok{suffix}").unwrap();
+        output
+    }
+
+    fn assert_measurement_field_controls(original_report: &str, frames: &[serde_json::Value]) {
+        use MeasurementError::{Dispatch, Json, Numbers, Order, Schema, Workload};
+        use serde_json::json;
+        for (pointer, value, expected_error) in [
+            ("/case", json!("invented"), Json),
+            ("/phase", json!("invented"), Json),
+            ("/phase", json!("handoff"), Order),
+            ("/schema_version", json!(2), Schema),
+            ("/measurement_kind", json!("production_latency"), Json),
+            ("/debug_assertions", json!(false), Schema),
+            ("/timing_bound", json!(true), Schema),
+            ("/physical_qualification", json!(true), Schema),
+            ("/samples", json!(0), Workload),
+            ("/samples", json!(127), Workload),
+            ("/warmups", json!(0), Workload),
+            ("/dispatch/bidder_calls", json!(255), Dispatch),
+            ("/dispatch/bidder_calls", json!(0), Dispatch),
+            ("/dispatch/enrichment_calls", json!(1), Dispatch),
+            ("/p50_ns", json!(4), Numbers),
+            ("/p95_ns", json!(5), Numbers),
+            ("/peak_bytes", json!(-1), Json),
+            ("/min_ns", json!(1.5_f64), Json),
+            ("/retained_bytes", json!(65), Numbers),
+        ] {
+            let mut changed = frames.to_vec();
+            *changed[0].pointer_mut(pointer).unwrap() = value;
+            assert_eq!(
+                parse_measurement_frames(&frame_report(original_report, &changed)).unwrap_err(),
+                expected_error
+            );
+        }
+    }
+
+    fn assert_measurement_parser_controls(original_report: &str) {
+        // Parser controls are synthetic data, never recorded benchmark observations.
+        let frames = measurement_fixture();
+        let encoded = frame_report(original_report, &frames);
+        let (cleaned, parsed) = parse_measurement_frames(&encoded).unwrap();
+        assert_eq!(cleaned, original_report);
+        assert_eq!(parsed.len(), 10);
+        reconcile_tests(&cleaned);
+        let mut zero_time = frames.clone();
+        for quantile in ["min_ns", "p50_ns", "p95_ns", "max_ns"] {
+            zero_time[0][quantile] = serde_json::json!(0);
+        }
+        let (zero_report, zero_measurements) =
+            parse_measurement_frames(&frame_report(original_report, &zero_time)).unwrap();
+        assert_eq!(zero_measurements[0].min_ns, 0);
+        assert_eq!(zero_measurements[0].p50_ns, 0);
+        assert_eq!(zero_measurements[0].p95_ns, 0);
+        assert_eq!(zero_measurements[0].max_ns, 0);
+        reconcile_tests(&zero_report);
+        let (unsupported_report, unsupported_frames) =
+            parse_measurement_frames_for_host(original_report, MeasurementHost::Unsupported)
+                .unwrap();
+        assert_eq!(unsupported_report, original_report);
+        assert!(unsupported_frames.is_empty());
+        reconcile_tests(&unsupported_report);
+        assert_eq!(
+            parse_measurement_frames_for_host(&encoded, MeasurementHost::Unsupported).unwrap_err(),
+            MeasurementError::Count
+        );
+        assert_eq!(
+            parse_measurement_frames(original_report).unwrap_err(),
+            MeasurementError::Count
+        );
+        assert_eq!(
+            parse_measurement_frames(&frame_report(original_report, &frames[..9])).unwrap_err(),
+            MeasurementError::Count
+        );
+        let mut duplicated = frames.clone();
+        duplicated.push(frames[0].clone());
+        assert_eq!(
+            parse_measurement_frames(&frame_report(original_report, &duplicated)).unwrap_err(),
+            MeasurementError::Count
+        );
+        let (before, after) = encoded.rsplit_once('\x1f').unwrap();
+        assert_eq!(
+            parse_measurement_frames(&format!("{before}{after}")).unwrap_err(),
+            MeasurementError::Truncated
+        );
+        let mut swapped = frames.clone();
+        swapped.swap(0, 1);
+        assert_eq!(
+            parse_measurement_frames(&frame_report(original_report, &swapped)).unwrap_err(),
+            MeasurementError::Order
+        );
+        assert_measurement_field_controls(original_report, &frames);
+        for (index, pointer) in [
+            (2, "/dispatch/enrichment_calls"),
+            (5, "/dispatch/handoffs"),
+            (6, "/dispatch/analytics_calls"),
+            (8, "/dispatch/handoffs"),
+            (9, "/dispatch/analytics_calls"),
+        ] {
+            let mut changed = frames.clone();
+            *changed[index].pointer_mut(pointer).unwrap() = serde_json::json!(0);
+            assert_eq!(
+                parse_measurement_frames(&frame_report(original_report, &changed)).unwrap_err(),
+                MeasurementError::Dispatch
+            );
+        }
+        let mut missing_field = frames.clone();
+        missing_field[0]
+            .as_object_mut()
+            .unwrap()
+            .remove("samples")
+            .unwrap();
+        assert_eq!(
+            parse_measurement_frames(&frame_report(original_report, &missing_field)).unwrap_err(),
+            MeasurementError::Json
+        );
+        let mut extra_field = frames.clone();
+        extra_field[0]["untrusted_label"] = serde_json::json!("must_not_reach_logs");
+        assert_eq!(
+            parse_measurement_frames(&frame_report(original_report, &extra_field)).unwrap_err(),
+            MeasurementError::Json
+        );
+        assert_eq!(
+            parse_measurement_frames(&format!("{encoded}\x1f")).unwrap_err(),
+            MeasurementError::Delimiter
+        );
+        assert_eq!(
+            parse_measurement_frames(&format!("\x1eunknown:{encoded}")).unwrap_err(),
+            MeasurementError::Delimiter
+        );
+    }
+
     #[test]
     fn child_report_requires_the_complete_unique_pass_set() {
         fn report(names: &[&str]) -> String {
@@ -982,6 +1437,8 @@ mod tests {
         let mut renamed = EXPECTED_TESTS;
         renamed[0] = "fake_renamed_test";
         assert!(catch_unwind(|| reconcile_tests(&report(&renamed))).is_err());
+
+        assert_measurement_parser_controls(&report(&EXPECTED_TESTS));
 
         let resource_stdout = format!(
             "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 66 filtered out\n"

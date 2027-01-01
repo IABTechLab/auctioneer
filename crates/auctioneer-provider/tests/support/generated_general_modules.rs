@@ -111,6 +111,7 @@ mod tests {
             "ImpressionTid",
             "RefStr",
             "ImpressionFacts",
+            "OwnedRoot",
             "OwnedImpression",
             "String",
             "RetainedBlocking",
@@ -310,18 +311,17 @@ mod tests {
             ])
         }
 
-        fn capture(model: &Layouts<'_>, domains: u64) -> Result<u64, Failure> {
-            let payload = if domains == 1 {
-                length("fake_alias")?
-            } else {
-                names()?
-            };
+        fn capture_root(model: &Layouts<'_>) -> Result<u64, Failure> {
             add([
-                view(model, domains)?,
-                model.vector("OwnedImpression", 1)?,
-                model.vector("String", domains)?,
-                payload,
+                model.vector("RefStr", 2)?,
+                arc_bound(model.leaf("OwnedRoot")?)?,
+                model.vector("String", 2)?,
+                names()?,
             ])
+        }
+
+        fn capture_impressions(model: &Layouts<'_>) -> Result<u64, Failure> {
+            add([view(model, 0)?, model.vector("OwnedImpression", 1)?])
         }
 
         fn clones(model: &Layouts<'_>) -> Result<u64, Failure> {
@@ -373,28 +373,32 @@ mod tests {
         }
 
         fn processed(model: &Layouts<'_>) -> Result<u64, Failure> {
-            let retained = add([model.vector("Usize", 2)?, capture(model, 2)?])?;
             add([
                 model.vector("RequestedEntryFacts", 2)?,
-                times(2, model.vector("Bool", 2)?)?,
-                times(2, model.vector("Usize", 1)?)?,
+                // Staged, accepted and caller-owned membership work masks.
+                times(3, model.vector("Bool", 2)?)?,
+                model.vector("Usize", 1)?,
                 model.vector("Usize", 2)?,
                 view(model, 2)?,
+            ])
+        }
+
+        fn processed_retention(model: &Layouts<'_>) -> Result<u64, Failure> {
+            let receiver = add([model.vector("Usize", 1)?, capture_impressions(model)?])?;
+            add([
+                model.vector("Usize", 1)?,
                 model.vector("RetainedBlocking", 2)?,
-                times(2, retained)?,
+                capture_root(model)?,
+                times(2, receiver)?,
             ])
         }
 
         fn receiver(model: &Layouts<'_>) -> Result<u64, Failure> {
-            add([
-                model.collect("Usize", 1)?,
-                view(model, 1)?,
-                model.vector("RetainedBlocking", 1)?,
-                capture(model, 1)?,
-            ])
+            // Case B has no raw/aggregate reader, so it captures no blocking state.
+            add([model.collect("Usize", 1)?, view(model, 1)?])
         }
 
-        fn response(model: &Layouts<'_>, count: u64) -> Result<u64, Failure> {
+        fn response(model: &Layouts<'_>, count: u64, receivers: u64) -> Result<u64, Failure> {
             let state = add([
                 model.vector("RefStr", 2)?,
                 model.vector("ImpressionFacts", 1)?,
@@ -402,11 +406,12 @@ mod tests {
             add([
                 model.vector("CandidateBackingSlot", count)?,
                 model.vector("CandidateFacts", count)?,
-                times(2, model.vector("Bool", count)?)?,
+                // Current outcome, transactional mask and Selection's work mask.
+                times(3, model.vector("Bool", count)?)?,
                 model.vector("Usize", count)?,
-                model.vector("BlockingBacking", 2)?,
-                model.vector("OwnBlockingState", 2)?,
-                times(2, state)?,
+                model.vector("BlockingBacking", receivers)?,
+                model.vector("OwnBlockingState", receivers)?,
+                times(receivers, state)?,
             ])
         }
 
@@ -472,12 +477,18 @@ mod tests {
             ])
         }
 
+        fn blocking_index(model: &Layouts<'_>) -> Result<u64, Failure> {
+            Layouts::slots(&[model.leaf("Usize")?, model.leaf("Bool")?])
+        }
+
         fn processed_blocking_growth(model: &Layouts<'_>) -> Result<u64, Failure> {
             add([
                 model.node("String", "Value")?,
                 times(2, length("badv")?)?,
                 model.collect("Value", 2)?,
                 names()?,
+                // BlockReceiverNames makes two calls, each with one proposed name.
+                times(2, blocking_index(model)?)?,
             ])
         }
 
@@ -506,16 +517,17 @@ mod tests {
                 model.vector("HostSnapshotEntry", 5)?,
                 initialize(model, 2)?,
                 times(2, processed(model)?)?,
+                // Only the writer has a later blocking reader; its root is shared.
+                processed_retention(model)?,
                 model.vector("RetainedBlocking", 2)?,
-                model.vector("RetainedBlocking", 4)?,
                 processed_blocking_growth(model)?,
                 model.vector("CandidateIdsMap", 1)?,
                 // The metadata-recovery control adds a second bid at one receiver:
                 // raw stages cover two candidates, aggregate covers three.
                 times(5, model.collect("ScopedBid", 2)?)?,
                 model.vector("ScopedBid", 3)?,
-                times(2, response(model, 2)?)?,
-                response(model, 3)?,
+                times(2, response(model, 2, 1)?)?,
+                response(model, 3, 2)?,
                 warning_bytes(model, 13)?,
             ])
         }
@@ -526,6 +538,8 @@ mod tests {
                 times(2, length("badv")?)?,
                 times(2, model.collect("Value", 1)?)?,
                 names()?,
+                // Each of the two receiver visits proposes one name.
+                times(2, blocking_index(model)?)?,
             ])?;
             add([
                 shared(model)?,
@@ -534,8 +548,6 @@ mod tests {
                 model.vector("HostSnapshotEntry", 1)?,
                 initialize(model, 1)?,
                 times(2, receiver(model)?)?,
-                model.vector("RetainedBlocking", 1)?,
-                model.vector("RetainedBlocking", 2)?,
                 grow,
                 model.collect("ScopedBid", 1)?,
                 warning_bytes(model, 7)?,
@@ -2076,7 +2088,7 @@ mod tests {
             let context = add([
                 base.context,
                 times(5, consent_bytes)?,
-                times(2, add([capture(&model, 1)?, wire])?)?,
+                // The closed TCF rows configure no raw/aggregate blocking reader.
                 times(add([13, 2, 2, 1, 1])?, wire)?,
                 model.node("String", "TcfBidderOverrides")?,
                 wire,
@@ -2326,18 +2338,37 @@ mod tests {
     #[test]
     fn finite_general_formula_covers_both_closed_programs() {
         use finite_fixture::{Action, Case, Corpus, arithmetic_leaves, measure};
+        use std::sync::atomic::AtomicUsize;
         // Uniform unit operands are an independent arithmetic oracle, not native ABI facts.
         let formula = measure(&arithmetic_leaves()).unwrap();
-        // With unit leaves, the new sibling adds one ScopedBid slot and five
-        // slots in each of two raw views plus five in the aggregate view.
+        // The native Arc header has two atomic words. The unit payload rounds
+        // its requested allocation to a third word; no production getter is used.
+        let unit_root_arc = u64::try_from(size_of::<AtomicUsize>())
+            .unwrap()
+            .checked_mul(3)
+            .unwrap();
+        // One extra ScopedBid plus six slots per response view: backing, facts,
+        // three masks and the original-index scope.
         // Both collect lengths still use the same minimum capacity of eight.
-        let sibling_slots: u64 = 1 + 2 * 5 + 5;
+        let sibling_slots: u64 = 1 + 2 * 6 + 6;
+        // Unchanged A terms: 2473. Two processed views: 2*18. One shared-root
+        // capture: 38+Arc. One table request: 2. Response views: 2*11+22.
+        // Two singleton blocking-index requests each contain two unit fields.
+        let general_a = (2473_u64 + 2 * 18 + 38 + 2 + 2 * 11 + 22 + 2 * 2)
+            .checked_add(unit_root_arc)
+            .and_then(|bytes| bytes.checked_add(sibling_slots))
+            .unwrap();
+        // Unchanged B terms: 1869. Two receiver views: 2*14. No retention.
+        let general_b = 1869 + 2 * 14 + 2 * 2;
         assert_eq!(
             (formula.general_a, formula.general_b, formula.reuse),
-            (2683 + sibling_slots, 1938, 2683 + sibling_slots)
+            (general_a, general_b, general_a)
         );
         assert_eq!(formula.diagnostic_context, 200_704);
-        assert_eq!(formula.complete_general_context, 203_387 + sibling_slots);
+        assert_eq!(
+            formula.complete_general_context,
+            200_704_u64.checked_add(general_a).unwrap()
+        );
         // Literal component oracles cannot be masked by unrelated Context terms.
         let mut warning_rows = arithmetic_leaves();
         assert_eq!(
@@ -2433,6 +2464,29 @@ mod tests {
             measure(&unboxed),
             Err(Failure::MissingLayout("GeneralPlan"))
         );
+        let mut missing_root = original.clone();
+        missing_root.retain(|row| row.name != "OwnedRoot");
+        assert_eq!(
+            measure(&missing_root),
+            Err(Failure::MissingLayout("OwnedRoot"))
+        );
+        let mut aligned_root = original.clone();
+        let root = aligned_root
+            .iter_mut()
+            .find(|row| row.name == "OwnedRoot")
+            .unwrap();
+        root.bytes = 64;
+        root.alignment = 64;
+        // Both atomic counters precede a 64-byte-aligned payload. The prefix
+        // pads to 64, then the payload occupies the other 64 requested bytes.
+        assert_eq!(measure(&aligned_root).unwrap().general_a, 2616 + 128);
+        let mut root_overflow = original.clone();
+        root_overflow
+            .iter_mut()
+            .find(|row| row.name == "OwnedRoot")
+            .unwrap()
+            .bytes = u64::MAX;
+        assert_eq!(measure(&root_overflow), Err(Failure::Arithmetic));
         let mut duplicate = original.clone();
         duplicate.push(original[0]);
         assert_eq!(
@@ -3021,6 +3075,7 @@ mod tests {
                     assert!(u64::try_from(self.body.len()).unwrap() <= call.max_transport_bytes);
                     assert!(u64::try_from(self.body.len()).unwrap() <= call.max_decoded_bytes);
                     results.push(BidderCallResult {
+                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                         result: Ok(BidderHttpResponse::new(200, Vec::new(), self.body.clone())),
                         elapsed: Duration::ZERO,
                     });
@@ -3244,9 +3299,14 @@ mod tests {
             use auctioneer_provider::test_support::fake_general::settings_constructions;
             use auctioneer_runtime::ChargeKind;
             use std::collections::{BTreeMap, BTreeSet};
-            for (with_host, with_analytics) in
-                [(false, false), (true, false), (false, true), (true, true)]
-            {
+            for (with_host, with_analytics, short_phase) in [
+                (false, false, None),
+                (true, false, None),
+                (false, true, None),
+                (true, true, None),
+                (true, false, Some(ChargeKind::Projection)),
+                (true, false, Some(ChargeKind::Response)),
+            ] {
                 let logs = super::finite_tcf::LogScope::new();
                 let corpus = GeneralCorpus::with_recipients(Case::Receiver).unwrap();
                 corpus.admit().unwrap();
@@ -3314,7 +3374,57 @@ mod tests {
                 let ledger = Arc::new(AuctionBudget::new(charges.total().unwrap()));
                 let gate = AdmissionGate::new(limits.max_concurrent_auctions);
                 let permit = gate.try_acquire().unwrap();
-                let receipts = charges.prepay_owned(&ledger).unwrap();
+                let mut receipts = charges.prepay_owned(&ledger).unwrap();
+                if let Some(kind) = short_phase {
+                    let position = receipts.iter().position(|row| row.kind() == kind).unwrap();
+                    drop(receipts.remove(position));
+                    let bytes = if kind == ChargeKind::Projection {
+                        host.profile
+                            .module_resources()
+                            .unwrap()
+                            .catalog_costs()
+                            .context_per_auction_bytes
+                            .checked_sub(1)
+                            .unwrap()
+                    } else {
+                        // Independent request-only bookkeeping oracle: response,
+                        // two names, one disabled-debug warning and one impression.
+                        // This funds every pre-send checkpoint, but no decoded body.
+                        let wire = (19_u64 + 128 + 2 * 128 + 2 * (8 + 10) + 32)
+                            .checked_add(u64::try_from("debug disabled for account".len()).unwrap())
+                            .unwrap();
+                        let owned = u64::try_from(
+                            size_of::<String>()
+                                .checked_add(size_of::<
+                                    Option<auctioneer_exchange::targeting::Winner>,
+                                >())
+                                .unwrap(),
+                        )
+                        .unwrap()
+                        .checked_add(8 + 8 + 10)
+                        .unwrap();
+                        wire.checked_add(56 * 384)
+                            .unwrap()
+                            .checked_mul(4)
+                            .unwrap()
+                            .checked_add(owned)
+                            .unwrap()
+                            .checked_add(
+                                auctioneer_runtime::debug_budget::debug_peak_bytes(
+                                    u32::try_from(
+                                        auctioneer_config_data::product_host_default()
+                                            .resource_limits
+                                            .max_outbound_requests,
+                                    )
+                                    .unwrap(),
+                                )
+                                .unwrap(),
+                            )
+                            .unwrap()
+                    };
+                    receipts.push(ledger.try_reserve_owned(kind, bytes).unwrap());
+                }
+                let held = ledger.in_use();
                 let account = ResolvedAccount {
                     id: "fake_account".to_owned(),
                     source: AccountSource::Provided,
@@ -3364,8 +3474,29 @@ mod tests {
                     &context,
                     &plan,
                     &mut DisclosureAudit::default(),
-                ))
-                .unwrap();
+                ));
+                if let Some(kind) = short_phase {
+                    assert!(
+                        matches!(result, Err(auctioneer_exchange::AuctionError::Resource(
+                        auctioneer_runtime::ResourceError::Exhausted { kind: actual }
+                    )) if actual == kind)
+                    );
+                    let sent = kind == ChargeKind::Response;
+                    assert_eq!(
+                        host.fanout.calls.load(Ordering::SeqCst),
+                        if sent { 2 } else { 0 }
+                    );
+                    assert_eq!(settings_constructions() > before_factories, sent);
+                    assert_eq!(ledger.in_use(), held);
+                    drop(context);
+                    drop(receipts);
+                    assert_eq!(ledger.in_use(), 0);
+                    assert_eq!(gate.in_use(), 1);
+                    drop(permit);
+                    assert_eq!(gate.in_use(), 0);
+                    continue;
+                }
+                let result = result.unwrap();
                 assert_eq!(result.is_general_rejected(), !with_host);
                 assert_eq!(result.selected_bid(0).is_some(), with_host);
                 assert_eq!(host.fanout.calls.load(Ordering::SeqCst) != 0, with_host);
@@ -3385,7 +3516,21 @@ mod tests {
                     1
                 );
                 assert_eq!(ledger.in_use(), charges.total().unwrap());
-                drop(result);
+                if with_host {
+                    drop(result);
+                } else {
+                    let response = result.into_bid_response().unwrap();
+                    assert_eq!(
+                        to_value(&response).unwrap(),
+                        json!({
+                            "id": "fake_module_auction", "seatbid": [], "nbr": 0,
+                            "ext": {"tmaxrequest": 1000, "prebid": {"auctiontimestamp": 0},
+                                "warnings": {"prebid": [{"code": 10002,
+                                    "message": "debug disabled for account"}]}}
+                        })
+                    );
+                    drop(response);
+                }
                 drop(context);
                 drop(receipts);
                 assert_eq!(ledger.in_use(), 0);
@@ -3519,6 +3664,7 @@ mod tests {
             limits: ResolvedIsolateLimits,
             responses: Mutex<Responses>,
             enrichment_timeout_nanos: AtomicU64,
+            analytics_pending: AtomicBool,
             receiver_blocks_expected: AtomicBool,
             boundary_tmax: Mutex<Option<&'static [u8]>>,
         }
@@ -3546,6 +3692,7 @@ mod tests {
                         },
                     }),
                     enrichment_timeout_nanos: AtomicU64::new(0),
+                    analytics_pending: AtomicBool::new(false),
                     receiver_blocks_expected: AtomicBool::new(true),
                     boundary_tmax: Mutex::new(None),
                 }
@@ -3571,6 +3718,10 @@ mod tests {
 
             pub(super) fn counts(&self) -> Counts {
                 self.responses.lock().unwrap().counts
+            }
+
+            pub(super) fn hold_analytics(&self, pending: bool) {
+                self.analytics_pending.store(pending, Ordering::SeqCst);
             }
 
             pub(super) fn replace_bidder_responses(&self, replies: Vec<BidderCallResult>) {
@@ -3636,6 +3787,7 @@ mod tests {
                 };
                 assert_response_caps(&reply, &call);
                 vec![BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Ok(reply),
                     elapsed: Duration::ZERO,
                 }]
@@ -3650,6 +3802,16 @@ mod tests {
             ) -> Batch {
                 let lateness = self.enrichment_timeout_nanos.load(Ordering::SeqCst);
                 let result = self.module_result(role, key, calls, cutoff);
+                if role == Role::Analytics {
+                    std::future::poll_fn(|_context| {
+                        if self.analytics_pending.load(Ordering::SeqCst) {
+                            Poll::Pending
+                        } else {
+                            Poll::Ready(())
+                        }
+                    })
+                    .await;
+                }
                 if role == Role::Enrichment && lateness != 0 {
                     drop(result?);
                     let wait = cutoff
@@ -3822,6 +3984,8 @@ mod tests {
         pub(super) struct Executor {
             started: AtomicBool,
             finished: AtomicBool,
+            deferred: bool,
+            start: Mutex<Option<PostEgressStart>>,
         }
 
         impl Executor {
@@ -3829,7 +3993,30 @@ mod tests {
                 Self {
                     started: AtomicBool::new(false),
                     finished: AtomicBool::new(false),
+                    deferred: false,
+                    start: Mutex::new(None),
                 }
+            }
+
+            pub(super) fn deferred() -> Self {
+                Self {
+                    deferred: true,
+                    ..Self::new()
+                }
+            }
+
+            pub(super) fn run_deferred(&self, host: &Host, pending: bool) {
+                let start = self.start.lock().unwrap().take().unwrap();
+                let mut local = start();
+                let mut context = Context::from_waker(Waker::noop());
+                if pending {
+                    assert!(local.as_mut().poll(&mut context).is_pending());
+                    assert_eq!(host.counts().analytics, 1);
+                    host.clock.advance(Duration::from_millis(1));
+                    host.hold_analytics(false);
+                }
+                assert!(local.as_mut().poll(&mut context).is_ready());
+                self.finished.store(true, Ordering::SeqCst);
             }
 
             pub(super) fn state(&self) -> (bool, bool) {
@@ -3846,6 +4033,12 @@ mod tests {
                     .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                     .map_err(|_started| AnalyticsStartError::CapacityUnavailable)?;
                 let _: &dyn Send = &start;
+                if self.deferred {
+                    let mut slot = self.start.lock().unwrap();
+                    assert!(slot.is_none());
+                    *slot = Some(start);
+                    return Ok(());
+                }
                 // Only the owned factory is Send. Its LocalBoxFuture is not required
                 // to be Send, is never stored here, and never crosses this lane.
                 let mut local: LocalBoxFuture<'static, ()> = start();
@@ -4000,12 +4193,14 @@ mod tests {
         use super::finite_fixture::{Action, Case, GeneralCorpus, HostMode, direct_config};
         use super::finite_live::{NativeBinding, NativeEvidence, install};
         use super::native_script;
+        use auctioneer_config_data::modules::GeneralStage;
         use auctioneer_config_data::types::BidderImplementationBinding;
         use auctioneer_core::auction::{
             AnalyticsHost, AuctionFunding, AuctionInput, AuctionResourceProfile, AuctionServices,
             CompletedResponse, CompletionStatus, prepare_auction,
         };
         use auctioneer_core::test_support::bidder_fixture;
+        use auctioneer_exchange::test_support::general_faults::with_failure;
         use auctioneer_exchange::{BidderCallResult, resolve_tmax};
         use auctioneer_openrtb::RequestHeaders;
         use auctioneer_openrtb::types::bid_request::BidRequest;
@@ -4121,6 +4316,8 @@ mod tests {
         enum BoundaryRead {
             Ready,
             DeniedGeneral,
+            DeniedEnrichment,
+            MissingGeneral,
             MissingEnrichment,
             SlowEnrichment,
             SlowAnalytics,
@@ -4148,6 +4345,7 @@ mod tests {
 
             fn module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions> {
                 match (self.boundary_read, component) {
+                    (BoundaryRead::MissingGeneral, Component::General(_)) => return None,
                     (BoundaryRead::MissingEnrichment, Component::Rtd(_)) => return None,
                     (BoundaryRead::SlowEnrichment, Component::Rtd(_))
                     | (BoundaryRead::SlowAnalytics, Component::Analytics(_)) => {
@@ -4159,6 +4357,7 @@ mod tests {
                 if matches!(
                     (self.boundary_read, component),
                     (BoundaryRead::DeniedGeneral, Component::General(_))
+                        | (BoundaryRead::DeniedEnrichment, Component::Rtd(_))
                 ) {
                     answer.allow_fetch = false;
                 }
@@ -4176,6 +4375,7 @@ mod tests {
             let mut results = Vec::with_capacity(count);
             for _index in 0..count {
                 results.push(BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::new(200, Vec::new(), serde_json::to_vec(&json!({
                         "id": "fake_module_auction", "cur": "USD", "seatbid": [{"seat": "fake_upstream", "bid": [{
                             "id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64, "adm": "fake_creative",
@@ -4189,6 +4389,14 @@ mod tests {
 
         impl Fixture {
             fn new(profile: AuctionResourceProfile, case: Case) -> Self {
+                Self::new_with_executor_mode(profile, case, false)
+            }
+
+            fn new_with_executor_mode(
+                profile: AuctionResourceProfile,
+                case: Case,
+                deferred: bool,
+            ) -> Self {
                 block_on(ready(()));
                 let limits = profile.inputs().limits;
                 let clock = Arc::new(FakeClock::new(time::OffsetDateTime::UNIX_EPOCH));
@@ -4197,7 +4405,11 @@ mod tests {
                     limits,
                     bidder_results(case),
                 ));
-                let executor = Arc::new(native_script::Executor::new());
+                let executor = Arc::new(if deferred {
+                    native_script::Executor::deferred()
+                } else {
+                    native_script::Executor::new()
+                });
                 let aux_gate = AuxGate::new(limits.aux_route_permits);
                 // One host ledger from the unchanged native tuple, not a fresh
                 // per-provider budget or a pool sized to the observed peak.
@@ -4793,6 +5005,7 @@ mod tests {
                             bids.push(sibling);
                         }
                         replies.push(BidderCallResult {
+                            transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                             result: Ok(BidderHttpResponse::new(
                                 200,
                                 Vec::new(),
@@ -4873,6 +5086,702 @@ mod tests {
             }
         }
 
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub(super) enum OutcomeRow {
+            Ready,
+            ExplicitReject,
+            ProcessedDropsAll,
+            ReceiverDropsAll,
+            RawDropsAll,
+            AggregateDropsAll,
+            MissingHost,
+            LiveNoBids,
+            ProcessedCapacity,
+            ReceiverCapacity,
+            RawCapacity,
+            RawCapacityNoSibling,
+            AggregateCapacity,
+            FinalCapacity,
+        }
+
+        impl OutcomeRow {
+            fn capacity_failure(self) -> Option<(GeneralStage, Option<usize>)> {
+                match self {
+                    Self::ProcessedCapacity => Some((GeneralStage::ProcessedAuctionRequest, None)),
+                    Self::ReceiverCapacity => Some((GeneralStage::BidderRequest, Some(0))),
+                    Self::RawCapacity => Some((GeneralStage::RawBidderResponse, Some(0))),
+                    Self::RawCapacityNoSibling => Some((GeneralStage::RawBidderResponse, Some(1))),
+                    Self::AggregateCapacity => Some((GeneralStage::AllProcessedBidResponses, None)),
+                    Self::FinalCapacity => Some((GeneralStage::AuctionResponse, None)),
+                    _ => None,
+                }
+            }
+
+            fn two_calls(self) -> bool {
+                matches!(
+                    self,
+                    Self::RawCapacity | Self::AggregateCapacity | Self::FinalCapacity
+                )
+            }
+        }
+
+        pub(super) fn outcome_inputs(row: OutcomeRow) -> (BidRequest, super::ModulePolicy) {
+            let corpus = GeneralCorpus::with_recipients(Case::Processed {
+                writer_first: false,
+                raw: Action::Continue,
+                aggregate: Action::Continue,
+                final_selected: 1,
+            })
+            .unwrap();
+            corpus.admit().unwrap();
+            let (mut request, mut policy) = corpus.into_parts();
+            request.tmax = Some(100);
+            if row != OutcomeRow::LiveNoBids {
+                request.ext = Some(
+                    serde_json::from_value(json!({
+                        "prebid": {"returnallbidstatus": true}
+                    }))
+                    .unwrap(),
+                );
+            }
+            policy.enrichment.clear();
+            policy.analytics.clear();
+            policy.general.raw_bidder_response.clear();
+            policy.general.all_processed_bid_responses.clear();
+            policy.general.auction_response.clear();
+            let settings = policy.general_settings.as_mut().unwrap();
+            let reader = &mut settings.fake_general_reader.as_mut().unwrap().settings;
+            let writer = &mut settings.fake_general_writer.as_mut().unwrap().settings;
+            match row {
+                OutcomeRow::ExplicitReject => {
+                    policy.general.processed_auction_request = vec!["fake_general_reader".into()];
+                    reader.processed_action = Some("reject".into());
+                    reader.processed_when = Some("always".into());
+                    reader.processed_index = None;
+                }
+                OutcomeRow::ProcessedDropsAll => {
+                    reader.processed_when = Some("always".into());
+                    writer.processed_action = Some("exclude".into());
+                    writer.processed_index = Some(1);
+                }
+                OutcomeRow::ReceiverDropsAll | OutcomeRow::ReceiverCapacity => {
+                    policy.general.processed_auction_request.clear();
+                    policy.general.bidder_request = vec!["fake_general_writer".into()];
+                    if row == OutcomeRow::ReceiverDropsAll {
+                        writer.receiver_action = Some("reject".into());
+                        writer.receiver_when = Some("always".into());
+                    }
+                }
+                OutcomeRow::RawDropsAll => {
+                    policy.general.raw_bidder_response = vec!["fake_general_writer".into()];
+                    writer.raw_action = Some("exclude".into());
+                    writer.raw_index = Some(0);
+                }
+                OutcomeRow::AggregateDropsAll => {
+                    policy.general.all_processed_bid_responses = vec!["fake_general_writer".into()];
+                    writer.aggregate_action = Some("exclude".into());
+                    writer.aggregate_index = Some(0);
+                }
+                OutcomeRow::RawCapacity | OutcomeRow::RawCapacityNoSibling => {
+                    if row == OutcomeRow::RawCapacity {
+                        policy.general.processed_auction_request.clear();
+                    }
+                    policy.general.raw_bidder_response = vec!["fake_general_writer".into()];
+                }
+                OutcomeRow::AggregateCapacity => {
+                    policy.general.processed_auction_request.clear();
+                    policy.general.all_processed_bid_responses = vec!["fake_general_writer".into()];
+                }
+                OutcomeRow::FinalCapacity => {
+                    policy.general.processed_auction_request.clear();
+                    policy.general.auction_response = vec!["fake_general_writer".into()];
+                }
+                OutcomeRow::Ready
+                | OutcomeRow::MissingHost
+                | OutcomeRow::LiveNoBids
+                | OutcomeRow::ProcessedCapacity => {}
+            }
+            (request, policy)
+        }
+
+        fn live_outcomes(binding: &NativeBinding<'_>) {
+            use edgezero_core::response_egress::ResponseEgressDeadline;
+
+            for row in [
+                OutcomeRow::Ready,
+                OutcomeRow::ExplicitReject,
+                OutcomeRow::ProcessedDropsAll,
+                OutcomeRow::ReceiverDropsAll,
+                OutcomeRow::RawDropsAll,
+                OutcomeRow::AggregateDropsAll,
+                OutcomeRow::MissingHost,
+                OutcomeRow::LiveNoBids,
+                OutcomeRow::ProcessedCapacity,
+                OutcomeRow::ReceiverCapacity,
+                OutcomeRow::RawCapacity,
+                OutcomeRow::RawCapacityNoSibling,
+                OutcomeRow::AggregateCapacity,
+                OutcomeRow::FinalCapacity,
+            ] {
+                let seed = Case::Processed {
+                    writer_first: false,
+                    raw: Action::Continue,
+                    aggregate: Action::Continue,
+                    final_selected: 1,
+                };
+                let corpus = GeneralCorpus::with_recipients(seed).unwrap();
+                let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+                let mut host = Fixture::new(
+                    profile,
+                    if row.two_calls() {
+                        Case::Receiver
+                    } else {
+                        seed
+                    },
+                );
+                let (request, policy) = outcome_inputs(row);
+                if row == OutcomeRow::MissingHost {
+                    host.boundary_read = BoundaryRead::MissingGeneral;
+                }
+                if row == OutcomeRow::ReceiverDropsAll
+                    || row == OutcomeRow::ReceiverCapacity
+                    || row.two_calls()
+                {
+                    host.script.boundary_case(None, None);
+                }
+                if row == OutcomeRow::LiveNoBids {
+                    host.script.replace_bidder_responses(vec![BidderCallResult {
+                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+                        result: Ok(BidderHttpResponse::new(
+                            200,
+                            Vec::new(),
+                            serde_json::to_vec(
+                                &json!({"id": "fake_module_auction", "seatbid": []}),
+                            )
+                            .unwrap(),
+                        )),
+                        elapsed: Duration::ZERO,
+                    }]);
+                }
+                let config = direct_config(policy);
+                let original_request = to_value(&request).unwrap();
+                let original_config = to_value(&config).unwrap();
+                let total = host.profile.derived().auction_charges.total().unwrap();
+                let ledger = Arc::new(AuctionBudget::new(total));
+                let gate = AdmissionGate::new(host.profile.inputs().limits.max_concurrent_auctions);
+                let funding =
+                    AuctionFunding::prepay(&host.profile, &ledger, gate.try_acquire().unwrap())
+                        .unwrap();
+                let logs = super::finite_tcf::LogScope::new();
+                let before_factories =
+                    auctioneer_provider::test_support::fake_general::settings_constructions();
+                let prepared = prepare_auction(
+                    &config,
+                    AuctionInput::Typed {
+                        request: &request,
+                        headers: RequestHeaders::default(),
+                    },
+                    host.services(),
+                    funding,
+                )
+                .unwrap();
+                let completed = if let Some((stage, receiver)) = row.capacity_failure() {
+                    block_on(with_failure(stage, receiver, prepared.run()))
+                } else {
+                    block_on(prepared.run())
+                }
+                .unwrap();
+                let rejection = matches!(
+                    row,
+                    OutcomeRow::ExplicitReject
+                        | OutcomeRow::MissingHost
+                        | OutcomeRow::ProcessedCapacity
+                );
+                let no_live = matches!(
+                    row,
+                    OutcomeRow::ProcessedDropsAll | OutcomeRow::ReceiverDropsAll
+                );
+                let sent = !rejection && !no_live;
+                let calls = if row.two_calls() { 2 } else { u32::from(sent) };
+                let bids = matches!(
+                    row,
+                    OutcomeRow::Ready
+                        | OutcomeRow::ReceiverCapacity
+                        | OutcomeRow::RawCapacity
+                        | OutcomeRow::FinalCapacity
+                );
+                assert_eq!(
+                    completed.outcome().is_general_rejected(),
+                    rejection,
+                    "{row:?}"
+                );
+                assert_eq!(
+                    completed.outcome().selected_bid(0).is_some(),
+                    bids,
+                    "{row:?}"
+                );
+                assert_eq!(
+                    host.script.counts(),
+                    native_script::Counts {
+                        enrichment: 0,
+                        analytics: 0,
+                        bidder_calls: calls,
+                    },
+                    "{row:?}"
+                );
+                assert_eq!(
+                    logs.counts().missing,
+                    usize::from(row == OutcomeRow::MissingHost)
+                );
+                assert_eq!(
+                    auctioneer_provider::test_support::fake_general::settings_constructions()
+                        > before_factories,
+                    !matches!(
+                        row,
+                        OutcomeRow::MissingHost
+                            | OutcomeRow::ProcessedCapacity
+                            | OutcomeRow::AggregateCapacity
+                            | OutcomeRow::FinalCapacity
+                    )
+                );
+                if matches!(
+                    row,
+                    OutcomeRow::ProcessedCapacity
+                        | OutcomeRow::AggregateCapacity
+                        | OutcomeRow::FinalCapacity
+                ) {
+                    assert_eq!(
+                        auctioneer_provider::test_support::fake_general::settings_constructions(),
+                        before_factories
+                    );
+                }
+                if let Some(selected) = completed.outcome().selected_bid(0) {
+                    assert_eq!(
+                        selected.requested_bidder.as_str(),
+                        if row == OutcomeRow::FinalCapacity {
+                            "fake_aaa"
+                        } else {
+                            "fake_alias"
+                        }
+                    );
+                    assert_eq!(selected.bid.bid.id, "fake_bid");
+                    assert_eq!(selected.bid.bid.impid, "fake_imp");
+                    assert_eq!(to_value(selected.bid.bid.price).unwrap(), json!(1.5_f64));
+                }
+                for name in ["fake_aaa", "fake_alias"] {
+                    let Some(bundle) = completed.outcome().bidders().get(name) else {
+                        assert!(
+                            rejection,
+                            "{row:?}: a participating receiver must retain its outcome"
+                        );
+                        continue;
+                    };
+                    assert_eq!(
+                        bundle.dispatched,
+                        row.two_calls() || (sent && name == "fake_alias"),
+                        "{row:?} {name}"
+                    );
+                    let dropped = no_live || (sent && name == "fake_aaa");
+                    let expected: &[(u32, &str)] = match (row, name) {
+                        (OutcomeRow::ReceiverCapacity, "fake_aaa") => {
+                            &[(10999, "General receiver stage unavailable")]
+                        }
+                        (OutcomeRow::RawCapacity, "fake_aaa")
+                        | (OutcomeRow::RawCapacityNoSibling, "fake_alias") => {
+                            &[(10999, "general receiver processing unavailable")]
+                        }
+                        (OutcomeRow::AggregateCapacity | OutcomeRow::FinalCapacity, _) => &[],
+                        _ if dropped => &[(10999, "general policy rejected receiver")],
+                        _ => &[],
+                    };
+                    let warnings = bundle
+                        .warnings
+                        .iter()
+                        .map(|warning| (warning.code, warning.message.as_str()))
+                        .collect::<Vec<_>>();
+                    assert_eq!(warnings, expected, "{row:?} {name}");
+                    assert!(bundle.errors.is_empty(), "{row:?} {name}");
+                    assert_eq!(
+                        bundle.bids.len(),
+                        usize::from(
+                            row == OutcomeRow::FinalCapacity || (bids && name == "fake_alias")
+                        ),
+                        "{row:?} {name}"
+                    );
+                }
+                let prebid_failure = match row {
+                    OutcomeRow::AggregateCapacity => {
+                        Some("general aggregate processing unavailable")
+                    }
+                    OutcomeRow::FinalCapacity => Some("general final observation unavailable"),
+                    _ => None,
+                };
+                if let Some(message) = prebid_failure {
+                    let warnings = completed
+                        .outcome()
+                        .response_material()
+                        .prebid_warnings
+                        .iter()
+                        .map(|warning| (warning.code, warning.message.as_str()))
+                        .collect::<Vec<_>>();
+                    assert_eq!(warnings, [(10999, message)], "{row:?}");
+                } else {
+                    assert!(
+                        completed
+                            .outcome()
+                            .response_material()
+                            .prebid_warnings
+                            .is_empty()
+                    );
+                }
+                assert!(
+                    completed
+                        .outcome()
+                        .response_material()
+                        .seatnonbid
+                        .is_empty()
+                );
+                let mut response = completed.into_wire_response().unwrap();
+                let wire = to_value(response.response()).unwrap();
+                assert_eq!(wire["id"], "fake_module_auction");
+                assert_eq!(
+                    wire.get("nbr"),
+                    if rejection {
+                        Some(&json!(0))
+                    } else if no_live {
+                        // Spec's #286 invalid-request correction, not legacy 7.
+                        Some(&json!(2))
+                    } else {
+                        None
+                    }
+                );
+                if rejection {
+                    assert_eq!(wire["seatbid"], json!([]));
+                } else if !bids {
+                    assert!(wire.get("seatbid").is_none());
+                }
+                assert_eq!(
+                    wire.get("cur").and_then(serde_json::Value::as_str),
+                    bids.then_some("USD")
+                );
+                let mut expected_ext =
+                    json!({"tmaxrequest": 100, "prebid": {"auctiontimestamp": 0}});
+                if row.two_calls() {
+                    expected_ext["responsetimemillis"] = json!({"fake_aaa": 0, "fake_alias": 0});
+                } else if sent {
+                    expected_ext["responsetimemillis"] = json!({"fake_alias": 0});
+                }
+                if let Some(message) = prebid_failure {
+                    expected_ext["warnings"] =
+                        json!({"prebid": [{"code": 10999, "message": message}]});
+                } else if row == OutcomeRow::RawCapacity {
+                    expected_ext["warnings"] = json!({"fake_aaa": [{"code": 10999,
+                        "message": "general receiver processing unavailable"}]});
+                } else if row == OutcomeRow::ReceiverCapacity {
+                    expected_ext["warnings"] = json!({"fake_aaa": [{"code": 10999,
+                        "message": "General receiver stage unavailable"}]});
+                } else if no_live {
+                    expected_ext["warnings"] = json!({
+                        "fake_aaa": [{"code": 10999, "message": "general policy rejected receiver"}],
+                        "fake_alias": [{"code": 10999, "message": "general policy rejected receiver"}]
+                    });
+                } else if sent {
+                    expected_ext["warnings"] = json!({"fake_aaa": [
+                        {"code": 10999, "message": "general policy rejected receiver"}
+                    ]});
+                    if row == OutcomeRow::RawCapacityNoSibling {
+                        expected_ext["warnings"]["fake_alias"] = json!([{"code": 10999,
+                            "message": "general receiver processing unavailable"}]);
+                    }
+                }
+                assert_eq!(wire["ext"], expected_ext, "{row:?}");
+                let http = auctioneer_core::test_support::auction_response::render(
+                    &mut response,
+                    host.clock.as_ref(),
+                )
+                .unwrap();
+                assert_eq!(http.status().as_u16(), 200, "{row:?}");
+                assert_eq!(http.headers()["content-type"], "application/json");
+                assert!(http.extensions().get::<ResponseEgressDeadline>().is_some());
+                let body = http.into_body().into_bytes().unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                    wire,
+                    "{row:?}"
+                );
+                assert_eq!(to_value(&request).unwrap(), original_request);
+                assert_eq!(to_value(&config).unwrap(), original_config);
+                assert_eq!(ledger.in_use(), total);
+                assert_eq!(gate.in_use(), 1);
+                response.finish(CompletionStatus::Success);
+                response.finish(CompletionStatus::Success);
+                assert_eq!(host.script.counts().analytics, 0);
+                drop(response);
+                assert_eq!(ledger.in_use(), 0);
+                assert_eq!(gate.in_use(), 0);
+                assert_eq!(host.aux_work.in_use(), 0);
+                assert_eq!(host.aux_gate.in_use(), 0);
+            }
+        }
+
+        fn observe<T>(work: impl FnOnce() -> T) -> (T, Duration, u64, u64) {
+            let baseline = alloc_track::reset_peak();
+            let started = std::time::Instant::now();
+            let value = std::hint::black_box(work());
+            let elapsed = started.elapsed();
+            let peak = alloc_track::peak_since(baseline);
+            let retained =
+                u64::try_from(alloc_track::live().saturating_sub(baseline).max(0)).unwrap();
+            (value, elapsed, peak, retained)
+        }
+
+        fn check_measurement_subset(
+            profile: &AuctionResourceProfile,
+            policy: &super::ModulePolicy,
+        ) {
+            use auctioneer_core::config::module_settings::RuntimeModuleSettings;
+            use auctioneer_exchange::context::ModuleExecutionInput;
+            use auctioneer_provider::module_resources::{ModuleDemand, ModuleExecutionSelection};
+            let qualified = profile.module_resources().unwrap();
+            assert_eq!(qualified.catalog_costs(), profile.inputs().catalog_costs);
+            assert!(
+                policy
+                    .general
+                    .entries()
+                    .iter()
+                    .all(|(_, names)| names.is_empty())
+            );
+            let demand = ModuleDemand::measure(policy).unwrap();
+            qualified.admit_demand(&demand).unwrap();
+            assert_eq!(demand.measured().active_owners, 1);
+            let retained = RuntimeModuleSettings::project(policy);
+            let enrichment = auctioneer_provider::enrichment::registrations()
+                .iter()
+                .filter(|owner| policy.enrichment.iter().any(|key| key == owner.key))
+                .collect::<Vec<_>>();
+            let analytics = auctioneer_provider::analytics::registrations()
+                .iter()
+                .filter(|owner| policy.analytics.iter().any(|key| key == owner.key))
+                .collect::<Vec<_>>();
+            assert_eq!(enrichment.len().checked_add(analytics.len()).unwrap(), 1);
+            let selected =
+                ModuleExecutionSelection::new(retained.as_view(), None, &enrichment, &analytics);
+            qualified.admit_execution(&selected).unwrap();
+            let context = ModuleExecutionInput::try_new(
+                qualified,
+                selected,
+                policy.request_timing,
+                policy.analytics_timing,
+            )
+            .unwrap();
+            assert!(std::ptr::eq(context.resources(), qualified));
+            assert_eq!(
+                context.resources().catalog_costs(),
+                profile.inputs().catalog_costs
+            );
+        }
+
+        fn hot_path_measurements(binding: &NativeBinding<'_>) {
+            use crate::module_hot_path_measurement::{
+                Case as MeasurementCase, Dispatch, Phase, SAMPLES, Series, WARMUPS,
+            };
+            use auctioneer_core::auction::SchemaAllowance;
+            use auctioneer_runtime::CatalogResourceCosts;
+            for case in [
+                MeasurementCase::Absent,
+                MeasurementCase::Disabled,
+                MeasurementCase::EnrichmentAuthorized,
+                MeasurementCase::EnrichmentDenied,
+                MeasurementCase::AnalyticsReady,
+                MeasurementCase::AnalyticsPending,
+            ] {
+                let mut response_series = Series::new();
+                let mut handoff_series = Series::new();
+                let mut delivery_series = Series::new();
+                let analytics = matches!(
+                    case,
+                    MeasurementCase::AnalyticsReady | MeasurementCase::AnalyticsPending
+                );
+                for iteration in 0..WARMUPS + SAMPLES {
+                    let corpus = GeneralCorpus::with_recipients(Case::Processed {
+                        writer_first: false,
+                        raw: Action::Continue,
+                        aggregate: Action::Continue,
+                        final_selected: 1,
+                    })
+                    .unwrap();
+                    corpus.admit().unwrap();
+                    let ordinary =
+                        matches!(case, MeasurementCase::Absent | MeasurementCase::Disabled);
+                    let profile = if ordinary {
+                        AuctionResourceProfile::new(
+                            crate::config_funding_support::resource_inputs(
+                                CatalogResourceCosts::UNCHANGED,
+                            ),
+                            SchemaAllowance::Disabled,
+                        )
+                        .unwrap()
+                    } else {
+                        install(&corpus, NativeEvidence::Reviewed(binding)).unwrap()
+                    };
+                    assert_eq!(profile.module_resources().is_none(), ordinary);
+                    let mut host =
+                        Fixture::new_with_executor_mode(profile, Case::Receiver, analytics);
+                    let (mut request, mut policy) = corpus.into_parts();
+                    request.tmax = Some(100);
+                    policy.general = Default::default();
+                    policy.general_settings = None;
+                    if !matches!(
+                        case,
+                        MeasurementCase::EnrichmentAuthorized | MeasurementCase::EnrichmentDenied
+                    ) {
+                        policy.enrichment.clear();
+                    }
+                    if !analytics {
+                        policy.analytics.clear();
+                    }
+                    if case == MeasurementCase::EnrichmentDenied {
+                        host.boundary_read = BoundaryRead::DeniedEnrichment;
+                    }
+                    if analytics {
+                        host.script
+                            .hold_analytics(case == MeasurementCase::AnalyticsPending);
+                    }
+                    host.script.boundary_case(
+                        None,
+                        Some(if case == MeasurementCase::EnrichmentAuthorized {
+                            b"\"tmax\":71".as_slice()
+                        } else {
+                            b"\"tmax\":100".as_slice()
+                        }),
+                    );
+                    let mut config = direct_config(policy);
+                    if case == MeasurementCase::Absent {
+                        config.modules = None;
+                    }
+                    if case == MeasurementCase::Disabled {
+                        config.modules = Some(Box::default());
+                    }
+                    if !ordinary {
+                        // Coverage is a subset check, not replacement of the
+                        // exact catalog/envelope record or its complete funding.
+                        check_measurement_subset(&host.profile, config.modules.as_deref().unwrap());
+                    }
+                    let total = host.profile.derived().auction_charges.total().unwrap();
+                    let ledger = Arc::new(AuctionBudget::new(total));
+                    let gate =
+                        AdmissionGate::new(host.profile.inputs().limits.max_concurrent_auctions);
+                    let funding =
+                        AuctionFunding::prepay(&host.profile, &ledger, gate.try_acquire().unwrap())
+                            .unwrap();
+                    let mut services = host.services();
+                    if !analytics {
+                        services.analytics_host = None;
+                    }
+                    let ((mut response, encoded), elapsed, peak, retained) = observe(|| {
+                        let prepared = prepare_auction(
+                            std::hint::black_box(&config),
+                            AuctionInput::Typed {
+                                request: std::hint::black_box(&request),
+                                headers: RequestHeaders::default(),
+                            },
+                            services,
+                            funding,
+                        )
+                        .unwrap();
+                        let completed = block_on(prepared.run()).unwrap();
+                        let response = completed.into_wire_response().unwrap();
+                        let encoded = serde_json::to_vec(response.response()).unwrap();
+                        (response, encoded)
+                    });
+                    let counts = host.script.counts();
+                    assert_eq!(
+                        counts,
+                        native_script::Counts {
+                            enrichment: u32::from(case == MeasurementCase::EnrichmentAuthorized),
+                            analytics: 0,
+                            bidder_calls: 2,
+                        }
+                    );
+                    assert_eq!(host.executor.state(), (false, false));
+                    assert!(!response.response().seatbid.is_empty());
+                    assert!(peak <= total);
+                    assert_eq!(ledger.in_use(), total);
+                    if let Some(index) = iteration.checked_sub(WARMUPS) {
+                        response_series.record(
+                            index,
+                            elapsed,
+                            peak,
+                            retained,
+                            Dispatch {
+                                bidder_calls: u64::from(counts.bidder_calls),
+                                enrichment_calls: u64::from(counts.enrichment),
+                                ..Dispatch::default()
+                            },
+                        );
+                    }
+                    let ((), elapsed, peak, retained) =
+                        observe(|| response.finish(CompletionStatus::Success));
+                    assert_eq!(host.script.counts(), counts);
+                    assert_eq!(host.executor.state(), (analytics, false));
+                    response.finish(CompletionStatus::Success);
+                    assert_eq!(serde_json::to_vec(response.response()).unwrap(), encoded);
+                    if analytics {
+                        assert_eq!(host.aux_work.in_use(), host.peak());
+                        assert_eq!(host.aux_gate.in_use(), 1);
+                        if let Some(index) = iteration.checked_sub(WARMUPS) {
+                            handoff_series.record(
+                                index,
+                                elapsed,
+                                peak,
+                                retained,
+                                Dispatch {
+                                    handoffs: u64::from(host.executor.state().0),
+                                    ..Dispatch::default()
+                                },
+                            );
+                        }
+                    }
+                    drop(response);
+                    drop(encoded);
+                    assert_eq!(ledger.in_use(), 0);
+                    assert_eq!(gate.in_use(), 0);
+                    if analytics {
+                        // No auction/result owner remains when the owned start is
+                        // invoked on this lane. Pending delivery cannot delay it.
+                        let ((), elapsed, peak, retained) = observe(|| {
+                            host.executor.run_deferred(
+                                &host.script,
+                                case == MeasurementCase::AnalyticsPending,
+                            )
+                        });
+                        assert_eq!(host.executor.state(), (true, true));
+                        assert_eq!(host.script.counts().analytics, 1);
+                        assert!(peak <= host.peak());
+                        if let Some(index) = iteration.checked_sub(WARMUPS) {
+                            delivery_series.record(
+                                index,
+                                elapsed,
+                                peak,
+                                retained,
+                                Dispatch {
+                                    analytics_calls: u64::from(host.script.counts().analytics),
+                                    ..Dispatch::default()
+                                },
+                            );
+                        }
+                    }
+                    assert_eq!(host.aux_work.in_use(), 0);
+                    assert_eq!(host.aux_gate.in_use(), 0);
+                }
+                response_series.report(case, Phase::Response);
+                if analytics {
+                    handoff_series.report(case, Phase::Handoff);
+                    delivery_series.report(case, Phase::Delivery);
+                }
+            }
+        }
+
         pub(super) fn completion(binding: &NativeBinding<'_>) {
             for case in [
                 Case::Processed {
@@ -4923,6 +5832,8 @@ mod tests {
             construction_pair(binding);
             timing_and_role_boundaries();
             response_metadata_siblings(binding);
+            live_outcomes(binding);
+            hot_path_measurements(binding);
         }
 
         pub(super) fn refusals(binding: &NativeBinding<'_>) {
@@ -5517,6 +6428,7 @@ mod tests {
                 };
                 assert!(u64::try_from(reply.body_len()).unwrap() <= call.max_decoded_bytes);
                 vec![BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Ok(reply),
                     elapsed: Duration::ZERO,
                 }]
@@ -5538,6 +6450,7 @@ mod tests {
                 assert_eq!(replies.counts[2], 0);
                 replies.counts[2] = 1;
                 vec![BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Ok(replies.bidder.take().unwrap()),
                     elapsed: Duration::ZERO,
                 }]

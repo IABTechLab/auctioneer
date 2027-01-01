@@ -1554,6 +1554,7 @@ mod tests {
         let before = serde_json::to_value(&req).unwrap();
         let scoped = scope(&req);
         let mut tids = Vec::with_capacity(2);
+        let tid_storage = tids.as_ptr();
         let data = admitted(build_data(
             ViewInput {
                 request: &req,
@@ -1589,6 +1590,21 @@ mod tests {
             ));
         }
         assert_eq!(present(&data), [true; 10]);
+        assert_eq!(data.impression_tids.len(), scoped.len());
+        assert!(ptr::eq(data.impression_tids.as_ptr(), tid_storage));
+        for (fact, source) in data.impression_tids.iter().zip(&scoped) {
+            assert_eq!(fact.original_index, source.original_index);
+            let canonical = source
+                .impression
+                .ext
+                .as_ref()
+                .unwrap()
+                .tid
+                .as_deref()
+                .unwrap();
+            assert_eq!(fact.value, canonical);
+            assert!(ptr::eq(fact.value, canonical));
+        }
         assert_eq!(serde_json::to_value(&req).unwrap(), before);
     }
 

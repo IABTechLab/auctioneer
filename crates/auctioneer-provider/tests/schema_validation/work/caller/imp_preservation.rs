@@ -1291,6 +1291,7 @@ use auctioneer_provider::general::{
     GeneralMembership, GeneralModule, GeneralSelection, ProcessedActions, ProcessedFacts,
     ReceiverDecision,
 };
+use auctioneer_runtime::json_preflight::{MAX_CONSTRUCTION_DEPTH, preflight};
 use auctioneer_runtime::serialized_json_bytes;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -1300,11 +1301,13 @@ pub(super) struct ImpressionSlot {
     pub request_index: usize,
 }
 
-struct RequestTransaction<'scope, 'mask> {
+struct RequestTransaction<'scope, 'mask, 'scratch> {
     prospective: BidRequest,
     scope: &'scope [ImpressionSlot],
-    membership: Option<GeneralMembership<'mask>>,
+    membership: Option<GeneralMembership<'mask, 'scratch>>,
     limits: RequestConstructionLimits,
+    used_nodes: u64,
+    used_bytes: u64,
     may_add_blocking: bool,
     refusal: Option<GeneralError>,
 }
@@ -1324,19 +1327,24 @@ impl<'mask, D> From<Result<Commit<'mask, D>, GeneralError>> for RequestOutcome<'
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "membership and its independently funded workspace are separate borrows"
+)]
 pub(super) fn processed_request<'mask>(
     module: &dyn GeneralModule,
     facts: &ProcessedFacts<'_>,
     prospective: BidRequest,
     scope: &[ImpressionSlot],
     membership: &'mask mut [bool],
+    scratch: &mut [bool],
     limits: RequestConstructionLimits,
     may_add_blocking: bool,
 ) -> Result<RequestOutcome<'mask, AuctionDecision>, GeneralError> {
     let mut transaction = RequestTransaction::begin(
         prospective,
         scope,
-        Some(membership),
+        Some((membership, scratch)),
         limits,
         may_add_blocking,
     )?;
@@ -1366,13 +1374,15 @@ fn transaction_begin_recipe() -> syn::ImplItemFn {
     fn begin(
         prospective: BidRequest,
         scope: &'scope [ImpressionSlot],
-        membership: Option<&'mask mut [bool]>,
+        membership: Option<(&'mask mut [bool], &'scratch mut [bool])>,
         limits: RequestConstructionLimits,
         may_add_blocking: bool,
     ) -> Result<Self, GeneralError> {
-        limits
-            .ensure(&prospective)
+        let (used_nodes, used_bytes) = measure_usage(&prospective, limits.max_nodes)
             .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        if used_bytes > limits.max_serialized_bytes {
+            return Err(GeneralError::CapacityUnavailable);
+        }
         if scope.iter().enumerate().any(|(index, slot)| {
             slot.request_index >= prospective.imp.len()
                 || scope.iter().take(index).any(|earlier| {
@@ -1385,8 +1395,13 @@ fn transaction_begin_recipe() -> syn::ImplItemFn {
         Ok(Self {
             prospective,
             scope,
-            membership: membership.map(GeneralMembership::new),
+            membership: membership
+                .map(|(entries, scratch)| GeneralMembership::new(entries, scratch))
+                .transpose()
+                .map_err(|_error| GeneralError::CapacityUnavailable)?,
             limits,
+            used_nodes,
+            used_bytes,
             may_add_blocking,
             refusal: None,
         })
@@ -1402,11 +1417,18 @@ fn transaction_stage_recipe() -> syn::ImplItemFn {
             return Err(error);
         }
         let result = if self.may_add_blocking {
-            self.apply(change).and_then(|()| {
-                self.limits
-                    .ensure(&self.prospective)
-                    .map_err(|_error| GeneralError::InvalidAction)
-            })
+            changed_usage(&self.prospective, self.scope, change, self.limits.max_nodes).and_then(
+                |old| {
+                    self.apply(change)?;
+                    let new = changed_usage(
+                        &self.prospective,
+                        self.scope,
+                        change,
+                        self.limits.max_nodes,
+                    )?;
+                    self.account(old, new)
+                },
+            )
         } else {
             Err(GeneralError::InvalidAction)
         };
@@ -1414,6 +1436,30 @@ fn transaction_stage_recipe() -> syn::ImplItemFn {
             self.refusal = Some(error);
         }
         result
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn transaction_account_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn account(&mut self, old: (u64, u64), new: (u64, u64)) -> Result<(), GeneralError> {
+        let nodes = self
+            .used_nodes
+            .checked_sub(old.0)
+            .and_then(|nodes| nodes.checked_add(new.0))
+            .ok_or(GeneralError::InvalidAction)?;
+        let bytes = self
+            .used_bytes
+            .checked_sub(old.1)
+            .and_then(|bytes| bytes.checked_add(new.1))
+            .ok_or(GeneralError::InvalidAction)?;
+        if nodes > self.limits.max_nodes || bytes > self.limits.max_serialized_bytes {
+            return Err(GeneralError::InvalidAction);
+        }
+        self.used_nodes = nodes;
+        self.used_bytes = bytes;
+        Ok(())
     }
     }
 }
@@ -1592,6 +1638,111 @@ fn transaction_finish_recipe() -> syn::ImplItemFn {
 }
 
 #[rustfmt::skip]
+fn blocking_usage_recipe() -> syn::File {
+    syn::parse_quote! {
+fn measure_usage<T: Serialize>(value: &T, max_nodes: u64) -> Result<(u64, u64), GeneralError> {
+    let stats = preflight(value, max_nodes, MAX_CONSTRUCTION_DEPTH)
+        .map_err(|_error| GeneralError::InvalidAction)?;
+    let bytes = serialized_json_bytes(value).map_err(|_error| GeneralError::InvalidAction)?;
+    Ok((stats.nodes, bytes))
+}
+
+fn root_usage(
+    fields: &Map<String, Value>,
+    keys: &[&str],
+    max_nodes: u64,
+) -> Result<(u64, u64), GeneralError> {
+    let mut nodes = 0_u64;
+    let mut bytes = 0_u64;
+    for key in keys {
+        if let Some(value) = fields.get(*key) {
+            let (value_nodes, value_bytes) = measure_usage(value, max_nodes)?;
+            nodes = nodes
+                .checked_add(1)
+                .and_then(|nodes| nodes.checked_add(value_nodes))
+                .ok_or(GeneralError::InvalidAction)?;
+            let key_bytes =
+                serialized_json_bytes(key).map_err(|_error| GeneralError::InvalidAction)?;
+            bytes = bytes
+                .checked_add(key_bytes)
+                .and_then(|bytes| bytes.checked_add(2))
+                .and_then(|bytes| bytes.checked_add(value_bytes))
+                .ok_or(GeneralError::InvalidAction)?;
+        }
+    }
+    Ok((nodes, bytes))
+}
+
+fn media_usage(
+    request: &BidRequest,
+    scope: &[ImpressionSlot],
+    original_index: usize,
+    media: AttributeMedia,
+    max_nodes: u64,
+) -> Result<(u64, u64), GeneralError> {
+    let index = scope
+        .iter()
+        .find(|slot| slot.original_index == original_index)
+        .ok_or(GeneralError::InvalidAction)?
+        .request_index;
+    let impression = request.imp.get(index).ok_or(GeneralError::InvalidAction)?;
+    match media {
+        AttributeMedia::Banner => measure_usage(
+            impression
+                .banner
+                .as_ref()
+                .ok_or(GeneralError::InvalidAction)?,
+            max_nodes,
+        ),
+        AttributeMedia::Video => measure_usage(
+            impression
+                .video
+                .as_ref()
+                .ok_or(GeneralError::InvalidAction)?,
+            max_nodes,
+        ),
+        AttributeMedia::Audio => measure_usage(
+            impression
+                .audio
+                .as_ref()
+                .ok_or(GeneralError::InvalidAction)?,
+            max_nodes,
+        ),
+    }
+}
+
+fn changed_usage(
+    request: &BidRequest,
+    scope: &[ImpressionSlot],
+    change: BlockingAddition<'_>,
+    max_nodes: u64,
+) -> Result<(u64, u64), GeneralError> {
+    match change {
+        BlockingAddition::AdvertiserDomains(_) => root_usage(&request.other, &["badv"], max_nodes),
+        BlockingAddition::AppBundles(_) => root_usage(&request.other, &["bapp"], max_nodes),
+        BlockingAddition::Categories { .. } => {
+            root_usage(&request.other, &["bcat", "cattax"], max_nodes)
+        }
+        BlockingAddition::BannerTypes {
+            impression_index, ..
+        } => media_usage(
+            request,
+            scope,
+            impression_index,
+            AttributeMedia::Banner,
+            max_nodes,
+        ),
+        BlockingAddition::MediaAttributes {
+            impression_index,
+            media,
+            ..
+        } => media_usage(request, scope, impression_index, media, max_nodes),
+    }
+}
+    }
+}
+
+#[rustfmt::skip]
 fn blocking_string_union_recipe() -> syn::File {
     syn::parse_quote! {
 pub(super) fn string_array<'a>(
@@ -1618,24 +1769,44 @@ fn union_strings(
     key: &str,
     values: &[&str],
 ) -> Result<(), GeneralError> {
-    string_array(fields, key)?;
+    let existing = string_array(fields, key)?;
     if values.iter().any(|value| value.is_empty()) {
         return Err(GeneralError::InvalidAction);
     }
     if values.is_empty() {
         return Ok(());
     }
+    let mut pending = Vec::new();
+    pending
+        .try_reserve_exact(values.len())
+        .map_err(|_error| GeneralError::CapacityUnavailable)?;
+    pending.extend((0..values.len()).map(|index| (index, true)));
+    pending.sort_unstable_by_key(|(index, _)| (values.get(*index), *index));
+    pending.dedup_by_key(|(index, _)| values.get(*index));
+    if let Some(existing) = existing {
+        for value in existing {
+            let value = value.as_str().ok_or(GeneralError::InvalidAction)?;
+            if let Ok(index) =
+                pending.binary_search_by(|(index, _)| values.get(*index).copied().cmp(&Some(value)))
+            {
+                let entry = pending.get_mut(index).ok_or(GeneralError::InvalidAction)?;
+                entry.1 = false;
+            }
+        }
+    }
+    pending.sort_unstable_by_key(|(index, _)| *index);
     let output = fields
         .entry(key)
         .or_insert_with(|| Value::Array(Vec::new()))
         .as_array_mut()
         .ok_or(GeneralError::InvalidAction)?;
-    for value in values {
-        if !output
-            .iter()
-            .any(|existing| existing.as_str() == Some(*value))
-        {
-            output.push(Value::String((*value).to_owned()));
+    for (index, add) in pending {
+        if add {
+            let value = values
+                .get(index)
+                .copied()
+                .ok_or(GeneralError::InvalidAction)?;
+            output.push(Value::String(value.to_owned()));
         }
     }
     Ok(())
@@ -1759,7 +1930,7 @@ fn union_categories(
 fn blocking_actions_recipe() -> syn::File {
     syn::parse_quote! {
 
-impl ProcessedActions for RequestTransaction<'_, '_> {
+impl ProcessedActions for RequestTransaction<'_, '_, '_> {
     fn add_blocking(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
         self.stage(change)
     }
@@ -1773,7 +1944,7 @@ impl ProcessedActions for RequestTransaction<'_, '_> {
     }
 }
 
-impl BidderActions for RequestTransaction<'_, '_> {
+impl BidderActions for RequestTransaction<'_, '_, '_> {
     fn add_blocking(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
         self.stage(change)
     }
@@ -2004,6 +2175,13 @@ fn execution_processed_recipe() -> syn::ImplItemFn {
     ) -> Result<ProcessedOutcome, GeneralExecutionError> {
         self.pending_processed = None;
         self.request_fence()?;
+        #[cfg(any(test, feature = "test-support"))]
+        if crate::test_support::general_faults::should_refuse(
+            GeneralStage::ProcessedAuctionRequest,
+            None,
+        ) {
+            return Err(GeneralExecutionError::CapacityUnavailable);
+        }
         self.check_request(request)?;
         validate_entries(request, entries)?;
         let mut outcome = ProcessedOutcome {
@@ -2085,6 +2263,13 @@ fn execution_receiver_recipe() -> syn::ImplItemFn {
     ) -> Result<ReceiverOutcome, GeneralExecutionError> {
         self.pending_receiver = None;
         self.request_fence()?;
+        #[cfg(any(test, feature = "test-support"))]
+        if crate::test_support::general_faults::should_refuse(
+            GeneralStage::BidderRequest,
+            Some(receiver.original_index),
+        ) {
+            return Err(GeneralExecutionError::CapacityUnavailable);
+        }
         self.check_context()?;
         self.receiver_limits
             .ensure(request)
@@ -2226,7 +2411,12 @@ fn execution_accept_processed_recipe() -> syn::ImplItemFn {
         outcome: &mut ProcessedOutcome,
     ) -> Result<(), GeneralExecutionError> {
         let accepted = committed_mask(commit.membership, outcome.keep.len())?;
-        let retained = retained_processed(owner, &commit.request, entries)?;
+        let retained =
+            if commit.decision == AuctionDecision::Continue && self.retains_blocking(owner) {
+                retained_processed(owner, &commit.request, entries, &accepted)?
+            } else {
+                Vec::new()
+            };
         let mut warnings = Vec::new();
         record_drops(entries, &outcome.keep, &accepted, owner, &mut warnings)?;
         self.prepare_retention(&retained)?;
@@ -2238,6 +2428,20 @@ fn execution_accept_processed_recipe() -> syn::ImplItemFn {
         reserve_slots(&mut outcome.warnings, warning_count)?;
         self.request_fence()?;
         // No fallible step remains after making the staged transaction visible.
+        if commit.decision == AuctionDecision::RejectAuction {
+            self.blocking.clear();
+        } else {
+            self.blocking.retain(|state| {
+                let start = entries
+                    .partition_point(|entry| entry.receiver.original_index < state.receiver_index);
+                entries
+                    .iter()
+                    .zip(&accepted)
+                    .skip(start)
+                    .take_while(|(entry, _)| entry.receiver.original_index == state.receiver_index)
+                    .any(|(_, keep)| *keep)
+            });
+        }
         self.commit_retention(retained);
         *request = commit.request;
         outcome.keep = accepted;
@@ -2262,14 +2466,21 @@ fn execution_accept_receiver_recipe() -> syn::ImplItemFn {
         request: &mut BidRequest,
         outcome: &mut ReceiverOutcome,
     ) -> Result<(), GeneralExecutionError> {
-        let mut retained = slots(1)?;
-        retained.push(RetainedBlocking::capture(
-            owner,
-            receiver_index,
-            &commit.request,
-            originals,
-            originals,
-        )?);
+        let retained =
+            if commit.decision == ReceiverDecision::Continue && self.retains_blocking(owner) {
+                let mut retained = slots(1)?;
+                retained.push(RetainedBlocking::capture(
+                    owner,
+                    receiver_index,
+                    OwnedRoot::capture(&commit.request)?,
+                    &commit.request,
+                    originals,
+                    originals,
+                )?);
+                retained
+            } else {
+                Vec::new()
+            };
         let mut warnings = Vec::new();
         if commit.decision == ReceiverDecision::RejectReceiver {
             add_warning(
@@ -2288,11 +2499,34 @@ fn execution_accept_receiver_recipe() -> syn::ImplItemFn {
             .ok_or(GeneralError::CapacityUnavailable)?;
         reserve_slots(&mut outcome.warnings, warning_count)?;
         self.request_fence()?;
+        if commit.decision == ReceiverDecision::RejectReceiver {
+            self.blocking
+                .retain(|state| state.receiver_index != receiver_index);
+        }
         self.commit_retention(retained);
         *request = commit.request;
         outcome.decision = commit.decision;
         outcome.warnings.extend(warnings);
         Ok(())
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_retains_blocking_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn retains_blocking(&self, owner: &GeneralRegistration) -> bool {
+        [
+            GeneralStage::RawBidderResponse,
+            GeneralStage::AllProcessedBidResponses,
+        ]
+        .into_iter()
+        .any(|stage| {
+            self.plan
+                .for_stage(stage)
+                .iter()
+                .any(|entry| ptr::eq(*entry, owner))
+        })
     }
     }
 }
@@ -2405,6 +2639,7 @@ fn execution_invoke_processed_recipe() -> syn::ImplItemFn {
             )?)
         };
         let prospective = request.clone();
+        let mut membership_scratch = identity(membership.len())?;
         self.request_fence()
             .map_err(|_error| GeneralError::CapacityUnavailable)?;
         let module = self.instances.ensure(self.plan, owner, self.settings)?;
@@ -2426,6 +2661,7 @@ fn execution_invoke_processed_recipe() -> syn::ImplItemFn {
             prospective,
             &backing.slots,
             membership,
+            &mut membership_scratch,
             self.limits,
             may_write(owner, capability),
         )
@@ -2530,6 +2766,21 @@ fn execution_backing_recipe() -> syn::ImplItemFn {
         originals: &[usize],
         included: &[usize],
     ) -> Result<Self, GeneralError> {
+        let mut backing = Self::impressions(request, originals, included)?;
+        backing.root = request_root_backing(request)?;
+        Ok(backing)
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_impression_backing_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn impressions(
+        request: &'request BidRequest,
+        originals: &[usize],
+        included: &[usize],
+    ) -> Result<Self, GeneralError> {
         validate_impressions(request, originals)?;
         if included.iter().any(|index| !originals.contains(index)) {
             return Err(GeneralError::InvalidAction);
@@ -2571,9 +2822,9 @@ fn execution_backing_recipe() -> syn::ImplItemFn {
         }
         Ok(Self {
             root: RootBacking {
-                advertiser_domains: slots(array_len(&request.other, "badv"))?,
-                app_bundles: slots(array_len(&request.other, "bapp"))?,
-                categories: slots(array_len(&request.other, "bcat"))?,
+                advertiser_domains: Vec::new(),
+                app_bundles: Vec::new(),
+                categories: Vec::new(),
             },
             tids: slots(scoped.len())?,
             scoped,
@@ -2581,6 +2832,19 @@ fn execution_backing_recipe() -> syn::ImplItemFn {
             slots: bindings,
         })
     }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_root_backing_recipe() -> syn::File {
+    syn::parse_quote! {
+fn request_root_backing(request: &BidRequest) -> Result<RootBacking<'_>, GeneralError> {
+    Ok(RootBacking {
+        advertiser_domains: slots(array_len(&request.other, "badv"))?,
+        app_bundles: slots(array_len(&request.other, "bapp"))?,
+        categories: slots(array_len(&request.other, "bcat"))?,
+    })
+}
     }
 }
 
@@ -2878,7 +3142,7 @@ fn blocking_layout_recipe() -> syn::ItemFn {
 pub(super) const fn layouts() -> [super::LayoutRow; 6] {
     [
         super::layout::<ImpressionSlot>("ImpressionSlot"),
-        super::layout::<RequestTransaction<'static, 'static>>("RequestTransaction"),
+        super::layout::<RequestTransaction<'static, 'static, 'static>>("RequestTransaction"),
         super::layout::<Commit<'static, AuctionDecision>>("ProcessedCommit"),
         super::layout::<Commit<'static, ReceiverDecision>>("ReceiverCommit"),
         super::layout::<RequestOutcome<'static, AuctionDecision>>("ProcessedRequestOutcome"),
@@ -3082,7 +3346,7 @@ pub(crate) async fn execute(
         )
         .await;
         if let Err(stop) = result
-            && !record_stop(&mut outcome, owner.key, stop)?
+            && !record_stop(&mut outcome, owner.key, stop)
         {
             break;
         }
@@ -3279,6 +3543,10 @@ fn execution_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
             "GeneralExecution::accept_receiver",
             execution_accept_receiver_recipe(),
         ),
+        (
+            "GeneralExecution::retains_blocking",
+            execution_retains_blocking_recipe(),
+        ),
         ("GeneralExecution::grant", execution_grant_recipe()),
         (
             "GeneralExecution::require_initialized",
@@ -3319,16 +3587,24 @@ fn execution_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
         };
         module_method_recipe(file, unit, name, &expected)?;
     }
-    let backing = execution_backing_recipe();
-    module_method_recipe(
-        file,
-        unit,
-        "RequestBacking::new",
-        &syn::parse_quote! {
-            impl<'request> RequestBacking<'request> { #backing }
-        },
-    )?;
+    for (name, method) in [
+        ("RequestBacking::new", execution_backing_recipe()),
+        (
+            "RequestBacking::impressions",
+            execution_impression_backing_recipe(),
+        ),
+    ] {
+        module_method_recipe(
+            file,
+            unit,
+            name,
+            &syn::parse_quote! {
+                impl<'request> RequestBacking<'request> { #method }
+            },
+        )?;
+    }
     for expected in [
+        execution_root_backing_recipe(),
         execution_window_recipe(),
         execution_slots_recipe(),
         execution_reserve_recipe(),
@@ -3349,6 +3625,7 @@ fn execution_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
 fn blocking_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
     let begin = transaction_begin_recipe();
     let stage = transaction_stage_recipe();
+    let account = transaction_account_recipe();
     let apply = transaction_apply_recipe();
     let input = transaction_input_recipe();
     let strings = transaction_strings_recipe();
@@ -3356,13 +3633,14 @@ fn blocking_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
     let select = transaction_select_recipe();
     let finish = transaction_finish_recipe();
     let implementation = syn::parse_quote! {
-        impl<'scope, 'mask> RequestTransaction<'scope, 'mask> {
-            #begin #stage #apply #input #strings #media #select #finish
+        impl<'scope, 'mask, 'scratch> RequestTransaction<'scope, 'mask, 'scratch> {
+            #begin #stage #account #apply #input #strings #media #select #finish
         }
     };
     let mut expected = transaction_declarations_recipe();
     expected.items.push(syn::Item::Impl(implementation));
     for fragment in [
+        blocking_usage_recipe(),
         blocking_string_union_recipe(),
         blocking_code_view_recipe(),
         blocking_code_union_recipe(),

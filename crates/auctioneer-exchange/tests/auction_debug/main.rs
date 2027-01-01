@@ -258,6 +258,12 @@ mod tests {
             Ok(outcomes
                 .into_iter()
                 .map(|(outcome, elapsed)| BidderCallResult {
+                    transport_reach: match &outcome {
+                        Outcome::Error(
+                            FanoutError::Preflight | FanoutError::OversizeRequest { .. },
+                        ) => auctioneer_exchange::fanout::TransportReach::NotReached,
+                        _ => auctioneer_exchange::fanout::TransportReach::Reached,
+                    },
                     result: match outcome {
                         Outcome::Body(body) => Ok(BidderHttpResponse::from_transport(
                             200,

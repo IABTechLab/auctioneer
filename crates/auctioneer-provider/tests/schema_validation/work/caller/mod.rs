@@ -2974,6 +2974,7 @@ fn module_execution_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
                 "super::instances::construct_instances",
             ),
             ("root_blocks", "super::root::root_blocks"),
+            ("RootBacking", "super::root::RootBacking"),
             ("impression_facts", "super::impression::impression_facts"),
             ("build_data", "super::view::build_data"),
             (
@@ -14070,6 +14071,24 @@ pub(super) mod tests {
         assert_eq!(module_imp_gate(&files), Ok(()));
         let controls = [
             (
+                2,
+                "GeneralExecution::invoke_processed",
+                syn::parse_quote!(identity(membership.len())?),
+                syn::parse_quote!(identity(entries.len())?),
+            ),
+            (
+                2,
+                "GeneralExecution::retains_blocking",
+                syn::parse_quote!(ptr::eq(*entry, owner)),
+                syn::parse_quote!(true),
+            ),
+            (
+                2,
+                "RequestBacking::impressions",
+                syn::parse_quote!(validate_impressions(request, originals)?),
+                syn::parse_quote!(()),
+            ),
+            (
                 1,
                 "general_driver",
                 syn::parse_quote!(limits.with_supplement(
@@ -14088,21 +14107,71 @@ pub(super) mod tests {
                 3,
                 "RequestTransaction::begin",
                 syn::parse_quote!(
-                    limits
-                        .ensure(&prospective)
+                    measure_usage(&prospective, limits.max_nodes)
                         .map_err(|_error| GeneralError::CapacityUnavailable)?
                 ),
-                syn::parse_quote!(()),
+                syn::parse_quote!((0_u64, 0_u64)),
             ),
             (
                 3,
                 "RequestTransaction::stage",
-                syn::parse_quote!(
-                    self.limits
-                        .ensure(&self.prospective)
-                        .map_err(|_error| GeneralError::InvalidAction)
-                ),
+                syn::parse_quote!(self.account(old, new)),
                 syn::parse_quote!(Ok(())),
+            ),
+            (
+                3,
+                "RequestTransaction::begin",
+                syn::parse_quote!(used_bytes > limits.max_serialized_bytes),
+                syn::parse_quote!(false),
+            ),
+            (
+                3,
+                "RequestTransaction::begin",
+                syn::parse_quote!(
+                    membership
+                        .map(|(entries, scratch)| GeneralMembership::new(entries, scratch))
+                        .transpose()
+                        .map_err(|_error| GeneralError::CapacityUnavailable)?
+                ),
+                syn::parse_quote!(None),
+            ),
+            (
+                3,
+                "RequestTransaction::account",
+                syn::parse_quote!(
+                    nodes > self.limits.max_nodes || bytes > self.limits.max_serialized_bytes
+                ),
+                syn::parse_quote!(false),
+            ),
+            (
+                3,
+                "RequestTransaction::account",
+                syn::parse_quote!(self.used_nodes.checked_sub(old.0)),
+                syn::parse_quote!(Some(self.used_nodes)),
+            ),
+            (
+                3,
+                "RequestTransaction::account",
+                syn::parse_quote!(self.used_bytes.checked_sub(old.1)),
+                syn::parse_quote!(Some(self.used_bytes)),
+            ),
+            (
+                3,
+                "root_usage",
+                syn::parse_quote!(nodes.checked_add(1)),
+                syn::parse_quote!(Some(nodes)),
+            ),
+            (
+                3,
+                "root_usage",
+                syn::parse_quote!(bytes.checked_add(2)),
+                syn::parse_quote!(Some(bytes)),
+            ),
+            (
+                3,
+                "changed_usage",
+                syn::parse_quote!(root_usage(&request.other, &["bcat", "cattax"], max_nodes)),
+                syn::parse_quote!(root_usage(&request.other, &["bcat"], max_nodes)),
             ),
             (
                 3,

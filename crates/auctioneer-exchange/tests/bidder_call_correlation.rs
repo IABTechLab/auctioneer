@@ -267,6 +267,7 @@ mod tests {
                     self.trace.lock().unwrap().completed_slots.push(slot);
                     complete.send(()).expect("completion observer remains open");
                     BidderCallResult {
+                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                         result,
                         elapsed: Duration::from_millis(1),
                     }

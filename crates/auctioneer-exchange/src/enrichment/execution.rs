@@ -190,34 +190,24 @@ fn slots<T>(count: usize) -> Result<Vec<T>, EnrichmentExecutionError> {
     Ok(storage)
 }
 
-fn record_stop(
-    outcome: &mut EnrichmentOutcome,
-    owner: &'static str,
-    stop: Stop,
-) -> Result<bool, EnrichmentExecutionError> {
+fn record_stop(outcome: &mut EnrichmentOutcome, owner: &'static str, stop: Stop) -> bool {
     let kind = match stop {
         Stop::Fatal(error) => {
-            if !outcome.invoked {
-                return Err(error);
-            }
             outcome.failure = Some(error);
-            return Ok(false);
+            return false;
         }
         Stop::Warning(kind) => kind,
         Stop::Cutoff => {
-            if !outcome.invoked {
-                return Err(EnrichmentExecutionError::WindowUnavailable);
-            }
             outcome.failure = Some(EnrichmentExecutionError::WindowUnavailable);
             outcome.warnings.push(EnrichmentWarning {
                 owner,
                 kind: EnrichmentWarningKind::StageWindowUnavailable,
             });
-            return Ok(false);
+            return false;
         }
     };
     outcome.warnings.push(EnrichmentWarning { owner, kind });
-    Ok(true)
+    true
 }
 
 fn host_answers(
@@ -234,7 +224,7 @@ fn host_answers(
         }) {
             Ok(value) => value,
             Err(stop) => {
-                record_stop(outcome, owner.key, stop)?;
+                record_stop(outcome, owner.key, stop);
                 return Ok(None);
             }
         };
@@ -289,7 +279,7 @@ pub(crate) async fn execute(
         )
         .await;
         if let Err(stop) = result
-            && !record_stop(&mut outcome, owner.key, stop)?
+            && !record_stop(&mut outcome, owner.key, stop)
         {
             break;
         }
@@ -594,6 +584,7 @@ mod tests {
                     cutoff
                 };
                 Poll::Ready(vec![BidderCallResult {
+                    transport_reach: crate::fanout::TransportReach::Reached,
                     result: Err(FanoutError::Timeout(TimeoutCause::AuctionDeadline)),
                     elapsed: Duration::ZERO,
                 }])
@@ -631,6 +622,7 @@ mod tests {
 
     fn response(document: &Value) -> BidderCallResult {
         BidderCallResult {
+            transport_reach: crate::fanout::TransportReach::Reached,
             result: Ok(BidderHttpResponse::new(
                 200,
                 Vec::new(),
@@ -659,6 +651,7 @@ mod tests {
             match reply {
                 Reply::Documents(documents) => Ok(documents.iter().map(response).collect()),
                 Reply::CallFailure => Ok(vec![BidderCallResult {
+                    transport_reach: crate::fanout::TransportReach::Reached,
                     result: Err(FanoutError::BadServerResponse),
                     elapsed: Duration::ZERO,
                 }]),
@@ -1452,6 +1445,114 @@ mod tests {
         assert_eq!(to_value(&input_request).unwrap(), before);
         assert_eq!(fixture.host.sent.lock().unwrap().len(), 1);
         assert_eq!(fixture.budget.remaining(), 1);
+    }
+
+    #[test]
+    fn pre_invocation_cutoff_and_fatal_stop_preserve_prior_denial_warnings() {
+        for stop in [
+            super::Stop::Cutoff,
+            super::Stop::Fatal(EnrichmentExecutionError::Expired),
+            super::Stop::Fatal(EnrichmentExecutionError::ClockRegressed),
+        ] {
+            let denial = warning("fake_denied", EnrichmentWarningKind::HostExecutionDenied);
+            let mut outcome = EnrichmentOutcome {
+                invoked: false,
+                warnings: vec![denial],
+                failure: None,
+            };
+            assert!(!super::record_stop(&mut outcome, "fake_later", stop));
+            assert!(!outcome.invoked);
+            assert_eq!(outcome.warnings[0], denial);
+            match stop {
+                super::Stop::Cutoff => {
+                    assert_eq!(
+                        outcome.failure,
+                        Some(EnrichmentExecutionError::WindowUnavailable)
+                    );
+                    assert_eq!(
+                        outcome.warnings,
+                        [
+                            denial,
+                            warning("fake_later", EnrichmentWarningKind::StageWindowUnavailable)
+                        ]
+                    );
+                }
+                super::Stop::Fatal(error) => {
+                    assert_eq!(outcome.failure, Some(error));
+                    assert_eq!(outcome.warnings, [denial]);
+                }
+                super::Stop::Warning(_) => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn denied_owner_then_real_fence_expiry_preserves_warnings_without_construction() {
+        for expire_original in [false, true] {
+            let fixture = Fixture::new(Vec::new(), 2);
+            let owners = [&FORBIDDEN, &NORMAL];
+            let input = fixture.input(&owners);
+            let mut fence = super::Fence::new(&input).unwrap();
+            let mut root = request();
+            let before = to_value(&root).unwrap();
+            let mut outcome = EnrichmentOutcome::default();
+            let denied = HostRestrictions {
+                allow_fetch: false,
+                ..allowed()
+            };
+            let first = block_on(super::execute_owner(
+                &mut root,
+                &input,
+                &FORBIDDEN,
+                denied,
+                &mut fence,
+                &mut outcome.invoked,
+            ))
+            .err()
+            .expect("the denied owner's callback must not run");
+            assert!(matches!(
+                first,
+                super::Stop::Warning(EnrichmentWarningKind::HostExecutionDenied)
+            ));
+            assert!(super::record_stop(&mut outcome, FORBIDDEN.key, first));
+            *fixture.clock.current.lock().unwrap() = if expire_original {
+                input.deadline.deadline_at
+            } else {
+                fence.cutoff
+            };
+            let second = block_on(super::execute_owner(
+                &mut root,
+                &input,
+                &NORMAL,
+                allowed(),
+                &mut fence,
+                &mut outcome.invoked,
+            ))
+            .err()
+            .expect("the fence must stop the later owner before construction");
+            assert!(!super::record_stop(&mut outcome, NORMAL.key, second));
+            let denied = warning(FORBIDDEN.key, EnrichmentWarningKind::HostExecutionDenied);
+            if expire_original {
+                assert_eq!(outcome.failure, Some(EnrichmentExecutionError::Expired));
+                assert_eq!(outcome.warnings, [denied]);
+            } else {
+                assert_eq!(
+                    outcome.failure,
+                    Some(EnrichmentExecutionError::WindowUnavailable)
+                );
+                assert_eq!(
+                    outcome.warnings,
+                    [
+                        denied,
+                        warning(NORMAL.key, EnrichmentWarningKind::StageWindowUnavailable)
+                    ]
+                );
+            }
+            assert!(!outcome.invoked);
+            assert_eq!(fixture.budget.remaining(), 2);
+            assert!(fixture.host.sent.lock().unwrap().is_empty());
+            assert_eq!(to_value(&root).unwrap(), before);
+        }
     }
 
     #[test]

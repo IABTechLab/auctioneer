@@ -38,10 +38,22 @@ pub enum OversizeRequestStage {
     Encoded,
 }
 
+/// Whether a call entered the host transport after auctioneer's local gates.
+/// This records an attempted transport call, not proof of delivery to a bidder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransportReach {
+    /// Local construction, conversion or deadline checks prevented transport entry.
+    NotReached,
+    /// The host transport received this call, regardless of its terminal outcome.
+    Reached,
+}
+
 #[derive(Debug)]
 pub struct BidderCallResult {
     pub result: Result<BidderHttpResponse, FanoutError>,
     pub elapsed: Duration,
+    /// Independent of the outcome and elapsed time, including for timeouts.
+    pub transport_reach: TransportReach,
 }
 
 /// Which budget ran out when a bidder call timed out.
@@ -303,6 +315,8 @@ pub trait BidderFanout: Send + Sync {
     /// Contract:
     /// - `Ok(results)` ⇒ `results.len() == calls.len()` and `results[i]`
     ///   corresponds positionally to `calls[i]` (no reordering).
+    /// - Each result reports whether its call entered the host transport;
+    ///   a local positional refusal is not an attempted transport call.
     /// - `Err(_)` ⇒ no per-call results are produced; the exchange maps
     ///   to `AuctionError::FanoutUnavailable`.
     ///

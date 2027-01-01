@@ -106,6 +106,7 @@ mod tests {
                 .map(|call| {
                     captured.push(call.request);
                     BidderCallResult {
+                        transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                         result: Ok(BidderHttpResponse::new(204, vec![], vec![])),
                         elapsed: Duration::from_millis(1),
                     }

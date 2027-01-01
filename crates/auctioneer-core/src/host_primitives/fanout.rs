@@ -58,7 +58,11 @@ impl<C: Clock + ?Sized + Send + Sync, P: ProxyClientApi> DevFanout<'_, C, P> {
         let outcome = self.client.send_one(call.request).await;
         let elapsed = self.clock.now_monotonic().saturating_duration_since(start);
         let result = classify(outcome, call.max_decoded_bytes);
-        BidderCallResult { result, elapsed }
+        BidderCallResult {
+            result,
+            elapsed,
+            transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
+        }
     }
 }
 

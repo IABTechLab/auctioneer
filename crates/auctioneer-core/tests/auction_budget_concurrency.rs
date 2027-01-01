@@ -144,6 +144,7 @@ mod tests {
             Ok(calls
                 .into_iter()
                 .map(|_call| BidderCallResult {
+                    transport_reach: auctioneer_exchange::fanout::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::new(
                         200,
                         Vec::new(),
