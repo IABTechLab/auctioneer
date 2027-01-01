@@ -865,6 +865,27 @@ pub(super) fn retain_general_receivers(
     Ok(())
 }
 
+pub(super) fn log_dispatch_refusal(
+    reason: ModuleTimingError,
+    clock: &dyn Clock,
+    deadline: AuctionDeadline,
+) {
+    if clock.now_monotonic() >= deadline.deadline_at {
+        return;
+    }
+    let diagnostic = match reason {
+        ModuleTimingError::ConstructionAllowanceExceeded => {
+            "enrichment_construction_allowance_exceeded"
+        }
+        ModuleTimingError::Expired
+        | ModuleTimingError::InvalidSettings
+        | ModuleTimingError::WindowUnavailable
+        | ModuleTimingError::ClockRegressed
+        | ModuleTimingError::AdvertisedWindowExceeded => "enrichment_dispatch_window_unavailable",
+    };
+    log::warn!(target: "auctioneer::modules", "{diagnostic}");
+}
+
 pub(super) fn retain_transport_receivers(
     general: Option<&mut GeneralExecution<'_, '_>>,
     original: Option<&OriginalModuleScope>,

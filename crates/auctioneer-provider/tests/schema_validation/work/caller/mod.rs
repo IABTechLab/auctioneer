@@ -4016,6 +4016,13 @@ fn request_helper_recipes(modules: &syn::File) -> Result<(), Refusal> {
     module_free_recipe(
         modules,
         unit,
+        "log_dispatch_refusal",
+        &dispatch_log_recipe(),
+    )
+    .inspect_err(|_error| super::source_refusal("caller/module_dispatch_log", None))?;
+    module_free_recipe(
+        modules,
+        unit,
         "account_debug_warning",
         &account_debug_warning_recipe(),
     )
@@ -4061,6 +4068,30 @@ fn retain_receivers_recipe() -> syn::ItemFn {
                     .is_some_and(|name| survivors.binary_search(name).is_ok())
             });
             Ok(())
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn dispatch_log_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+        pub(super) fn log_dispatch_refusal(
+            reason: ModuleTimingError,
+            clock: &dyn Clock,
+            deadline: AuctionDeadline,
+        ) {
+            if clock.now_monotonic() >= deadline.deadline_at { return; }
+            let diagnostic = match reason {
+                ModuleTimingError::ConstructionAllowanceExceeded => {
+                    "enrichment_construction_allowance_exceeded"
+                }
+                ModuleTimingError::Expired
+                | ModuleTimingError::InvalidSettings
+                | ModuleTimingError::WindowUnavailable
+                | ModuleTimingError::ClockRegressed
+                | ModuleTimingError::AdvertisedWindowExceeded => "enrichment_dispatch_window_unavailable",
+            };
+            log::warn!(target: "auctioneer::modules", "{diagnostic}");
         }
     }
 }
@@ -4330,21 +4361,7 @@ fn dispatch_fence_recipe(block: &syn::Block) -> Result<(), Refusal> {
 fn dispatch_pair_recipe() -> syn::Block {
     syn::parse_quote! {{
         if let Err(reason) = enriched_construction.check_dispatch(ctx.clock.now_monotonic()) {
-            if ctx.clock.now_monotonic() < deadline.deadline_at {
-                let diagnostic = match reason {
-                    ModuleTimingError::ConstructionAllowanceExceeded => {
-                        "enrichment_construction_allowance_exceeded"
-                    }
-                    ModuleTimingError::Expired
-                    | ModuleTimingError::InvalidSettings
-                    | ModuleTimingError::WindowUnavailable
-                    | ModuleTimingError::ClockRegressed
-                    | ModuleTimingError::AdvertisedWindowExceeded => {
-                        "enrichment_dispatch_window_unavailable"
-                    }
-                };
-                log::warn!(target: "auctioneer::modules", "{diagnostic}");
-            }
+            modules::log_dispatch_refusal(reason, ctx.clock, deadline);
             debug.discard_unsent(&mut bundles);
             drop(calls);
             drop(slots);

@@ -12,7 +12,6 @@ mod schema;
 pub use analytics::AnalyticsProjection;
 
 use crate::general::execution::{GeneralExecutionError, GeneralWarning};
-use crate::module_timing::ModuleTimingError;
 
 use crate::construction_costs;
 use crate::construction_diagnostics::construction_diagnostic_costs;
@@ -634,21 +633,7 @@ pub async fn run_auction(
     let expected_results = calls.len();
 
     if let Err(reason) = enriched_construction.check_dispatch(ctx.clock.now_monotonic()) {
-        if ctx.clock.now_monotonic() < deadline.deadline_at {
-            let diagnostic = match reason {
-                ModuleTimingError::ConstructionAllowanceExceeded => {
-                    "enrichment_construction_allowance_exceeded"
-                }
-                ModuleTimingError::Expired
-                | ModuleTimingError::InvalidSettings
-                | ModuleTimingError::WindowUnavailable
-                | ModuleTimingError::ClockRegressed
-                | ModuleTimingError::AdvertisedWindowExceeded => {
-                    "enrichment_dispatch_window_unavailable"
-                }
-            };
-            log::warn!(target: "auctioneer::modules", "{diagnostic}");
-        }
+        modules::log_dispatch_refusal(reason, ctx.clock, deadline);
         // These finalized calls never reached fanout. Do not publish their
         // tentative debug rows or bidder-capture refusal warnings as dispatches.
         debug.discard_unsent(&mut bundles);
