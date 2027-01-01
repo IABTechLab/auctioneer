@@ -160,7 +160,10 @@ mod tests {
                 panic!("intentional scoped General fault unwind");
             }));
             let mut context = Context::from_waker(Waker::noop());
-            assert!(catch_unwind(AssertUnwindSafe(|| inner.as_mut().poll(&mut context))).is_err());
+            drop(
+                catch_unwind(AssertUnwindSafe(|| inner.as_mut().poll(&mut context)))
+                    .expect_err("the inner fixture must unwind"),
+            );
             assert!(should_refuse(PROCESSED, None));
             assert!(!should_refuse(RAW, Some(3)));
         }));
@@ -169,16 +172,20 @@ mod tests {
             panic!("intentional outer General fault unwind");
         }));
         let mut context = Context::from_waker(Waker::noop());
-        assert!(catch_unwind(AssertUnwindSafe(|| outer.as_mut().poll(&mut context))).is_err());
+        drop(
+            catch_unwind(AssertUnwindSafe(|| outer.as_mut().poll(&mut context)))
+                .expect_err("the outer fixture must unwind"),
+        );
         assert!(!should_refuse(PROCESSED, None));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn active_rule_is_not_visible_on_another_thread() {
+        use std::thread;
         block_on(with_failure(PROCESSED, None, async {
             assert!(should_refuse(PROCESSED, None));
-            let leaked = std::thread::spawn(|| should_refuse(PROCESSED, None))
+            let leaked = thread::spawn(|| should_refuse(PROCESSED, None))
                 .join()
                 .unwrap();
             assert!(!leaked);

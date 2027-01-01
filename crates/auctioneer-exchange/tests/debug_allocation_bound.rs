@@ -90,7 +90,12 @@ mod tests {
         let rows = value["httpcalls"][alias].as_array().unwrap();
         assert!(!rows.is_empty());
         let kept = rows.len();
-        assert_eq!(value["dropped_calls"], calls - kept);
+        assert_eq!(
+            value["dropped_calls"],
+            calls
+                .checked_sub(kept)
+                .expect("kept rows cannot exceed calls")
+        );
         if !headers {
             assert_eq!(kept, calls.min(64));
         }
