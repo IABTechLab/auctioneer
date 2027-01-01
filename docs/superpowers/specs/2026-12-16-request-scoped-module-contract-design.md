@@ -1993,7 +1993,12 @@ admission and the original expiry check, before views/factories/summary work.
 Collect/check every General owner's answer before emitting any skip log.
 A missing General answer still has the whole-auction outcome above, not a
 skip: for A denied and B missing, emit only the one missing-capability WARN,
-not A's skip WARN. Missing RTD/analytics answers retain their recipient-work/activation
+not A's skip WARN. A timely missing answer retains that single diagnostic
+even when a different owner's read exceeds its synchronous bound. If slow
+reads alone make General unavailable while the original auction remains
+live, emit the distinct fixed `general_host_read_too_slow` WARN instead.
+Neither original deadline expiry nor a request too short to begin the host
+read is a missing-capability diagnostic. Missing RTD/analytics answers retain their recipient-work/activation
 refusal scope; they do not inherit General's whole-auction response.
 Remove host-skipped General owners from the request-eligible execution set
 for all stages and from the per-request General-read union for derived
@@ -2022,7 +2027,7 @@ Required copied-core cases, added to the existing `EXPECTED_TESTS` census:
   writer's non-writing receiver stage and must return the checked plan.
   Core's independent policy negative matches `PolicyValidationError::Module`
   carrying that same pair, not merely any rejection such as
-  `ModulesUnavailable`/unknown name.
+  an unrelated module-settings refusal or an unknown name.
   Inline constructor cases also refuse independently duplicated names and
   overlength lists with the exact structural `modules.general` / `invalid`
   pair, each against a valid adjacent positive, so direct callers cannot
@@ -3201,9 +3206,16 @@ those controls.
     without RTD. Engine-owned case-(b) guards never become successful skips;
     preserve the distinct callback and case-(a)/(c) non-commit outcomes.
     Original deadline expiry wins.
-    Named `NoBidInvalidRequest` wire assertions follow #286's OpenRTB value
-    correction, not the older erroneous literal 7; this PR does not
-    perform that runtime repair or claim it has landed.
+    **Maintainer amendment, 2026-12-31:** include #286's runtime correction in
+    this same PR. Use a named `NoBidInvalidRequest` constant with OpenRTB
+    wire value 2, not the older erroneous 7 (Blocked Publisher or Site).
+    Preserve every assertion while correcting the five affected no-dispatch
+    expectations, including the active GPP-section-2 expected-response fixture.
+    Independently assert literal 2 rather than reading the implementation
+    constant. Live transport failures, live empty responses and bids removed
+    for currency retain an unset `nbr`; explicit General rejection retains 0.
+    This is an intentional client-visible correction with no legacy alias,
+    compatibility switch, changed resource limit or historical-evidence rewrite.
     With a fast valid bidder and a cutoff-reaching sibling, execute hooks after
     the unchanged batch collection/charge and preserve already-returned bids
     despite the elapsed network cutoff. Independently permute completion order

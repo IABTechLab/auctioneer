@@ -238,7 +238,7 @@ mod tests {
     fn assert_preserved_timeout_diagnostics(response: BidResponse) {
         assert_eq!(response.id, "expired-prebid-alias");
         assert!(response.seatbid.is_empty());
-        assert_eq!(response.nbr, Some(7_i32));
+        assert_eq!(response.nbr, Some(2_i32));
         let ext = response.ext.expect("expired auction has ext");
         assert_eq!(
             ext["errors"],

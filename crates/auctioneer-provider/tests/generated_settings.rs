@@ -234,9 +234,9 @@ mod tests {
             "the actual SDK allocation case must execute once: {stdout}\n{diagnostic}"
         );
         let summary = if success {
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 66 filtered out"
         } else {
-            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 65 filtered out"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out"
         };
         assert!(stdout.contains(summary), "{stdout}\n{diagnostic}");
         let measurements: Vec<_> = diagnostic
@@ -865,8 +865,9 @@ mod tests {
         fs::write(path, quote::quote!(#parsed).to_string()).unwrap();
     }
 
-    const EXPECTED_TESTS: [&str; 65] = [
+    const EXPECTED_TESTS: [&str; 66] = [
         "config_callbacks::effective_policy_accepts_linked_authoring_but_runtime_still_requires_qualification",
+        "config_callbacks::effective_policy_authoring_checks_general_and_enrichment_timing_boundaries",
         "config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable",
         "generated_general_modules::tests::generated_general_program_reaches_every_real_trait_stage",
         "generated_general_modules::tests::generated_general_predicates_observe_presence_and_supplied_precision",
@@ -947,7 +948,7 @@ mod tests {
         );
         assert!(
             stdout.contains(
-                "test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+                "test result: ok. 66 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
             ),
             "{stdout}"
         );
@@ -969,7 +970,7 @@ mod tests {
                 writeln!(output, "test {name} ... ok").unwrap();
             }
             output.push_str(
-                "test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "test result: ok. 66 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             );
             output
         }
@@ -983,7 +984,7 @@ mod tests {
         assert!(catch_unwind(|| reconcile_tests(&report(&renamed))).is_err());
 
         let resource_stdout = format!(
-            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out\n"
+            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 66 filtered out\n"
         );
         // Synthetic report-parser input, not captured SDK allocation evidence.
         // Actual allocation measurements come from run_catalog_resource_variants.
@@ -1006,7 +1007,7 @@ mod tests {
         }
         assert!(
             catch_unwind(|| reconcile_resource_test(
-                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 66 filtered out",
+                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 67 filtered out",
                 resource_diagnostic,
                 256,
                 true
@@ -1014,7 +1015,7 @@ mod tests {
             .is_err()
         );
         let resource_failure = format!(
-            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 65 filtered out\n"
+            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out\n"
         );
         reconcile_resource_test(&resource_failure, resource_diagnostic, 256, false);
     }

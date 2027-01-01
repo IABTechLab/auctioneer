@@ -644,9 +644,15 @@ PY
     with/without RTD/siblings, fixed failure warnings versus filter silence,
     and exact E.5 HTTP/id/seatbid/nbr/cur/ext. Retain every original privacy,
     alias, host, post-collection timing and ownership control.
-  - No-bid assertions use #286's OpenRTB `NoBidInvalidRequest` correction,
-    not the older erroneous literal 7. This implementation PR does
-    not perform or claim that separate runtime fix.
+  - **Maintainer amendment, 2026-12-31:** include #286 in this same PR. Change
+    the common response builder to a named constant for OpenRTB Invalid Request
+    (2), with independently literal expectations in construction-deadline,
+    expired-tmax, outbound-construction, sampling and GPP-section-2 response
+    controls. Correct only the defective active expected JSON field; preserve
+    every assertion and historical/external capture byte. Check live failures,
+    empty responses and currency-filtered bids still omit `nbr`, and explicit
+    General rejection remains 0. Record the client-visible correction without
+    a compatibility path. Obtain hosted RED before publishing the fixing batch.
 
   Before appending, check for an equivalent existing addendum. If present,
   update that section only when it differs substantively; never duplicate it.
@@ -861,11 +867,25 @@ and all consumer assertions remain unchanged. Hosted GREEN is still required.
 The separate Clippy diagnostic on a long test type path is repaired with an
 ordinary import, not an allowance.
 
-General exclusion now marks validated indices directly without allocation;
-intersection retains its documented population-times-list cost to preserve
-the borrowed single-mask contract. A newly allocated scratch vector is not
-implicitly funded by this optimization. This remains subject to review, not
-a claim that module execution or its resource qualification is complete.
+The initial checkpoint used allocation-free exclusion and quadratic
+intersection. Review repair, 2026-12-31: replace that intersection with an
+equally sized caller-funded work mask; no legacy single-mask constructor is
+retained. Response selection validates sparse ascending scopes by binary
+search and uses a separately charged population-sized work mask. The finite
+ledger includes both workspaces, not an assumption of spare reserve. This is
+not physical adapter certification.
+
+Review acceptance repairs, 2026-12-31: keep the existing fake-only settings
+consumer and its exact original dispatch roster. Add authoring timing
+boundaries, live wire outcomes and production HTTP-egress rendering of those
+completed outcomes. Refusal-only test-support controls may select an engine
+stage/receiver for one future poll, restoring prior state on return, unwind
+and cancellation. They add no operator setting, Context field, qualification
+bypass or normal-build fault path, and a callback-returned capacity error
+must remain distinct. Post-dispatch refusal controls retain the correct
+receiver/auction scope and compare every fixed warning/body field; ordinary
+valid all-drop masks remain warning-free controls. Hosted execution, not
+these implementation notes, is still required before acceptance is checked.
 
 The PBS failure-rule subcases, module-list count constraint and out-of-line
 policy/layout review now has direct maintainer approval of a 128-entry
@@ -1612,7 +1632,11 @@ Protected-view tests-first checkpoint, frozen before its first hosted run:
 the exact approved six public fact types and ten-slot `GeneralData` add
 `data` only to processed/request-receiver facts. Existing fake/compiler
 constructors explicitly supply `None`; response facts are unchanged. One
-new provider unit is `request_facts_borrow_protected_slots_without_reindexing`.
+initial provider struct-readback unit was superseded during review by the
+production-producer control
+`general::view::tests::declared_canonical_strings_are_borrowed_without_rewriting_input`,
+including original-index and borrowed impression-TID assertions. Constructing
+and reading a public facts struct alone is not behavioral coverage.
 The private exchange `general/view.rs` implementation is initially staged
 through the existing library's `cfg(test)` module, with a fail-closed
 `MissingRequiredFact` scaffold. This is not live hook execution, a second
@@ -2530,13 +2554,13 @@ than cancelling this completed run or claiming its matrix was GREEN.
   | `exchange/run/modules.rs::ModuleHostSnapshot::{capture,insert}` | One Vec of `(Component<'static>,Option<HostRestrictions>)`, reserved with `Vec::with_capacity(sum_s stage_entries + enrichment.len() + analytics.len())`. A reserves seven cells but initializes four unique role/key answers; B reserves and initializes three. Charge `V((Component<'static>,Option<HostRestrictions>),7)` for A or the corresponding three-cell buffer for B, never only A's deduplicated length. Components borrow static declaration keys; there is no String clone or separate payload. Capture queries each exact role/key once, retaining None as unavailable, and every controller reads the same immutable answers. Keep the backing through the last grant/decision consumer; post-egress keeps issued grants, not a later host-policy lookup. The snapshot's header is inline in its actual caller/frame unless that caller explicitly boxes it. |
   | `general/execution.rs::GeneralExecution::{new,initialize}` and `general/instances.rs` | A has two unique General owners, B one. Charge the `GeneralInstance` slot capacity and actual canonical FakeGeneral Box layouts once per constructed owner; lazy initialization may retain an instance across stages. Include the initial disclosures buffer, temporary host-answer buffer, replacement disclosures buffer and their overlap during initialize. E/A boxes use their actual view/program layout, not another implementation or authoring settings clone. |
   | `execution.rs::RequestBacking::new`, `impression_views` | With one original impression, `RB(q) = V(ScopedImpression,1) + V(ImpressionBacking,1) + V(ImpressionSlot,1) + V(ImpressionTid,1) + V(&str,d)`, where d is the current `badv` length (A at most two, B at most one per receiver). `bapp/bcat` and all four media-code backing lengths are zero. Add `V(ImpressionFacts,1)` from `impression_views`. TID capacity is still one even though no TID is populated. Protected GeneralData is borrowed/inline, not a retained string copy. |
-  | `execution.rs::{processed_stages,invoke_processed,accept_processed}` | In addition to RB/facts and `H(q)` for the prospective clone, include `V(usize,1)` original indices, `V(usize,e)` selected indices, `V(RequestedEntryFacts,2)` visible capacity, and the separate outcome/staged/accepted `V(bool,2)` masks when live (e is visible-entry population). The committed request, prospective request, prior retained snapshots and newly captured snapshots overlap until commit/discard; the original caller request also remains live. Partial builds and refusal use the same prefixes, not zero storage. |
-  | `general/blocking.rs::union_strings`, canonical closed programs | Starting with absent `badv`, A performs at most two distinct inserts and B one per receiver. Price the `"badv"` map key/node, copied requested-name strings and the Value-array push path G, including old/new backing. Include this growth before the post-apply construction-limit check, even if later discarded. No other blocking-field growth is authorized by this corpus. |
-  | `execution.rs::{retained_processed,RetainedBlocking::capture,prepare_retention,commit_retention}` | One capture owns `V(OwnedImpression,1) + V(String,d) + sum L(domain)`, with no media-code payload. Temporary capture RB/facts, original-index and included-entry buffers remain additional rows. Each A processed owner captures both original receivers even after a mask: up to four distinct `(owner,receiver)` snapshots, each with one impression and at most two domains. Writer-first can make R's snapshots include both domains too; reader-first must not be priced as the maximum. Charge staging `V(RetainedBlocking,2)` and the retained table's exact-reserve steps, with prior/new snapshots and old/new tables overlapping. |
-  | `execution.rs::{invoke_receiver,accept_receiver}` | B has two sequential receiver invocations, each with original-index slice length one, RB/facts, prospective H(q), staging `V(RetainedBlocking,1)` and one retained snapshot. The retained table grows to two entries and retains the first receiver while constructing the second. Per-bidder requests and their ordinary source/projection owners remain independently live. |
+  | `execution.rs::{processed_stages,invoke_processed,accept_processed}` | In addition to RB/facts and `H(q)` for the prospective clone, include `V(usize,1)` original indices, `V(usize,e)` selected indices, `V(RequestedEntryFacts,2)` visible capacity, and separate outcome/staged/accepted masks plus `V(bool,2)` membership workspace when live (e is visible-entry population). The workspace covers the original mask, not a potentially smaller visible-entry list. The committed request, prospective request, prior retained snapshots and newly captured snapshots overlap until commit/discard; the original caller request also remains live. Partial builds and refusal use the same prefixes, not zero storage. |
+  | `general/blocking.rs::{stage,union_strings}`, canonical closed programs | Starting with absent `badv`, A performs at most two distinct inserts and B one per receiver. Price the `"badv"` map key/node, copied requested-name strings and the Value-array push path G, including old/new backing. The sorted proposal-index buffer owns `V((usize,bool),p)`, where these closed calls each propose one name; charge both call prefixes conservatively and the inline iterator/header in the existing frame owner. Two checked counters track old/new affected-subtree nodes and bytes. The final full-request check remains independent. Include growth before immediate admission, even if later discarded. No other blocking-field growth is authorized by this corpus. |
+  | `execution.rs::{retained_processed,RetainedBlocking::capture,prepare_retention,commit_retention}` | Only an owner selected for a raw/aggregate reader retains blocking state. Capture one `Arc<OwnedRoot>` and its string arrays/payload per processed owner, shared by that owner's surviving receivers. Each receiver owns `V(OwnedImpression,1)` with no media-code payload. Temporary impression backing/facts, original-index and included-entry buffers remain additional rows. In A only the writer retains, up to two receiver cells and two domains in one shared root; removed receivers retain nothing. Price the Arc allocation through the pinned `arc_bound`, staging `V(RetainedBlocking,2)` and retained table, including prior/new overlap. Replacing the same owner/receiver key releases its older capture; there is no append-only history. |
+  | `execution.rs::{invoke_receiver,accept_receiver}` | B has two sequential receiver invocations, each with original-index slice length one, RB/facts and prospective H(q). Its owner has no later raw/aggregate reader, so it allocates no retained blocking snapshot or table. Owners with such a reader retain only the continuing receiver and replace its prior key. Per-bidder requests and their ordinary source/projection owners remain independently live. |
   | `run/modules.rs::{CandidateIds,candidate_ids,scoped_bids,selected_bids}` | Map keys are the actual bundle identities (at most the two original receivers, including an empty bundle if retained for warnings). Charge `M(BidderName,Vec<usize>,k)`, every cloned key byte, and each range-collect `V(usize,b_r)`; sum b_r is at most two in either profile, including the privacy-denied-reader case. Masking retains allocated capacities. Add F for each returned ScopedBid vector; one impression allows at most one final selected winner. IDs are stable after removals, not renumbered or inferred from vector position. |
-  | `execution.rs::{candidate_backing,candidates,select_responses}` | For n supplied candidates, charge `V(CandidateBacking,n)`, `V(CandidateFacts,n)`, outcome `V(bool,n)`, per-invocation scope `V(usize,f)` and scratch `V(bool,f)` (f is the current visible count). Candidate `adomain/cat/attr` fields are absent, so their nested buffers are zero. The backing, retained states and ordinary decoded bundles overlap through raw/aggregate processing. |
-  | `execution.rs::{blocking_backing,blocking_views,final_response}` | For a response owner with r retained receiver states, include `V(BlockingBacking,r) + V(OwnBlockingState,r)` and, per state, `V(&str,d) + V(ImpressionFacts,1)`. No owned strings are copied by these views. Final observation additionally builds its own candidate backing/facts and temporary identity mask for the selected population, while retained states still live. |
+  | `execution.rs::{candidate_backing,candidates,select_responses}` | For n supplied candidates, charge `V(CandidateBacking,n)`, `V(CandidateFacts,n)`, outcome `V(bool,n)`, per-invocation scope `V(usize,f)`, transactional mask `V(bool,f)` and selection workspace `V(bool,f)` (f is the current visible count). Candidate `adomain/cat/attr` fields are absent, so their nested buffers are zero. The backing, retained states and ordinary decoded bundles overlap through raw/aggregate processing. |
+  | `execution.rs::{blocking_backing,blocking_views,final_response}` | For a response owner with r retained receiver states, include `V(BlockingBacking,r) + V(OwnBlockingState,r)` and, per state, `V(&str,d) + V(ImpressionFacts,1)`. Raw response materializes only its current receiver; aggregate materializes that owner's retained receiver set. No owned strings are copied by these views. Final observation additionally builds its own candidate backing/facts and temporary identity mask for the selected population, while retained states still live. |
   | `execution.rs::{add_warning,record_drops}` and `run/modules.rs::append_warnings` | Use each closed row's actual fixed warning count, exact-reserve steps and source-owned fixed text lengths. Temporary and destination warning vectors overlap during transfer. A masks one original receiver; error/final mismatch rows add their fixed warnings without dropping earlier bookkeeping. Warning bundle keys/payloads belong to their ordinary response owner and must not be counted as free or counted twice. |
   | Core `auction/analytics.rs::{AnalyticsPayload,PendingAnalytics,AnalyticsOperation}` | Separate post-egress rows retain only the owned summary, selected analytics SettingsMap/endpoint, recipient/grant vector, operation/start/future boxes, constructed request and transport/completion state. Keep `AnalyticsFunding`'s existing AuxPermit and OwnedAuxWorkReservation through cleanup. Price payload, host Arc references and any overlapping original auction snapshot explicitly; no request, original scope or completed response may be retained as a shortcut. |
 
@@ -4393,9 +4417,16 @@ changing those fourteen tests, then require full current-head hosted GREEN.
 - [x] Preserve original deadline precedence. Compute invocation-only enriched
   tmax at construction entry using the reviewed allowance; apply the final
   no-await dispatch fence. Keep the existing batch `send_all` path unchanged.
-- [x] Through existing fake-based exchange/handler conformance, prove disabled
+- [ ] Through existing fake-based exchange/handler conformance, prove disabled
   equivalence, all scopes/failure shapes, independently varied timing, sibling
   progress, no over-advertised time and exact-once release on every refusal.
+
+Reopened in the 2026-12-31 review: the earlier evidence did not exercise every
+required body/HTTP and engine-capacity outcome. The expanded controls and
+refusal-only test-support scope need hosted RED/GREEN before this item is
+complete. The no-live-bidders oracle remains code 2; the maintainer approved
+including #286's correction here under the dated amendment above. Expired-GCL build failure is not intended
+behavioral RED and supplies no passing result for these controls.
 
 ## Task 9: Implement response stages and post-response analytics
 

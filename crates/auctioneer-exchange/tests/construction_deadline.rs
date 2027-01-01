@@ -698,7 +698,7 @@ mod tests {
                 .all(|probe| probe.response_hooks == 0)
         );
         assert!(observed.response.seatbid.is_empty());
-        assert_eq!(observed.response.nbr, Some(7_i32));
+        assert_eq!(observed.response.nbr, Some(2_i32));
         let ext = observed.response.ext.as_ref().unwrap();
         assert_eq!(
             ext["errors"]["prebid"],

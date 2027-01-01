@@ -552,7 +552,7 @@ mod tests {
         let mut host = host();
         host.resource_limits.max_outbound_request_bytes = 1024;
         let (response, sent) = run_response(&host, &registry(), request(2048));
-        assert_eq!(response.nbr, Some(7_i32));
+        assert_eq!(response.nbr, Some(2_i32));
         let ext = response.ext.unwrap();
         assert!(sent.is_empty());
         for name in ["fake_first", "fake_second"] {
