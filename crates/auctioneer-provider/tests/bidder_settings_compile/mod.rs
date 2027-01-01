@@ -429,13 +429,14 @@ mod tests {
     }
 
     fn module_settings_declaration(role: &str, key: &str) -> serde_json::Value {
+        // Plain canary storage retains the 20-byte key used by the independent demand oracles.
         let mut manifest = serde_json::json!({
             "key": key, "role": role, "factory": true,
             "adapters": ["axum"],
             "resource_contract": "fake_settings_contract", "provenance": {"origin": "local"},
             "settings": {"fields": {
                 "blocked_domains": "optional_string_list", "require_banner": "optional_bool",
-                "threshold": "optional_i64", "credential_reference": "optional_secret_reference",
+                "threshold": "optional_i64", "additional_note_data": "optional_string",
                 "validation_control": "optional_string"
             }}
         });
@@ -899,7 +900,7 @@ mod tests {
                     "fake_general_settings": {"settings": {
                         "threshold": 7_i64,
                         "blocked_domains": ["example.net", "example.org"],
-                        "credential_reference": "fake_owned_reference"
+                        "additional_note_data": "fake_owned_reference"
                     }},
                     "fake_sibling_settings": {"settings": {"threshold": 13_i64}}
                 },
@@ -919,7 +920,7 @@ mod tests {
                     "fake_general_settings": {"settings": {
                         "threshold": 7_i64,
                         "blocked_domains": ["example.net", "example.org"],
-                        "credential_reference": "fake_owned_reference"
+                        "additional_note_data": "fake_owned_reference"
                     }}
                 }));
                 assert_eq!(serde_json::to_value(sibling).unwrap(), json!({
@@ -938,7 +939,7 @@ mod tests {
                 "fake_general_settings": {"settings": {
                     "threshold": 7_i64,
                     "blocked_domains": ["example.net", "example.org"],
-                    "credential_reference": "fake_owned_reference"
+                    "additional_note_data": "fake_owned_reference"
                 }}
             }));
             assert_eq!(serde_json::to_value(&enrichment).unwrap(), authored["enrichment_settings"]);
@@ -959,7 +960,7 @@ mod tests {
                     "general_settings": {
                         "fake_general_settings": {"settings": {
                             "blocked_domains":["example.net", "example.org"],
-                            "credential_reference":"fake_owned_reference",
+                            "additional_note_data":"fake_owned_reference",
                             "validation_control":"ab\u{96ea}",
                             "threshold":7_i64, "require_banner":false
                         }},
@@ -982,7 +983,7 @@ mod tests {
                         domain.reserve(domain.capacity());
                         assert!(domain.capacity() > domain.len());
                     }
-                    let reference = retained.credential_reference.as_mut().unwrap();
+                    let reference = retained.additional_note_data.as_mut().unwrap();
                     reference.reserve(reference.capacity());
                     assert!(reference.capacity() > reference.len());
                 }
@@ -1004,7 +1005,7 @@ mod tests {
                 let role_policy: ModulePolicy = serde_json::from_value(json!({
                     "enrichment_settings":{"fake_enrichment_settings":{"settings":{
                         "validation_control":"z", "blocked_domains":[""],
-                        "credential_reference":"ref0", "threshold":19_i64,
+                        "additional_note_data":"ref0", "threshold":19_i64,
                         "require_banner":false
                     }}},
                     "analytics_settings":{"fake_analytics_settings":{"settings":{
@@ -1134,7 +1135,7 @@ mod tests {
                 let scalar: ModulePolicy = serde_json::from_value(json!({
                     #aggregate: {#owner: {"settings": {
                         "threshold": 19_i64, "require_banner": true,
-                        "validation_control": "record", "credential_reference": "ref0"
+                        "validation_control": "record", "additional_note_data": "ref0"
                     }}}
                 })).unwrap();
                 assert_eq!(scalar.#field.as_ref().unwrap().projected_list_cells(|_| true), Some(0));
@@ -1147,7 +1148,7 @@ mod tests {
                     let #document_mutability document = json!({#aggregate: {#owner: {"settings": {
                         "blocked_domains": list, "validation_control": "record",
                         "threshold": 19_i64, "require_banner": false,
-                        "credential_reference": "ref0"
+                        "additional_note_data": "ref0"
                     }}}});
                     #sibling_document
                     let mut policy: ModulePolicy = serde_json::from_value(document).unwrap();
@@ -1168,7 +1169,7 @@ mod tests {
                         }
                         settings.threshold = Some(-1_i64);
                         settings.require_banner = Some(true);
-                        settings.credential_reference = Some("another_reference".to_owned());
+                        settings.additional_note_data = Some("another_reference".to_owned());
                     }
                     assert_eq!(map.projected_list_cells(|_| false), Some(0));
                     assert_eq!(map.projected_list_cells(|selected| selected == #owner), Some(expected));
@@ -1598,7 +1599,7 @@ mod tests {
                     let cells = sibling.blocked_domains.as_mut().unwrap();
                     assert_eq!(cells.len(), 3);
                     cells.push("additional unselected payload".to_owned());
-                    sibling.credential_reference = Some("unselected_reference".to_owned());
+                    sibling.additional_note_data = Some("unselected_reference".to_owned());
                 }
                 assert_generated_module_demand(&policy, 103);
                 {
@@ -1656,7 +1657,7 @@ mod tests {
                     "request_timing": {"minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64},
                     "general_settings": {"fake_general_settings": {"settings": {
                         "blocked_domains": ["example.net"], "require_banner": false,
-                        "threshold": 0, "credential_reference": "fake_private_reference"
+                        "threshold": 0, "additional_note_data": "fake_private_reference"
                     }}}
                 });
                 let mut policy: ModulePolicy = serde_json::from_value(wire.clone()).unwrap();
@@ -1675,11 +1676,23 @@ mod tests {
                     json!({"settings": {"require_banner": "false"}}),
                     json!({"settings": {"blocked_domains": [1]}}),
                     json!({"settings": {"threshold": null}}),
-                    json!({"settings": {"credential_reference": null}}),
+                    json!({"settings": {"additional_note_data": null}}),
                     json!({"settings": {"credential_reference": "x".repeat(129)}})
                 ] {
                     serde_json::from_value::<ModulePolicy>(json!({"general_settings": {"fake_general_settings": invalid}}))
-                        .expect_err("known module entries and fields retain strict object/type/ref bounds");
+                        .expect_err("module entries retain strict object/type and unknown-field refusal");
+                }
+                for note in [String::new(), "x".repeat(129)] {
+                    let ordinary: ModulePolicy = serde_json::from_value(json!({
+                        "general_settings": {"fake_general_settings": {"settings": {
+                            "additional_note_data": &note
+                        }}}
+                    })).unwrap();
+                    ordinary.validate().unwrap();
+                    validate_config(&ordinary).unwrap();
+                    assert_eq!(ordinary.general_settings.as_ref().unwrap()
+                        .fake_general_settings.as_ref().unwrap().settings.additional_note_data.as_deref(),
+                        Some(note.as_str()));
                 }
                 for field in ["enrichment_settings", "analytics_settings", "general_settings"] {
                     serde_json::from_value::<ModulePolicy>(json!({(field): {"fake_unknown_owner": {"settings": {}}}}))
@@ -1700,8 +1713,11 @@ mod tests {
                     assert!(!auctioneer_provider::module_settings::is_reserved_name(name), "unrelated names must remain available: {name}");
                 }
                 policy.general.bidder_request.clear();
-                policy.general_settings.as_mut().unwrap().fake_general_settings.as_mut().unwrap().settings.credential_reference = Some(String::new());
-                policy.validate().expect_err("inactive supplied settings are still validated");
+                policy.general_settings.as_mut().unwrap().fake_general_settings.as_mut().unwrap().settings.threshold = Some(-1_i64);
+                policy.validate().unwrap();
+                assert_eq!(validate_config(&policy), Err(ModuleConfigError {
+                    field: "fake_threshold", reason: "fake_negative"
+                }), "inactive supplied settings are still validated");
                 let list_cells = std::panic::catch_unwind(check_projected_list_cells as fn());
                 let recipients = std::panic::catch_unwind(check_generated_recipient_callbacks as fn());
                 let demand = std::panic::catch_unwind(check_generated_module_demand as fn());
