@@ -919,7 +919,7 @@ mod tests {
         let policy = AuctioneerAppConfig {
             modules: Some(Box::new(
                 serde_json::from_value(json!({
-                    "enrichment": { "order": ["fake_unregistered_module"] }
+                    "enrichment": ["fake_unregistered_module"]
                 }))
                 .unwrap(),
             )),

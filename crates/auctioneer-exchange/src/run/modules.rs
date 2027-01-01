@@ -1195,8 +1195,8 @@ fn record_general_warning(warning: &GeneralWarning) {
         | GeneralWarningKind::HostUnavailable
         | GeneralWarningKind::PreDispatchDrop => None,
     };
-    if let Some(diagnostic) = diagnostic {
-        log::warn!(target: "auctioneer::modules", "{diagnostic}; stage={:?}; owner={}", warning.stage, warning.owner);
+    if let Some(reason) = diagnostic {
+        log::warn!(target: "auctioneer::modules", "{reason}; stage={:?}; owner={}", warning.stage, warning.owner);
     }
 }
 
@@ -1523,9 +1523,9 @@ fn raw_response_stages(
                 retain_candidates(retained_bundle, retained_ids, &outcome.keep)?;
             }
             Err(_error) => {
-                let bundle = bundles.get_mut(name).ok_or_else(invalid_scope)?;
-                bundle.bids.clear();
-                bundle.browser_auctions = None;
+                let discarded = bundles.get_mut(name).ok_or_else(invalid_scope)?;
+                discarded.bids.clear();
+                discarded.browser_auctions = None;
                 identities.get_mut(name).ok_or_else(invalid_scope)?.clear();
                 response_engine_warning(
                     "general receiver processing unavailable",
