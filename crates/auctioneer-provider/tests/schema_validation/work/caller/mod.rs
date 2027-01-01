@@ -3116,7 +3116,8 @@ fn snapshot_capture_recipe() -> syn::ImplItemFn {
             entries: Vec::with_capacity(count),
         };
         let original_deadline = window.cutoff;
-        let mut general_window_available = true;
+        let mut general_missing = false;
+        let mut general_slow = false;
         if let Some(plan) = selection.general {
             for stage in stages {
                 for owner in plan.for_stage(stage) {
@@ -3131,7 +3132,14 @@ fn snapshot_capture_recipe() -> syn::ImplItemFn {
                     } else {
                         Some(original_deadline)
                     };
-                    general_window_available &= snapshot.capture_entry(Component::General(owner.key), source, &mut window, cutoff,)?;
+                    let captured = snapshot.capture_entry(
+                        Component::General(owner.key),
+                        source,
+                        &mut window,
+                        cutoff,
+                    )?;
+                    general_missing |= matches!(captured, HostCapture::Missing);
+                    general_slow |= matches!(captured, HostCapture::Slow);
                 }
             }
         }
@@ -3144,9 +3152,9 @@ fn snapshot_capture_recipe() -> syn::ImplItemFn {
         }
         window.cutoff = original_deadline;
         match window.sample() {
-            Ok(_) if general_window_available => snapshot.log_general_host_answers(),
+            Ok(_) => snapshot.log_general_host_answers(general_missing, general_slow),
             Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
-            Ok(_) | Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {}
+            Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {}
         }
         Ok(snapshot)
     }
@@ -3163,27 +3171,48 @@ impl ModuleHostSnapshot {
         source: Option<&dyn HostRestrictionSource>,
         window: &mut HostReadWindow<'_>,
         cutoff: Option<MonotonicInstant>,
-    ) -> Result<bool, AuctionError> {
+    ) -> Result<HostCapture, AuctionError> {
         if self.entries.iter().any(|(earlier, _)| *earlier == component) {
-            return Ok(true);
+            return Ok(HostCapture::Available);
         }
+        let mut captured = HostCapture::WindowUnavailable;
         if let Some(active_cutoff) = cutoff {
             window.cutoff = active_cutoff;
             match self.insert(component, source, window) {
-                Ok(()) => return Ok(true),
+                Ok(()) => {
+                    return Ok(
+                        if self
+                            .entries
+                            .last()
+                            .is_some_and(|(_, answer)| answer.is_none())
+                        {
+                            HostCapture::Missing
+                        } else {
+                            HostCapture::Available
+                        },
+                    );
+                }
                 Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
-                Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {}
+                Err(HostReadFailure::SyncDurationExceeded) => captured = HostCapture::Slow,
+                Err(HostReadFailure::WindowUnavailable) => {}
             }
         }
         self.entries.push((component, None));
-        Ok(false)
+        Ok(captured)
     }
 
-    fn log_general_host_answers(&self) {
+    fn log_general_host_answers(&self, missing: bool, slow: bool) {
+        if missing {
+            log::warn!(target: "auctioneer::modules", "general_host_ceiling_unavailable");
+            return;
+        }
+        if slow {
+            log::warn!(target: "auctioneer::modules", "general_host_read_too_slow");
+            return;
+        }
         if self.entries.iter().any(|(component, answer)| {
             matches!(component, Component::General(_)) && answer.is_none()
         }) {
-            log::warn!(target: "auctioneer::modules", "general_host_ceiling_unavailable");
             return;
         }
         for (component, answer) in &self.entries {
