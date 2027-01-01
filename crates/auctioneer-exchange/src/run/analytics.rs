@@ -1284,6 +1284,25 @@ mod tests {
     }
 
     #[test]
+    fn receiver_order_is_checked_before_binary_search() {
+        let reversed = [BidderName::new("fake_b"), BidderName::new("fake_a")];
+        assert_eq!(
+            AnalyticsReceivers::capture(&reversed, 2).err(),
+            Some(AnalyticsProjectionError::InvalidInput)
+        );
+        let response = response(&["fake_a", "fake_b"]);
+        let privacy = PrivacyContext::allow_all_no_scrub();
+        let host = host();
+        let selected = [&REGISTRY[0]];
+        let mut rows = receivers(&response, &[(false, false, false), (false, false, false)]);
+        rows.reverse();
+        assert_eq!(
+            project_terminal(&input(&response, &rows, &privacy, &host, &selected)).err(),
+            Some(AnalyticsProjectionError::InvalidInput)
+        );
+    }
+
+    #[test]
     fn receiver_ledger_capture_checks_each_population_without_collapsing_aliases() {
         let one = [BidderName::new("fake_alias_a")];
         assert_eq!(

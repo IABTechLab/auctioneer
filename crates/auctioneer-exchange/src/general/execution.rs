@@ -3165,6 +3165,50 @@ mod tests {
     }
 
     #[test]
+    fn shared_root_grouping_restores_interleaved_receiver_order() {
+        use std::sync::Arc;
+        let first = OwnedRoot::capture(&request(), &[0]).unwrap();
+        let second = OwnedRoot::capture(&request(), &[0]).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        let states = [
+            super::RetainedBlocking {
+                owner: &OWNERS[1],
+                receiver_index: 0,
+                root: Arc::clone(&first),
+                impressions: vec![0],
+            },
+            super::RetainedBlocking {
+                owner: &OWNERS[1],
+                receiver_index: 1,
+                root: second,
+                impressions: vec![0],
+            },
+            super::RetainedBlocking {
+                owner: &OWNERS[1],
+                receiver_index: 2,
+                root: first,
+                impressions: vec![0],
+            },
+        ];
+        let backing = super::blocking_backing(&states, &OWNERS[1], None).unwrap();
+        assert_eq!(
+            backing
+                .iter()
+                .map(|row| row.state.receiver_index)
+                .collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert!(Arc::ptr_eq(
+            backing[0].root.as_ref().unwrap(),
+            backing[2].root.as_ref().unwrap()
+        ));
+        assert!(!Arc::ptr_eq(
+            backing[0].root.as_ref().unwrap(),
+            backing[1].root.as_ref().unwrap()
+        ));
+    }
+
+    #[test]
     fn aggregate_backing_reuses_shared_lists_without_changing_receiver_states() {
         let mut input = request();
         let domains: Vec<_> = (0..0x0101_usize)
@@ -3774,6 +3818,46 @@ mod tests {
             GeneralWarningKind::HostExecutionDenied,
         );
         assert_eq!(serde_json::to_value(&input).unwrap(), before);
+    }
+
+    #[test]
+    fn denied_receiver_owner_skips_general_limits_but_not_original_expiry() {
+        let checked = plan([&[], &[7], &[], &[], &[]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let deadline = clock
+            .now_monotonic()
+            .checked_add(Duration::from_millis(100))
+            .unwrap();
+        let mut execution = driver(&checked, &clock);
+        execution.deadline.deadline_at = deadline;
+        let mut input = request();
+        let processed = execution
+            .processed(
+                &mut input,
+                &entries(),
+                &PrivacyContext::allow_all_no_scrub(),
+                &Host {
+                    denied: Some("fake_driver_receiver"),
+                    ..Host::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(processed.decision, ProcessedDecision::Continue);
+        assert!(execution.disclosures.is_empty());
+        execution.receiver_limits.max_serialized_bytes = 0;
+        let before = serde_json::to_value(&input).unwrap();
+        clock.advance(Duration::from_millis(75));
+        let skipped = execution
+            .receiver(&mut input, &receiver(), &[0], disclosure(GeoMode::Pass))
+            .unwrap();
+        assert_eq!(skipped.decision, ReceiverDecision::Continue);
+        assert!(skipped.warnings.is_empty());
+        assert_eq!(serde_json::to_value(&input).unwrap(), before);
+        clock.advance(Duration::from_millis(25));
+        assert_eq!(
+            execution.receiver(&mut input, &receiver(), &[0], disclosure(GeoMode::Pass)),
+            Err(GeneralExecutionError::Expired)
+        );
     }
 
     #[test]

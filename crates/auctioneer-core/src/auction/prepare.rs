@@ -917,7 +917,12 @@ mod tests {
     #[test]
     fn module_unavailability_preserves_funding_deadline_and_binding_precedence() {
         let policy = AuctioneerAppConfig {
-            modules: Some(Box::new(serde_json::from_value(json!({})).unwrap())),
+            modules: Some(Box::new(
+                serde_json::from_value(json!({
+                    "enrichment": { "order": ["fake_unregistered_module"] }
+                }))
+                .unwrap(),
+            )),
             ..AuctioneerAppConfig::default()
         };
         assert!(policy.modules.is_some());

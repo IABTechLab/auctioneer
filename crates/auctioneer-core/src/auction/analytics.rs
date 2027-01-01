@@ -1402,11 +1402,43 @@ mod tests {
 
     #[test]
     fn analytics_failed_starts_are_visible_to_warning_only_operators() {
-        for start in [
-            AnalyticsStart::ResponseNotCompleted,
-            AnalyticsStart::Timing(ModuleTimingError::Expired),
-            AnalyticsStart::Executor(AnalyticsStartError::Unavailable),
-            AnalyticsStart::Executor(AnalyticsStartError::CapacityUnavailable),
+        for (start, diagnostic) in [
+            (
+                AnalyticsStart::ResponseNotCompleted,
+                "analytics_response_not_completed",
+            ),
+            (
+                AnalyticsStart::Timing(ModuleTimingError::Expired),
+                "analytics_expired",
+            ),
+            (
+                AnalyticsStart::Timing(ModuleTimingError::ClockRegressed),
+                "analytics_clock_regressed",
+            ),
+            (
+                AnalyticsStart::Timing(ModuleTimingError::WindowUnavailable),
+                "analytics_window_unavailable",
+            ),
+            (
+                AnalyticsStart::Timing(ModuleTimingError::InvalidSettings),
+                "analytics_window_unavailable",
+            ),
+            (
+                AnalyticsStart::Timing(ModuleTimingError::ConstructionAllowanceExceeded),
+                "analytics_window_unavailable",
+            ),
+            (
+                AnalyticsStart::Timing(ModuleTimingError::AdvertisedWindowExceeded),
+                "analytics_window_unavailable",
+            ),
+            (
+                AnalyticsStart::Executor(AnalyticsStartError::Unavailable),
+                "analytics_executor_unavailable",
+            ),
+            (
+                AnalyticsStart::Executor(AnalyticsStartError::CapacityUnavailable),
+                "analytics_executor_capacity_unavailable",
+            ),
         ] {
             testing_logger::setup();
             start.record();
@@ -1414,7 +1446,7 @@ mod tests {
                 assert_eq!(captured.len(), 1);
                 assert_eq!(captured[0].target, "auctioneer::modules");
                 assert_eq!(captured[0].level, log::Level::Warn);
-                assert_eq!(captured[0].body, start.diagnostic());
+                assert_eq!(captured[0].body, diagnostic);
             });
         }
     }

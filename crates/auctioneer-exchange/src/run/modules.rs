@@ -2034,6 +2034,79 @@ mod tests {
     }
 
     #[test]
+    fn general_failures_log_even_without_response_warning_capacity() {
+        let scope = OriginalModuleScope {
+            receivers: Vec::new(),
+            entries: Vec::new(),
+        };
+        for (kind, expected) in [
+            (
+                GeneralWarningKind::RequiredFactsUnavailable,
+                "general_required_facts_unavailable; stage=AllProcessedBidResponses; owner=fake_general",
+            ),
+            (
+                GeneralWarningKind::CallbackFailed,
+                "general_callback_failed; stage=AllProcessedBidResponses; owner=fake_general",
+            ),
+            (
+                GeneralWarningKind::InvalidAction,
+                "general_action_discarded; stage=AllProcessedBidResponses; owner=fake_general",
+            ),
+            (
+                GeneralWarningKind::WorkLimitExceeded,
+                "general_work_limit_exceeded; stage=AllProcessedBidResponses; owner=fake_general",
+            ),
+        ] {
+            for nodes in [7, 8] {
+                testing_logger::setup();
+                let mut budget = BookkeepingBudget::new(1024, nodes).unwrap();
+                let mut bundles = BTreeMap::new();
+                let mut warnings = Vec::new();
+                append_warnings(
+                    &[GeneralWarning {
+                        owner: "fake_general",
+                        stage: GeneralStage::AllProcessedBidResponses,
+                        receiver_index: None,
+                        kind,
+                    }],
+                    &scope,
+                    &mut budget,
+                    &mut bundles,
+                    &mut warnings,
+                )
+                .unwrap();
+                assert_eq!(warnings.len(), usize::from(nodes == 8));
+                testing_logger::validate(|captured| {
+                    let failures: Vec<_> = captured
+                        .iter()
+                        .filter(|row| row.body != "general_response_diagnostic_omitted")
+                        .collect();
+                    assert_eq!(failures.len(), 1);
+                    assert_eq!(failures[0].target, "auctioneer::modules");
+                    assert_eq!(failures[0].level, log::Level::Warn);
+                    assert_eq!(failures[0].body, expected);
+                });
+            }
+        }
+        testing_logger::setup();
+        let mut budget = BookkeepingBudget::new(1024, 8).unwrap();
+        append_warnings(
+            &[GeneralWarning {
+                owner: "fake_general",
+                stage: GeneralStage::BidderRequest,
+                receiver_index: None,
+                kind: GeneralWarningKind::PreDispatchDrop,
+            }],
+            &scope,
+            &mut budget,
+            &mut BTreeMap::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        testing_logger::validate(|captured| assert!(captured.is_empty()));
+    }
+
+    #[test]
     fn response_warning_quota_cannot_veto_a_collected_result() {
         let scope = OriginalModuleScope {
             receivers: Vec::new(),
