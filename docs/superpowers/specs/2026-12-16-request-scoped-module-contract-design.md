@@ -783,8 +783,9 @@ below. General's operational trait and the
 two transmitting role contracts remain distinct and are not implied by this
 shared configuration-only callback shape.
 
-The new-role field schema supports optional string, secret reference, integer,
-boolean and string-list fields. It is distinct from the established bidder
+The new-role field schema supports optional string, integer, boolean and
+string-list fields. Secret-reference declarations refuse until the narrow
+credential projection under #69 is delivered. It is distinct from the established bidder
 field schema: this extension does not make bidder `optional_bool` declarations
 valid or remove their existing refusal control. Generated Rust uses shared
 quote/syn primitives and object guards, not a copied raw settings reader.
@@ -2733,8 +2734,9 @@ case-(a)/(c) non-commit outcomes; none grants additional data access.
 Analytics requires an explicit response-completion signal and bounded host
 post-response execution, timing, transport and funding capabilities on each
 adapter and embedded host. Compilation or a provider's separate API does not
-prove that binding. Existing HTTPS/SSRF, destination, secret-reference and
-body/response limits still apply; modules get no raw secrets or arbitrary I/O.
+prove that binding. Existing HTTPS/SSRF, destination and body/response limits
+still apply; modules get no raw secrets or arbitrary I/O. Module manifests
+reject secret-reference declarations pending the reviewed projection under #69.
 
 ## Ordering, deadline and delivery ownership
 

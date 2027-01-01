@@ -1797,8 +1797,10 @@ predicate. Before semantic implementation, publish its empty-map scaffold
 against literal primary-only, sibling-only, none and all selections, with
 both General entries present. Retain and compare the authoring policy, then
 drop its scope before reading projected General/enrichment/analytics values.
-Verify false/zero-capable typed fields, list contents, secret-reference
-ownership, redacted Debug, and selected-but-absent settings. Keep all existing
+Verify false/zero-capable typed fields, list contents, optional-string
+ownership, redacted Debug, and selected-but-absent settings. Module secret-reference
+declarations now refuse pending #69; earlier checkpoint evidence below records
+the superseded field support, not an available credential projection. Keep all existing
 consumer controls. Actual assertion failure, not missing-method compilation,
 is required RED. The eventual implementation copies only selected entries;
 it does not grant funding, construct a module or relax `ModulesUnavailable`.
@@ -2345,7 +2347,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   requested-storage expression is `max(P_peak, P_ret + S)`: `P_ret` covers
   all five order-vector capacities, `P_peak` includes earlier vectors and
   old/new backing overlap during growth, and `S` covers selected present
-  string/secret-reference lengths plus string-list backing and element
+  string lengths plus string-list backing and element
   copies. An owner appearing in multiple stages is selected once for settings.
   A retained original plus a plan clone is a different, additional population;
   moving the accepted plan avoids that unbounded-clone shortcut.
