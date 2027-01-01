@@ -2335,6 +2335,19 @@ mod tests {
         }
     }
 
+    // Independent unit-leaf oracle. Remove the old two processed views,
+    // both table allocations (2 and 4), and the old response views from 2683.
+    // Shared retention includes the one-slot original-index buffer, its
+    // two-slot table, root buffers/names, and two receiver snapshots.
+    // Arc storage is varied separately by the two tests below.
+    const GENERAL_A_UNIT_WITHOUT_ARC: u64 = (2683 - 2 * 79 - (2 + 4) - (2 * 15 + 20))
+        + 2 * 18
+        + (1 + 2 + (2 + 2 + 18) + 2 * (1 + 5 + 1))
+        + 2
+        + (2 * 11 + 22)
+        + 2 * 2
+        + (1 + 2 * 6 + 6);
+
     #[test]
     fn finite_general_formula_covers_both_closed_programs() {
         use finite_fixture::{Action, Case, Corpus, arithmetic_leaves, measure};
@@ -2347,16 +2360,8 @@ mod tests {
             .unwrap()
             .checked_mul(3)
             .unwrap();
-        // One extra ScopedBid plus six slots per response view: backing, facts,
-        // three masks and the original-index scope.
-        // Both collect lengths still use the same minimum capacity of eight.
-        let sibling_slots: u64 = 1 + 2 * 6 + 6;
-        // Unchanged A terms: 2473. Two processed views: 2*18. One shared-root
-        // capture: 38+Arc. One table request: 2. Response views: 2*11+22.
-        // Two singleton blocking-index requests each contain two unit fields.
-        let general_a = (2473_u64 + 2 * 18 + 38 + 2 + 2 * 11 + 22 + 2 * 2)
+        let general_a = GENERAL_A_UNIT_WITHOUT_ARC
             .checked_add(unit_root_arc)
-            .and_then(|bytes| bytes.checked_add(sibling_slots))
             .unwrap();
         // Unchanged B terms: 1869. Two receiver views: 2*14. No retention.
         let general_b = 1869 + 2 * 14 + 2 * 2;
@@ -2479,7 +2484,10 @@ mod tests {
         root.alignment = 64;
         // Both atomic counters precede a 64-byte-aligned payload. The prefix
         // pads to 64, then the payload occupies the other 64 requested bytes.
-        assert_eq!(measure(&aligned_root).unwrap().general_a, 2616 + 128);
+        assert_eq!(
+            measure(&aligned_root).unwrap().general_a,
+            GENERAL_A_UNIT_WITHOUT_ARC.checked_add(128).unwrap()
+        );
         let mut root_overflow = original.clone();
         root_overflow
             .iter_mut()
@@ -4212,6 +4220,7 @@ mod tests {
             Component, HostRestrictionSource, HostRestrictions, UnrestrictedHostRestrictions,
             gcl::Gcl, gvl::GvlStore,
         };
+        use auctioneer_provider::module_resources::ModuleDemand;
         use auctioneer_provider::{
             Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo,
             BidderResponse, BidderSettings, ConfiguredEndpoint, DebugBodySchema, EntryPoint,
@@ -5129,14 +5138,35 @@ mod tests {
             }
         }
 
+        fn outcome_corpus(row: OutcomeRow) -> GeneralCorpus {
+            if matches!(
+                row,
+                OutcomeRow::ReceiverDropsAll | OutcomeRow::ReceiverCapacity
+            ) {
+                // These rows need the already funded receiver-stage corpus, not
+                // a processed-only record whose receiver-stage population is zero.
+                GeneralCorpus::new(Case::MaskOnlyReceiver).unwrap()
+            } else {
+                GeneralCorpus::with_recipients(Case::Processed {
+                    writer_first: false,
+                    raw: if row == OutcomeRow::RawDropsAll {
+                        Action::Exclude
+                    } else {
+                        Action::Continue
+                    },
+                    aggregate: if row == OutcomeRow::AggregateDropsAll {
+                        Action::Exclude
+                    } else {
+                        Action::Continue
+                    },
+                    final_selected: 1,
+                })
+                .unwrap()
+            }
+        }
+
         pub(super) fn outcome_inputs(row: OutcomeRow) -> (BidRequest, super::ModulePolicy) {
-            let corpus = GeneralCorpus::with_recipients(Case::Processed {
-                writer_first: false,
-                raw: Action::Continue,
-                aggregate: Action::Continue,
-                final_selected: 1,
-            })
-            .unwrap();
+            let corpus = outcome_corpus(row);
             corpus.admit().unwrap();
             let (mut request, mut policy) = corpus.into_parts();
             request.tmax = Some(100);
@@ -5233,7 +5263,7 @@ mod tests {
                     aggregate: Action::Continue,
                     final_selected: 1,
                 };
-                let corpus = GeneralCorpus::with_recipients(seed).unwrap();
+                let corpus = outcome_corpus(row);
                 let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
                 let mut host = Fixture::new(
                     profile,
@@ -5268,6 +5298,14 @@ mod tests {
                     }]);
                 }
                 let config = direct_config(policy);
+                let demand = ModuleDemand::measure(config.modules.as_deref().unwrap()).unwrap();
+                host.profile
+                    .module_resources()
+                    .unwrap()
+                    .admit_demand(&demand)
+                    .unwrap_or_else(|error| {
+                        panic!("{row:?} exceeds its existing fixture domain: {error:?}")
+                    });
                 let original_request = to_value(&request).unwrap();
                 let original_config = to_value(&config).unwrap();
                 let total = host.profile.derived().auction_charges.total().unwrap();
