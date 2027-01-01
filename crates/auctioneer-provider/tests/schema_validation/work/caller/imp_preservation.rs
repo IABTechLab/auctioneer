@@ -2264,8 +2264,16 @@ fn execution_receiver_recipe() -> syn::ImplItemFn {
             return Err(GeneralExecutionError::Expired);
         }
         self.require_initialized()?;
-        if !self.plan.for_stage(GeneralStage::BidderRequest).iter().any(|owner| self.grant(owner).is_some()) {
-            return Ok(ReceiverOutcome { decision: ReceiverDecision::Continue, warnings: Vec::new() });
+        if !self
+            .plan
+            .for_stage(GeneralStage::BidderRequest)
+            .iter()
+            .any(|owner| self.grant(owner).is_some())
+        {
+            return Ok(ReceiverOutcome {
+                decision: ReceiverDecision::Continue,
+                warnings: Vec::new(),
+            });
         }
         self.request_fence_at(now)?;
         #[cfg(any(test, feature = "test-support"))]

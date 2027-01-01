@@ -916,7 +916,7 @@ mod tests {
                 row["data_access"] = data_access.clone();
             });
             assert_eq!(
-                scan(class_fixture.root()).unwrap_err(),
+                primary_refusal(&class_fixture),
                 "General class access declarations retired",
                 "every explicit legacy class field is forbidden: {data_access}"
             );
