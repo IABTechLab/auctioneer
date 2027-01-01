@@ -14229,7 +14229,7 @@ pub(super) mod tests {
             (
                 0,
                 "BidderParticipation::retain_receivers",
-                syn::parse_quote!(permitted.contains(name)),
+                syn::parse_quote!(permitted.binary_search(name).is_ok()),
                 syn::parse_quote!(true),
             ),
             (
