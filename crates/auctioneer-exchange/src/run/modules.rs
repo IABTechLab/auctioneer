@@ -1875,16 +1875,28 @@ mod tests {
             ENDPOINT_CALLS.fetch_add(1, Ordering::Relaxed);
             Err(ModuleError::Unsupported)
         }
-        static GENERAL: [GeneralRegistration; 1] = [GeneralRegistration {
-            key: "fake_host_general",
-            resource_contract: "fake_host_contract",
-            stages: &[GeneralStageRegistration {
-                stage: GeneralStage::BidderRequest,
-                facts: &[],
-                may_add_blocking: false,
-            }],
-            factory: create_general,
-        }];
+        static GENERAL: [GeneralRegistration; 2] = [
+            GeneralRegistration {
+                key: "fake_host_general",
+                resource_contract: "fake_host_contract",
+                stages: &[GeneralStageRegistration {
+                    stage: GeneralStage::BidderRequest,
+                    facts: &[],
+                    may_add_blocking: false,
+                }],
+                factory: create_general,
+            },
+            GeneralRegistration {
+                key: "fake_host_general_later",
+                resource_contract: "fake_host_contract",
+                stages: &[GeneralStageRegistration {
+                    stage: GeneralStage::BidderRequest,
+                    facts: &[],
+                    may_add_blocking: false,
+                }],
+                factory: create_general,
+            },
+        ];
         static ANALYTICS: AnalyticsRegistration = AnalyticsRegistration {
             key: "fake_host_analytics",
             resource_contract: "fake_host_contract",
@@ -1919,7 +1931,14 @@ mod tests {
             if self.case == 1 || self.case == 2 && matches!(component, Component::Analytics(_)) {
                 self.clock.advance(Duration::from_millis(100));
             }
-            if self.case == 3 {
+            if self.case == 7
+                || self.case == 6 && component == Component::General("fake_host_general_later")
+            {
+                self.clock.advance(Duration::from_millis(4));
+            }
+            if self.case == 3
+                || self.case == 6 && component == Component::General("fake_host_general")
+            {
                 None
             } else {
                 Some(HostRestrictions {
@@ -1933,7 +1952,7 @@ mod tests {
     fn host_capability_logs_distinguish_missing_answers_from_exhausted_windows() {
         let (general, analytics_owner, endpoint_calls) = host_log_registrations();
         endpoint_calls.store(0, Ordering::Relaxed);
-        for case in 0_u8..6 {
+        for case in 0_u8..8 {
             testing_logger::setup();
             let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
             let source = WindowedHostSource {
@@ -1943,7 +1962,11 @@ mod tests {
             };
             let plan = GeneralPlan::try_new(
                 &GeneralStages {
-                    bidder_request: vec!["fake_host_general".into()],
+                    bidder_request: if case == 6 {
+                        vec!["fake_host_general".into(), "fake_host_general_later".into()]
+                    } else {
+                        vec!["fake_host_general".into()]
+                    },
                     ..GeneralStages::default()
                 },
                 general,
@@ -1968,12 +1991,21 @@ mod tests {
             let deadline = AuctionDeadline {
                 deadline_at: clock
                     .now_monotonic()
-                    .checked_add(Duration::from_millis(if case == 0 { 40 } else { 100 }))
+                    .checked_add(Duration::from_millis(match case {
+                        0 => 40,
+                        6 | 7 => 1_000,
+                        _ => 100,
+                    }))
                     .unwrap(),
                 source: TmaxSource::Request,
             };
-            let window =
-                HostReadWindow::new(&clock, deadline, None, Duration::from_millis(200)).unwrap();
+            let window = HostReadWindow::new(
+                &clock,
+                deadline,
+                None,
+                Duration::from_millis(if case >= 6 { 3 } else { 200 }),
+            )
+            .unwrap();
             ModuleHostSnapshot::capture(
                 &selection,
                 Some(&source),
@@ -1989,7 +2021,7 @@ mod tests {
                 source.calls.get(),
                 if case == 0 {
                     0
-                } else if case == 2 {
+                } else if case == 2 || case == 6 {
                     2
                 } else {
                     1
@@ -2002,8 +2034,9 @@ mod tests {
                     .map(|entry| entry.body.as_str())
                     .collect();
                 let expected: &[&str] = match case {
-                    3 => &["general_host_ceiling_unavailable"],
+                    3 | 6 => &["general_host_ceiling_unavailable"],
                     4 => &["general_host_execution_denied"],
+                    7 => &["general_host_read_too_slow"],
                     _ => &[],
                 };
                 assert_eq!(diagnostics, expected, "host case {case}");

@@ -1733,6 +1733,47 @@ mod config_callbacks {
 
     struct NoModuleDispatch;
 
+    #[test]
+    fn effective_policy_authoring_checks_general_and_enrichment_timing_boundaries() {
+        use auctioneer_core::config::validation::{
+            PolicyValidationError, validate_effective_operator_policy,
+        };
+        let catalog = public_plan(false, false);
+        for enrichment in [false, true] {
+            let policy = active_module_policy(if enrichment {
+                json!({})
+            } else {
+                json!({"processed_auction_request": ["fake_general_writer"]})
+            });
+            let mut wire = serde_json::to_value(policy).unwrap();
+            if enrichment {
+                wire["modules"]["enrichment"] = json!(["fake_enrichment_recipient"]);
+                wire["modules"]["enrichment_settings"] = json!({
+                    "fake_enrichment_recipient": {"settings": {"forbid_construction": true}}
+                });
+            }
+            wire["host"] = json!({"resource_limits": {"default_tmax_ms": 1_u64}});
+            let boundary = if enrichment { 75_u64 } else { 46_u64 };
+            for (maximum, expected) in [
+                (boundary, Err(PolicyValidationError::ModuleTiming)),
+                (boundary + 1, Ok(())),
+            ] {
+                wire["host"]["resource_limits"]["max_tmax_ms"] = json!(maximum);
+                let candidate = serde_json::from_value(wire.clone()).unwrap();
+                assert_eq!(
+                    validate_effective_operator_policy(
+                        &candidate,
+                        auctioneer_config_data::product_host_default(),
+                        auctioneer_config_data::product_account_default(),
+                        &catalog,
+                    ),
+                    expected,
+                    "enrichment={enrichment}, maximum={maximum}"
+                );
+            }
+        }
+    }
+
     #[async_trait::async_trait(?Send)]
     impl auctioneer_exchange::BidderFanout for NoModuleDispatch {
         async fn send_all(

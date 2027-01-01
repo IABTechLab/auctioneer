@@ -665,7 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn finite_layout_dependencies_cover_every_external_storage_owner() {
+    fn finite_layout_dependencies_pin_the_reviewed_external_storage_roster() {
         let names: Vec<_> = LAYOUT_DEPENDENCIES
             .iter()
             .map(|(name, _, _)| *name)
@@ -680,6 +680,7 @@ mod tests {
                 "idna",
                 "ipnetwork",
                 "lru",
+                "once_cell",
                 "percent-encoding",
                 "serde_json",
                 "url",

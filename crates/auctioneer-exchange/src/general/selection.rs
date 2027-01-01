@@ -905,7 +905,12 @@ mod tests {
             assert!(!called.load(Ordering::Relaxed));
             assert_eq!(scratch, [true, false, true, false]);
             assert_original_candidates(&input);
-            for mismatched_scope in [[2, 1, 11, 14], [1, 2, 99, 14]] {
+            for mismatched_scope in [
+                [2, 1, 11, 14],
+                [1, 2, 99, 14],
+                [0, 2, 11, 14],
+                [1, 2, 12, 14],
+            ] {
                 assert_eq!(
                     invoke_response(stage, &module, &input, &mismatched_scope, &mut scratch),
                     Err(GeneralError::InvalidAction)
