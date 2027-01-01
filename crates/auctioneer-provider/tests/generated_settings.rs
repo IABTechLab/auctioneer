@@ -1265,12 +1265,12 @@ mod tests {
             ("analytics_pending", "handoff", 0, 0, 0, 128),
             ("analytics_pending", "delivery", 0, 0, 128, 0),
         ].into_iter().map(|(case, phase, bidder, enrichment, analytics, handoffs)| serde_json::json!({
-            "schema_version": 1, "measurement_kind": "allocator_instrumented_synthetic_cpu_allocation",
-            "case": case, "phase": phase, "warmups": 16, "samples": 128,
+            "schema_version": 1_u32, "measurement_kind": "allocator_instrumented_synthetic_cpu_allocation",
+            "case": case, "phase": phase, "warmups": 16_usize, "samples": 128_usize,
             "dispatch": {"bidder_calls": bidder, "enrichment_calls": enrichment,
                 "analytics_calls": analytics, "handoffs": handoffs},
-            "debug_assertions": true, "min_ns": 1, "p50_ns": 2, "p95_ns": 3, "max_ns": 4,
-            "peak_bytes": 64, "retained_bytes": 32, "timing_bound": false, "physical_qualification": false
+            "debug_assertions": true, "min_ns": 1_u128, "p50_ns": 2_u128, "p95_ns": 3_u128, "max_ns": 4_u128,
+            "peak_bytes": 64_u64, "retained_bytes": 32_u64, "timing_bound": false, "physical_qualification": false
         })).collect()
     }
 
@@ -1296,22 +1296,22 @@ mod tests {
             ("/case", json!("invented"), Json),
             ("/phase", json!("invented"), Json),
             ("/phase", json!("handoff"), Order),
-            ("/schema_version", json!(2), Schema),
+            ("/schema_version", json!(2_u32), Schema),
             ("/measurement_kind", json!("production_latency"), Json),
             ("/debug_assertions", json!(false), Schema),
             ("/timing_bound", json!(true), Schema),
             ("/physical_qualification", json!(true), Schema),
-            ("/samples", json!(0), Workload),
-            ("/samples", json!(127), Workload),
-            ("/warmups", json!(0), Workload),
-            ("/dispatch/bidder_calls", json!(255), Dispatch),
-            ("/dispatch/bidder_calls", json!(0), Dispatch),
-            ("/dispatch/enrichment_calls", json!(1), Dispatch),
-            ("/p50_ns", json!(4), Numbers),
-            ("/p95_ns", json!(5), Numbers),
-            ("/peak_bytes", json!(-1), Json),
+            ("/samples", json!(0_usize), Workload),
+            ("/samples", json!(127_usize), Workload),
+            ("/warmups", json!(0_usize), Workload),
+            ("/dispatch/bidder_calls", json!(255_u64), Dispatch),
+            ("/dispatch/bidder_calls", json!(0_u64), Dispatch),
+            ("/dispatch/enrichment_calls", json!(1_u64), Dispatch),
+            ("/p50_ns", json!(4_u128), Numbers),
+            ("/p95_ns", json!(5_u128), Numbers),
+            ("/peak_bytes", json!(-1_i64), Json),
             ("/min_ns", json!(1.5_f64), Json),
-            ("/retained_bytes", json!(65), Numbers),
+            ("/retained_bytes", json!(65_u64), Numbers),
         ] {
             let mut changed = frames.to_vec();
             *changed[0].pointer_mut(pointer).unwrap() = value;
@@ -1332,7 +1332,7 @@ mod tests {
         reconcile_tests(&cleaned);
         let mut zero_time = frames.clone();
         for quantile in ["min_ns", "p50_ns", "p95_ns", "max_ns"] {
-            zero_time[0][quantile] = serde_json::json!(0);
+            zero_time[0][quantile] = serde_json::json!(0_u128);
         }
         let (zero_report, zero_measurements) =
             parse_measurement_frames(&frame_report(original_report, &zero_time)).unwrap();
@@ -1385,7 +1385,7 @@ mod tests {
             (9, "/dispatch/analytics_calls"),
         ] {
             let mut changed = frames.clone();
-            *changed[index].pointer_mut(pointer).unwrap() = serde_json::json!(0);
+            *changed[index].pointer_mut(pointer).unwrap() = serde_json::json!(0_u64);
             assert_eq!(
                 parse_measurement_frames(&frame_report(original_report, &changed)).unwrap_err(),
                 MeasurementError::Dispatch
