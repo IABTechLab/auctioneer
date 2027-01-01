@@ -3512,7 +3512,7 @@ fn module_handoff_recipe(
     )
 }
 
-fn execution_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
+fn execution_driver_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
     let unit = CallerUnit::ExchangeGeneralExecution;
     for (name, method) in [
         ("GeneralExecution::new", execution_new_recipe()),
@@ -3582,6 +3582,12 @@ fn execution_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
         };
         module_method_recipe(file, unit, name, &expected)?;
     }
+    Ok(())
+}
+
+fn execution_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
+    execution_driver_handoff_recipes(file)?;
+    let unit = CallerUnit::ExchangeGeneralExecution;
     for (name, method) in [
         ("RequestBacking::new", execution_backing_recipe()),
         (

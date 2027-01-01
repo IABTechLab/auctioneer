@@ -1,5 +1,7 @@
 //! `POST /openrtb2/auction` handler.
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::auction::CompletedResponse;
 use crate::auction::audit::CompletionStatus;
 use crate::auction::disabled_from_overlay as shared_disabled_from_overlay;
 use crate::auction::{
@@ -645,7 +647,7 @@ fn egress_leg(
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn render_completed_fixture(
-    completed: &mut crate::auction::CompletedResponse,
+    completed: &mut CompletedResponse,
     clock: &(dyn Clock + Send + Sync),
 ) -> Result<Response, EdgeError> {
     match egress_leg(completed.response_mut(), clock, None) {

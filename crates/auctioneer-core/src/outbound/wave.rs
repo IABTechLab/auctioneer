@@ -344,7 +344,7 @@ pub async fn run_wave(
         // between two that are simultaneously ready.
         let step = next_step(&mut batch, &mut decoding).await;
         match step {
-            Step::Decoded(index, slot) => place(out, index, slot)?,
+            Step::Decoded(index, slot) => place(out, index, slot.into_slot())?,
             Step::Batch(Ok(OutboundBatchNext::Item(item))) => {
                 // A resolved slot is never revisited or rewritten.
                 let (slot_index, result) = item.into_parts();
@@ -398,7 +398,7 @@ pub async fn run_wave(
 
     // Observation is over; the remaining decodes still owe their slots.
     while let Some((index, slot)) = decoding.next().await {
-        place(out, index, slot)?;
+        place(out, index, slot.into_slot())?;
     }
 
     if window_closed {
@@ -574,7 +574,25 @@ enum Step {
     /// keeping it would only invite classifying on it.
     Batch(Result<OutboundBatchNext, ()>),
     /// A decode finished, carrying the ORIGINAL index it belongs at.
-    Decoded(usize, Slot),
+    Decoded(usize, DecodedSlot),
+}
+
+/// Only transport-entered calls can reach decoding, so no reach tag is needed here.
+struct DecodedSlot {
+    result: BoundedSlotResult,
+    deadline: ComposedDeadline,
+    decode: DecodePolicy,
+}
+
+impl DecodedSlot {
+    const fn into_slot(self) -> Slot {
+        Slot {
+            result: self.result,
+            deadline: self.deadline,
+            decode: self.decode,
+            transport_reach: TransportReach::Reached,
+        }
+    }
 }
 
 /// Awaits whichever of the two halves is ready first, SETTLER-biased.
@@ -615,7 +633,7 @@ async fn next_step<DecodeFuture>(
     decoding: &mut FuturesUnordered<DecodeFuture>,
 ) -> Step
 where
-    DecodeFuture: Future<Output = (usize, Slot)>,
+    DecodeFuture: Future<Output = (usize, DecodedSlot)>,
 {
     let mut batch_step = Box::pin(batch.next());
     poll_fn(|cx| {
@@ -667,7 +685,7 @@ async fn finish_slot(
     decode: DecodePolicy,
     upstream: OutboundSlotResult,
     host: WaveHost<'_>,
-) -> (usize, Slot) {
+) -> (usize, DecodedSlot) {
     let clock = host.clock;
     let mut result = super::lift_slot(upstream).await;
     // Read out before the outcome is rewritten below. The clone copies a
@@ -709,11 +727,10 @@ async fn finish_slot(
     }
     (
         index,
-        Slot {
+        DecodedSlot {
             result,
             deadline,
             decode,
-            transport_reach: TransportReach::Reached,
         },
     )
 }

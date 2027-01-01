@@ -2954,9 +2954,10 @@ fn module_request_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
 }
 
 fn module_execution_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
+    let owner = Owner::Caller(CallerUnit::ExchangeGeneralExecution);
     imports(
         parsed,
-        Owner::Caller(CallerUnit::ExchangeGeneralExecution),
+        owner,
         &[
             ("processed_request", "super::blocking::processed_request"),
             ("receiver_request", "super::blocking::receiver_request"),
@@ -2975,7 +2976,6 @@ fn module_execution_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
             ),
             ("root_blocks", "super::root::root_blocks"),
             ("RootBacking", "super::root::RootBacking"),
-            ("general_faults", "crate::test_support::general_faults"),
             ("impression_facts", "super::impression::impression_facts"),
             ("build_data", "super::view::build_data"),
             (
@@ -2991,6 +2991,33 @@ fn module_execution_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
                 "crate::context::RequestConstructionLimits",
             ),
         ],
+    )?;
+    module_execution_fault_import(parsed.file(owner)?)
+}
+
+fn module_execution_fault_import(file: &syn::File) -> Result<(), Refusal> {
+    let owner = Owner::Caller(CallerUnit::ExchangeGeneralExecution);
+    let expected: syn::ItemUse = syn::parse_quote! {
+        #[cfg(any(test, feature = "test-support"))]
+        use crate::test_support::general_faults;
+    };
+    let mut checked = file.clone();
+    for item in &mut checked.items {
+        let syn::Item::Use(import) = item else {
+            continue;
+        };
+        let mut leaves = Vec::new();
+        import_leaves(&import.tree, "", &mut leaves);
+        if leaves.iter().any(|(name, _)| name == "general_faults") {
+            same(owner, import, &expected)?;
+            // Normalize only this exact cfg for the existing duplicate/shadow checks.
+            import.attrs.clear();
+        }
+    }
+    imports_file(
+        &checked,
+        owner,
+        &[("general_faults", "crate::test_support::general_faults")],
     )
 }
 
@@ -11772,6 +11799,99 @@ pub(super) mod tests {
         }
     }
 
+    fn assert_rehashed_module_fault_imports(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let parsed = super::ParsedSources::new(context, &borrowed_sources(rows)).unwrap();
+        assert_eq!(super::module_execution_imports(&parsed), Ok(()));
+        let expected: syn::Item = syn::parse_quote! {
+            #[cfg(any(test, feature = "test-support"))]
+            use crate::test_support::general_faults;
+        };
+        for (label, replacements) in module_fault_import_controls(&expected) {
+            let mut changed = rows.to_vec();
+            let row = changed
+                .iter_mut()
+                .find(|row| row.unit == CallerUnit::ExchangeGeneralExecution)
+                .unwrap();
+            let before = row.bytes.clone();
+            let mut file = syntax(&row.bytes);
+            let positions = file
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| (tokens(item) == tokens(&expected)).then_some(index))
+                .collect::<Vec<_>>();
+            assert_eq!(positions.len(), 1, "one exact fault import: {label}");
+            let index = positions[0];
+            drop(file.items.splice(index..=index, replacements));
+            row.bytes = file.to_token_stream().to_string().into_bytes();
+            row.sha256 = digest(&row.bytes);
+            assert_ne!(row.bytes, before, "{label}");
+            assert_ne!(row.sha256, digest(&before), "{label}");
+            for attempts in [0, 1] {
+                assert_eq!(
+                    derive_caller_sources(context, &changed, attempts),
+                    Err(Refusal::SourceShape(CallerUnit::ExchangeGeneralExecution)),
+                    "changed fault binding, not a stale digest: {label}, attempts {attempts}"
+                );
+            }
+        }
+    }
+
+    fn module_fault_import_controls(expected: &syn::Item) -> Vec<(&'static str, Vec<syn::Item>)> {
+        vec![
+            ("missing fault import", Vec::new()),
+            (
+                "unconditional fault import",
+                vec![syn::parse_quote! {
+                    use crate::test_support::general_faults;
+                }],
+            ),
+            (
+                "disabled fault import",
+                vec![syn::parse_quote! {
+                    #[cfg(any())]
+                    use crate::test_support::general_faults;
+                }],
+            ),
+            (
+                "fault import missing feature gate",
+                vec![syn::parse_quote! {
+                    #[cfg(test)]
+                    use crate::test_support::general_faults;
+                }],
+            ),
+            (
+                "redirected fault import",
+                vec![syn::parse_quote! {
+                    #[cfg(any(test, feature = "test-support"))]
+                    use crate::test_support::privacy_fixture as general_faults;
+                }],
+            ),
+            (
+                "duplicate fault import",
+                vec![expected.clone(), expected.clone()],
+            ),
+            (
+                "local fault shadow",
+                vec![
+                    expected.clone(),
+                    syn::parse_quote!(
+                        mod general_faults {}
+                    ),
+                ],
+            ),
+            (
+                "wildcard beside fault import",
+                vec![
+                    expected.clone(),
+                    syn::parse_quote!(
+                        use fake_caller_module::*;
+                    ),
+                ],
+            ),
+        ]
+    }
+
     fn assert_rehashed_general_plan_guard(context: &ContextSources<'_>, rows: &[CallerSource]) {
         let file = syntax(context.exchange_run);
         let original: syn::Stmt = syn::parse_quote! {
@@ -12305,6 +12425,7 @@ pub(super) mod tests {
         assert_changed_effective_floor(&context, &rows);
         assert_rehashed_import_redirects(&context, &rows);
         assert_rehashed_module_execution_guard(&context, &rows);
+        assert_rehashed_module_fault_imports(&context, &rows);
         assert_rehashed_general_plan_guard(&context, &rows);
         assert_rehashed_participation_recipes(&context, &rows);
         assert_policy_module_composition(&context, &rows);
@@ -14099,6 +14220,11 @@ pub(super) mod tests {
         assert_enrichment_execution_refusals();
         let files = MODULE_IMP_SOURCES.map(syntax);
         assert_eq!(module_imp_gate(&files), Ok(()));
+        assert_module_execution_capacity_refusals(&files);
+        assert_module_transaction_capacity_refusals(&files);
+    }
+
+    fn assert_module_execution_capacity_refusals(files: &[syn::File; 5]) {
         let controls = [
             (
                 2,
@@ -14133,6 +14259,12 @@ pub(super) mod tests {
                 syn::parse_quote!(self.receiver_limits),
                 syn::parse_quote!(self.limits),
             ),
+        ];
+        assert_module_capacity_controls(files, controls);
+    }
+
+    fn assert_module_transaction_capacity_refusals(files: &[syn::File; 5]) {
+        let controls = [
             (
                 3,
                 "RequestTransaction::begin",
@@ -14220,6 +14352,13 @@ pub(super) mod tests {
                 syn::parse_quote!(()),
             ),
         ];
+        assert_module_capacity_controls(files, controls);
+    }
+
+    fn assert_module_capacity_controls(
+        files: &[syn::File; 5],
+        controls: impl IntoIterator<Item = (usize, &'static str, syn::Expr, syn::Expr)>,
+    ) {
         for (index, name, original, replacement) in controls {
             let mut changed = files.clone();
             let target = changed.get_mut(index).unwrap();

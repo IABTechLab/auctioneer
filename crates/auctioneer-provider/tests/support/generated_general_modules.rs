@@ -3374,10 +3374,13 @@ mod tests {
                 let ledger = Arc::new(AuctionBudget::new(charges.total().unwrap()));
                 let gate = AdmissionGate::new(limits.max_concurrent_auctions);
                 let permit = gate.try_acquire().unwrap();
-                let mut receipts = charges.prepay_owned(&ledger).unwrap();
+                let mut receipt_slots = charges.prepay_owned(&ledger).unwrap().map(Some);
                 if let Some(kind) = short_phase {
-                    let position = receipts.iter().position(|row| row.kind() == kind).unwrap();
-                    drop(receipts.remove(position));
+                    let position = receipt_slots
+                        .iter()
+                        .position(|row| row.as_ref().unwrap().kind() == kind)
+                        .unwrap();
+                    drop(receipt_slots[position].take().unwrap());
                     let bytes = if kind == ChargeKind::Projection {
                         host.profile
                             .module_resources()
@@ -3422,8 +3425,9 @@ mod tests {
                             )
                             .unwrap()
                     };
-                    receipts.push(ledger.try_reserve_owned(kind, bytes).unwrap());
+                    receipt_slots[position] = Some(ledger.try_reserve_owned(kind, bytes).unwrap());
                 }
+                let receipts = receipt_slots.map(Option::unwrap);
                 let held = ledger.in_use();
                 let account = ResolvedAccount {
                     id: "fake_account".to_owned(),
@@ -5444,17 +5448,15 @@ mod tests {
                 let mut response = completed.into_wire_response().unwrap();
                 let wire = to_value(response.response()).unwrap();
                 assert_eq!(wire["id"], "fake_module_auction");
-                assert_eq!(
-                    wire.get("nbr"),
-                    if rejection {
-                        Some(&json!(0))
-                    } else if no_live {
-                        // Spec's #286 invalid-request correction, not legacy 7.
-                        Some(&json!(2))
-                    } else {
-                        None
-                    }
-                );
+                let expected_nbr = if rejection {
+                    Some(json!(0))
+                } else if no_live {
+                    // Spec's #286 invalid-request correction, not legacy 7.
+                    Some(json!(2))
+                } else {
+                    None
+                };
+                assert_eq!(wire.get("nbr"), expected_nbr.as_ref());
                 if rejection {
                     assert_eq!(wire["seatbid"], json!([]));
                 } else if !bids {
