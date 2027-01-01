@@ -4256,7 +4256,9 @@ mod tests {
             AnalyticsHost, AuctionFunding, AuctionInput, AuctionResourceProfile, AuctionServices,
             CompletedAuction, CompletedResponse, CompletionStatus, prepare_auction,
         };
+        use auctioneer_core::config::AuctioneerAppConfig;
         use auctioneer_core::test_support::bidder_fixture;
+        use auctioneer_core::test_support::bidder_fixture::fake_bidder::FakeBidder;
         use auctioneer_exchange::test_support::general_faults::with_failure;
         use auctioneer_exchange::{
             AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
@@ -4264,6 +4266,7 @@ mod tests {
         };
         use auctioneer_openrtb::RequestHeaders;
         use auctioneer_openrtb::types::bid_request::BidRequest;
+        use auctioneer_openrtb::types::inventory::App;
         use auctioneer_privacy::{
             Component, HostRestrictionSource, HostRestrictions, UnrestrictedHostRestrictions,
             gcl::Gcl, gvl::GvlStore,
@@ -4283,7 +4286,7 @@ mod tests {
         use futures::future::LocalBoxFuture;
         use serde_json::{json, to_value};
         use std::future::ready;
-        use std::mem::{align_of, size_of};
+        use std::mem::{align_of, size_of, take};
         use std::sync::Arc;
         use std::time::Duration;
 
@@ -5155,7 +5158,7 @@ mod tests {
         fn run_subset(
             host: &Fixture,
             request: &BidRequest,
-            config: &auctioneer_core::config::AuctioneerAppConfig,
+            config: &AuctioneerAppConfig,
             failure: Option<(GeneralStage, Option<usize>)>,
         ) -> (CompletedAuction, Arc<AuctionBudget>, Arc<AdmissionGate>) {
             let demand = ModuleDemand::measure(config.modules.as_deref().unwrap()).unwrap();
@@ -5189,7 +5192,6 @@ mod tests {
         }
 
         fn transport_reach_controls_retained_general_state(binding: &NativeBinding<'_>) {
-            use auctioneer_core::test_support::bidder_fixture::fake_bidder::FakeBidder;
             use auctioneer_exchange::{FanoutError, TransportReach};
             let case = Case::Processed {
                 writer_first: false,
@@ -5454,10 +5456,10 @@ mod tests {
                     writer.processed_index = Some(1);
                 } else {
                     let site = request.site.take().unwrap();
-                    request.app = Some(auctioneer_openrtb::types::inventory::App {
+                    request.app = Some(App {
                         id: Some("fake_app".into()),
                         publisher: site.publisher,
-                        ..auctioneer_openrtb::types::inventory::App::default()
+                        ..App::default()
                     });
                     policy.general.processed_auction_request.clear();
                     policy.general_settings = None;
@@ -5465,12 +5467,12 @@ mod tests {
                     for info in bidder_fixture::registry().infos() {
                         let mut app_info = info.clone();
                         // Move the same capability vector; no added population.
-                        app_info.capabilities.app = std::mem::take(&mut app_info.capabilities.site);
+                        app_info.capabilities.app = take(&mut app_info.capabilities.site);
                         registry
                             .register_with_implementation(
                                 Box::leak(Box::new(app_info)),
                                 "fake_protocol",
-                                Box::<bidder_fixture::fake_bidder::FakeBidder>::default(),
+                                Box::<FakeBidder>::default(),
                             )
                             .unwrap();
                     }

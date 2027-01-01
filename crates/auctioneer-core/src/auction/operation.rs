@@ -6,6 +6,7 @@ use super::{
     CompletedAuction,
 };
 use crate::config::module_settings::RuntimeModuleSettings;
+use crate::config::resolve::limits_for_request;
 use crate::config::{bidder_settings::RuntimeBidderSettings, resolve::ResolvedAccountOwned};
 use auctioneer_config::currency::FloorCurrencyConfig;
 use auctioneer_config::modules::{ModuleAnalyticsTiming, ModuleRequestTiming};
@@ -109,7 +110,7 @@ impl PreparedState {
 }
 
 fn analytics_limits(envelope: &ResolvedIsolateLimits, host: &HostConfig) -> ResolvedIsolateLimits {
-    let mut limits = crate::config::resolve::limits_for_request(envelope, host);
+    let mut limits = limits_for_request(envelope, host);
     limits.max_outbound_requests = u32::try_from(host.resource_limits.max_outbound_requests)
         .unwrap_or(u32::MAX)
         .min(envelope.max_outbound_requests);

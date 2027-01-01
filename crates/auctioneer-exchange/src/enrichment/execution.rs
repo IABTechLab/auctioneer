@@ -1633,7 +1633,7 @@ mod tests {
 
     #[test]
     fn a_synchronous_host_query_overrun_does_not_reach_endpoint_or_factory() {
-        struct SlowSecond<'a>(&'a FakeClock);
+        struct SlowSecond<'a>(&'a TestClock);
         impl HostRestrictionSource for SlowSecond<'_> {
             fn restrictions(&self, _: &str, _: &str) -> HostRestrictions {
                 panic!("module test cannot read bidder permissions")
