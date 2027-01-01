@@ -3282,6 +3282,7 @@ mod tests {
         let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
         let observed = AtomicUsize::new(0);
         let aggregate = |facts: &AggregateFacts<'_>, _actions: &mut dyn AggregateActions| {
+            assert_eq!(facts.blocking_states.len(), 2);
             assert_eq!(
                 facts
                     .blocking_states

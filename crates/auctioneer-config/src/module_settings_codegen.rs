@@ -1599,10 +1599,14 @@ mod tests {
         let declarations = generated
             .items
             .iter()
-            .filter(|item| match item {
-                syn::Item::Static(declaration) => declaration.ident == name,
-                syn::Item::Const(declaration) => declaration.ident == name,
-                _ => false,
+            .filter(|item| {
+                if let syn::Item::Static(declaration) = item {
+                    declaration.ident == name
+                } else if let syn::Item::Const(declaration) = item {
+                    declaration.ident == name
+                } else {
+                    false
+                }
             })
             .collect::<Vec<_>>();
         assert_eq!(declarations.len(), 1, "one {name} registry is required");
