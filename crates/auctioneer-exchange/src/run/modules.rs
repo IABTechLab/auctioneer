@@ -1806,7 +1806,9 @@ mod tests {
             "fake_private_success_alias",
         ]
         .map(BidderName::new);
-        let mut receivers = AnalyticsReceivers::capture(&names, 5).unwrap();
+        let mut captured_names = names.clone();
+        captured_names.sort();
+        let mut receivers = AnalyticsReceivers::capture(&captured_names, 5).unwrap();
         let slots: Vec<_> = names
             .iter()
             .enumerate()
@@ -1862,11 +1864,11 @@ mod tests {
                 ))
                 .collect::<Vec<_>>(),
             [
-                ("fake_private_preflight_alias", false, false, false),
                 ("fake_private_oversize_alias", false, false, false),
+                ("fake_private_preflight_alias", false, false, false),
                 ("fake_private_queued_alias", false, false, false),
-                ("fake_private_timeout_alias", true, false, true),
                 ("fake_private_success_alias", true, true, false),
+                ("fake_private_timeout_alias", true, false, true),
             ],
         );
         assert_eq!(analytics_counts(&receivers), (5, 2, 1, 1));
@@ -1881,7 +1883,9 @@ mod tests {
             "fake_private_unsent_alias",
         ]
         .map(BidderName::new);
-        let mut receivers = AnalyticsReceivers::capture(&names, 3).unwrap();
+        let mut captured_names = names.clone();
+        captured_names.sort();
+        let mut receivers = AnalyticsReceivers::capture(&captured_names, 3).unwrap();
         let slots = [0, 1, 0, 0, 0, 2]
             .into_iter()
             .enumerate()
@@ -1942,8 +1946,8 @@ mod tests {
                 ))
                 .collect::<Vec<_>>(),
             [
-                ("fake_private_split_alias", true, true, true),
                 ("fake_private_sibling_alias", true, true, false),
+                ("fake_private_split_alias", true, true, true),
                 ("fake_private_unsent_alias", false, false, false),
             ],
         );

@@ -432,7 +432,7 @@ mod tests {
         // Plain canary storage retains the 20-byte key used by the independent demand oracles.
         let mut manifest = serde_json::json!({
             "key": key, "role": role, "factory": true,
-            "adapters": ["axum"],
+            "adapters": ["axum", "cloudflare", "fastly", "spin"],
             "resource_contract": "fake_settings_contract", "provenance": {"origin": "local"},
             "settings": {"fields": {
                 "blocked_domains": "optional_string_list", "require_banner": "optional_bool",

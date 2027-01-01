@@ -5286,13 +5286,11 @@ mod tests {
         }
 
         fn denied_general_preserves_late_bidder_dispatch(binding: &NativeBinding<'_>) {
-            let case = Case::Processed {
-                writer_first: false,
-                raw: Action::Continue,
-                aggregate: Action::Continue,
-                final_selected: 1,
-            };
-            let corpus = GeneralCorpus::new(case).unwrap();
+            // Reuse the admitted receiver-stage corpus and its existing
+            // construction-wrapper storage, rather than extending a processed-only domain.
+            let corpus = GeneralCorpus::with_recipients(Case::Receiver)
+                .unwrap()
+                .with_mode(HostMode::ConstructionAdvance { enrichment: false });
             corpus.admit().unwrap();
             let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
             let mut host = Fixture::new(profile, Case::Receiver);
@@ -5322,16 +5320,13 @@ mod tests {
             host.registry = Some(registry);
             let (mut request, mut policy) = corpus.into_parts();
             request.tmax = Some(100);
-            policy.general.processed_auction_request.clear();
-            policy.general.raw_bidder_response.clear();
-            policy.general.all_processed_bid_responses.clear();
-            policy.general.auction_response.clear();
-            policy.general.bidder_request = vec!["fake_general_writer".into()];
+            policy.enrichment.clear();
+            policy.analytics.clear();
             policy
                 .general_settings
                 .as_mut()
                 .unwrap()
-                .fake_general_writer
+                .fake_general_receiver_writer
                 .as_mut()
                 .unwrap()
                 .settings
