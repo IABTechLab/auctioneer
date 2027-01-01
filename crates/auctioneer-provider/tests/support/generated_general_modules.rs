@@ -5318,7 +5318,8 @@ mod tests {
                     .unwrap();
             }
             host.registry = Some(registry);
-            let (request, mut policy) = corpus.into_parts();
+            let (mut request, mut policy) = corpus.into_parts();
+            request.tmax = Some(100);
             policy.general.processed_auction_request.clear();
             policy.general.raw_bidder_response.clear();
             policy.general.all_processed_bid_responses.clear();
@@ -5426,6 +5427,7 @@ mod tests {
                 let mut host = Fixture::new(profile, Case::Receiver);
                 host.script.boundary_case(None, Some(b"\"tmax\":100"));
                 let (mut request, mut policy) = corpus.into_parts();
+                request.tmax = Some(100);
                 policy.analytics.clear();
                 policy.general.raw_bidder_response.clear();
                 policy.general.all_processed_bid_responses.clear();
@@ -5451,8 +5453,12 @@ mod tests {
                     writer.processed_action = Some("exclude".into());
                     writer.processed_index = Some(1);
                 } else {
-                    request.site = None;
-                    request.app = Some(serde_json::from_value(json!({"id": "fake_app"})).unwrap());
+                    let site = request.site.take().unwrap();
+                    request.app = Some(auctioneer_openrtb::types::inventory::App {
+                        id: Some("fake_app".into()),
+                        publisher: site.publisher,
+                        ..auctioneer_openrtb::types::inventory::App::default()
+                    });
                     policy.general.processed_auction_request.clear();
                     policy.general_settings = None;
                     let mut registry = BidderRegistry::new();

@@ -2189,14 +2189,15 @@ than cancelling this completed run or claiming its matrix was GREEN.
   Use the existing discovery fixtures and config unit owner, with exact/
   Unicode-folded names, a middle-of-list public bidder collision, unrelated
   adjacent positives and every role. Independently vary feature exclusion,
-  adapter exclusion and reference-only disposition. The generated identity
+  partial-adapter refusal and reference-only disposition. The generated identity
   table must use all discovered definitions, not linked factories; this table
   is data only and grants no serving eligibility. First publish the pure
   discovery guard scaffold and the source-output control; keep the build,
   host-alias and request-alias callers unwired until intended hosted RED.
   Reuse the existing copied-core settings workspace for a real build control:
-  after executing the copied-core contract, add a reference-only, off-adapter
+  after executing the copied-core contract, add a reference-only, all-adapter
   noncolliding General declaration and require a successful library build.
+  Maintainer amendment, 2027-01-01: partial adapter declarations now refuse discovery until CLI authoring is target-aware. Replace the former off-adapter linked-membership positive with refusal controls independently omitting each of the four adapters; retain all feature/factory/namespace controls. All valid fixture declarations, including reference-only owners, name all four adapters. No target-aware compatibility path is retained.
   Replace only that owned fixture with a reference-only `fake_wire_base`
   declaration, first asserting the public bidder definition is present, and
   require the fixed namespace refusal from the real provider build. Remove

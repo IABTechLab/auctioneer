@@ -204,8 +204,7 @@ impl SelectionProgram {
             Self::Continue => Ok(()),
             Self::Keep(index) => actions.restrict_to(&[index]),
             Self::Exclude(index) => actions.exclude(&[index]),
-            Self::Error => Err(GeneralError::InvalidAction),
-            Self::VerifyBlockingReceivers(_) => Err(GeneralError::InvalidAction),
+            Self::Error | Self::VerifyBlockingReceivers(_) => Err(GeneralError::InvalidAction),
             Self::IgnoreInvalid(index) => {
                 let _ignored = actions.exclude(&[index]);
                 Ok(())

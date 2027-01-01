@@ -102,10 +102,18 @@ impl PreparedState {
             projection.summary,
             settings,
             recipients,
-            limits,
+            analytics_limits(&limits, &self.host),
             maximum_sync_duration,
         ))
     }
+}
+
+fn analytics_limits(envelope: &ResolvedIsolateLimits, host: &HostConfig) -> ResolvedIsolateLimits {
+    let mut limits = crate::config::resolve::limits_for_request(envelope, host);
+    limits.max_outbound_requests = u32::try_from(host.resource_limits.max_outbound_requests)
+        .unwrap_or(u32::MAX)
+        .min(envelope.max_outbound_requests);
+    limits
 }
 
 fn admit_analytics(
@@ -231,7 +239,7 @@ impl<'host> PreparedAuction<'host> {
                     (Some(input), Some(admission), Some(projection)) => state
                         .analytics_payload(
                             projection,
-                            state.host.resource_limits,
+                            services.resources.inputs().limits,
                             input.resources().envelope().maximum_sync_duration,
                         )
                         .map(|payload| admission.bind_owned(payload)),
@@ -244,6 +252,37 @@ impl<'host> PreparedAuction<'host> {
                 AuctionFailureReason::Engine(error),
                 self.funding,
             )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::analytics_limits;
+    use crate::test_support::boot_parity_fixture;
+
+    #[test]
+    fn analytics_uses_lower_policy_caps_without_widening_the_installed_envelope() {
+        let envelope =
+            boot_parity_fixture::profile_for_adapter("unequal_explicit_caps", "axum").limits;
+        assert_eq!(envelope.max_outbound_requests, 2);
+        assert_eq!(envelope.max_outbound_request_bytes, 0x0004_0000);
+        for (requests, bytes, expected_requests, expected_bytes) in [
+            (1, u64::MAX, 1, 0x0004_0000),
+            (usize::MAX, 1_024, 2, 1_024),
+            (usize::MAX, u64::MAX, 2, 0x0004_0000),
+        ] {
+            let mut host = auctioneer_config_data::product_host_default().clone();
+            host.resource_limits.max_outbound_requests = requests;
+            host.resource_limits.max_outbound_request_bytes = bytes;
+            let limits = analytics_limits(&envelope, &host);
+            assert_eq!(limits.max_outbound_requests, expected_requests);
+            assert_eq!(limits.max_outbound_request_bytes, expected_bytes);
+            assert_eq!(
+                limits.max_concurrent_auctions,
+                envelope.max_concurrent_auctions
+            );
+            assert_eq!(limits.aux_route_peak_bytes, envelope.aux_route_peak_bytes);
         }
     }
 }

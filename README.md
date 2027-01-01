@@ -171,7 +171,7 @@ certificate; no shipped adapter is declared module-ready by the native fixture.
 
 Module operator diagnostics use the `auctioneer::modules` log target and bounded
 fixed messages and compiled module keys, never rejected config values or request aliases. Most messages
-are reason names; the three quoted sentence messages below are also fixed:
+are reason names; the quoted sentence messages below are also fixed:
 
 | Reason | Operator action |
 | --- | --- |
