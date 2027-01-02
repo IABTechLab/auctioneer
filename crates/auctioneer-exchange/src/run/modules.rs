@@ -13,7 +13,7 @@ use crate::fanout::TransportReach;
 use crate::general::execution::{
     FinalOutcome, GeneralExecution, GeneralExecutionError, GeneralExecutionInput, GeneralWarning,
     GeneralWarningKind, ProcessedDecision, ReceiverOutcome, ScopedBid,
-    candidate_metadata_supported,
+    candidate_metadata_supported, record_engine_failure,
 };
 use crate::module_timing::{EnrichedConstruction, ModuleTimingError, request_stage_cutoff};
 use crate::response::{BidderResultBundle, ErrorEntry};
@@ -220,10 +220,14 @@ impl EnrichmentConstruction {
         }
     }
 
-    pub(super) fn check_dispatch(self, now: MonotonicInstant) -> Result<(), ModuleTimingError> {
+    pub(super) fn check_dispatch(
+        self,
+        now: MonotonicInstant,
+        has_calls: bool,
+    ) -> Result<(), ModuleTimingError> {
         match self {
-            Self::Skipped => Ok(()),
-            Self::Ready(stamp) => stamp.check_dispatch(now).map(|_tmax| ()),
+            Self::Ready(stamp) if has_calls => stamp.check_dispatch(now).map(|_tmax| ()),
+            Self::Skipped | Self::Ready(_) => Ok(()),
             Self::WindowUnavailable => Err(ModuleTimingError::WindowUnavailable),
         }
     }
@@ -291,7 +295,7 @@ impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
             Err(_error) => {
                 self.reject_general = true;
                 if !general_host_answer_missing(input) {
-                    crate::general::execution::record_engine_failure(
+                    record_engine_failure(
                         input.ctx.clock,
                         resolved.deadline,
                         GeneralStage::ProcessedAuctionRequest,
@@ -2092,7 +2096,7 @@ mod tests {
         assert_eq!(outbound.deadline.deadline_at, original.deadline.deadline_at);
         assert!(!EnrichmentConstruction::WindowUnavailable.permits_construction());
         assert_eq!(
-            EnrichmentConstruction::WindowUnavailable.check_dispatch(now),
+            EnrichmentConstruction::WindowUnavailable.check_dispatch(now, true),
             Err(ModuleTimingError::WindowUnavailable)
         );
         assert!(EnrichmentConstruction::Skipped.permits_construction());
@@ -2102,7 +2106,45 @@ mod tests {
                 .bidder_visible_tmax_ms,
             100
         );
-        assert_eq!(EnrichmentConstruction::Skipped.check_dispatch(now), Ok(()));
+        assert_eq!(
+            EnrichmentConstruction::Skipped.check_dispatch(now, true),
+            Ok(())
+        );
+        assert_eq!(
+            EnrichmentConstruction::Skipped.check_dispatch(now, false),
+            Ok(())
+        );
+        assert_eq!(
+            EnrichmentConstruction::WindowUnavailable.check_dispatch(now, false),
+            Err(ModuleTimingError::WindowUnavailable)
+        );
+    }
+
+    #[test]
+    fn empty_ready_batch_does_not_consume_a_dispatch_window() {
+        let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
+        let start = clock.now_monotonic();
+        let deadline = start.checked_add(Duration::from_millis(100)).unwrap();
+        let finished = start.checked_add(Duration::from_millis(55)).unwrap();
+        for has_calls in [true, false] {
+            let stamp = EnrichedConstruction::at_entry(
+                deadline,
+                start.checked_add(Duration::from_millis(25)).unwrap(),
+                Duration::from_millis(17),
+                Duration::from_millis(29),
+                100,
+            )
+            .unwrap();
+            assert!(finished < deadline);
+            assert_eq!(
+                EnrichmentConstruction::Ready(stamp).check_dispatch(finished, has_calls),
+                if has_calls {
+                    Err(ModuleTimingError::ConstructionAllowanceExceeded)
+                } else {
+                    Ok(())
+                }
+            );
+        }
     }
 
     #[test]

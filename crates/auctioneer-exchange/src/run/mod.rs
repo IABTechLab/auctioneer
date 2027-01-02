@@ -47,6 +47,7 @@ use crate::{
     tmax::{TmaxResolution, resolve_tmax},
     validate_endpoint::BoundEndpointValidator,
 };
+use auctioneer_config_data::modules::GeneralStage;
 use auctioneer_config_data::types::{
     BidderInfo, Compression as CfgCompression, IpKeepBits, MediaType,
 };
@@ -634,12 +635,8 @@ pub async fn run_auction(
     append_bidder_debug_warnings(debug.permission, &slots, aliases, ctx.bidders, &mut bundles);
     let expected_results = calls.len();
 
-    if (!calls.is_empty()
-        || matches!(
-            &enriched_construction,
-            modules::EnrichmentConstruction::WindowUnavailable
-        ))
-        && let Err(reason) = enriched_construction.check_dispatch(ctx.clock.now_monotonic())
+    if let Err(reason) =
+        enriched_construction.check_dispatch(ctx.clock.now_monotonic(), !calls.is_empty())
     {
         modules::log_dispatch_refusal(reason, ctx.clock, deadline);
         // These finalized calls never reached fanout. Do not publish their
@@ -1578,9 +1575,9 @@ fn run_receiver_stage(
             Err(error) => (stage.driver.take_receiver_outcome(), Some(error)),
         };
         if failure.is_some_and(|error| error != GeneralExecutionError::Expired) {
-            stage.driver.record_engine_failure(
-                auctioneer_config_data::modules::GeneralStage::BidderRequest,
-            );
+            stage
+                .driver
+                .record_engine_failure(GeneralStage::BidderRequest);
         }
         let mut rejected = failure.is_some();
         if let Some(completed) = outcome {

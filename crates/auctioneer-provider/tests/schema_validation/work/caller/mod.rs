@@ -2893,6 +2893,14 @@ fn module_seam_bindings(parsed: &ParsedSources) -> Result<(), Refusal> {
         actual,
         &declaration,
     )?;
+    imports(
+        parsed,
+        Owner::Context(SourceRole::ExchangeRun),
+        &[(
+            "GeneralStage",
+            "auctioneer_config_data::modules::GeneralStage",
+        )],
+    )?;
     module_request_imports(parsed)?;
     module_execution_imports(parsed)?;
     for unit in [
@@ -2923,6 +2931,10 @@ fn module_request_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
             (
                 "GeneralExecutionInput",
                 "crate::general::execution::GeneralExecutionInput",
+            ),
+            (
+                "record_engine_failure",
+                "crate::general::execution::record_engine_failure",
             ),
             (
                 "execute_enrichment",
@@ -3702,7 +3714,7 @@ fn request_general_recipe() -> syn::ImplItemFn {
             Err(_error) => {
                 self.reject_general = true;
                 if !general_host_answer_missing(input) {
-                    crate::general::execution::record_engine_failure(
+                    record_engine_failure(
                         input.ctx.clock,
                         resolved.deadline,
                         GeneralStage::ProcessedAuctionRequest,
@@ -4227,10 +4239,14 @@ fn enrichment_construction_handoff_recipe() -> syn::ItemImpl {
                     deadline: original.deadline,
                 }
             }
-            pub(super) fn check_dispatch(self, now: MonotonicInstant) -> Result<(), ModuleTimingError> {
+            pub(super) fn check_dispatch(
+                self,
+                now: MonotonicInstant,
+                has_calls: bool,
+            ) -> Result<(), ModuleTimingError> {
                 match self {
-                    Self::Skipped => Ok(()),
-                    Self::Ready(stamp) => stamp.check_dispatch(now).map(|_tmax| ()),
+                    Self::Ready(stamp) if has_calls => stamp.check_dispatch(now).map(|_tmax| ()),
+                    Self::Skipped | Self::Ready(_) => Ok(()),
                     Self::WindowUnavailable => Err(ModuleTimingError::WindowUnavailable),
                 }
             }
@@ -4410,9 +4426,8 @@ fn dispatch_fence_recipe(block: &syn::Block) -> Result<(), Refusal> {
 #[rustfmt::skip]
 fn dispatch_pair_recipe() -> syn::Block {
     syn::parse_quote! {{
-        if (!calls.is_empty()
-            || matches!(&enriched_construction, modules::EnrichmentConstruction::WindowUnavailable))
-            && let Err(reason) = enriched_construction.check_dispatch(ctx.clock.now_monotonic())
+        if let Err(reason) =
+            enriched_construction.check_dispatch(ctx.clock.now_monotonic(), !calls.is_empty())
         {
             modules::log_dispatch_refusal(reason, ctx.clock, deadline);
             debug.discard_unsent(&mut bundles);
@@ -5511,9 +5526,7 @@ fn receiver_invocation_recipe() -> syn::Block {
                 Err(error) => (stage.driver.take_receiver_outcome(), Some(error)),
             };
             if failure.is_some_and(|error| error != GeneralExecutionError::Expired) {
-                stage.driver.record_engine_failure(
-                    auctioneer_config_data::modules::GeneralStage::BidderRequest,
-                );
+                stage.driver.record_engine_failure(GeneralStage::BidderRequest);
             }
             let mut rejected = failure.is_some();
             if let Some(completed) = outcome {
@@ -14091,10 +14104,7 @@ pub(super) mod tests {
             )))
         );
         let guard: syn::ExprIf = syn::parse_quote! {
-            if (!calls.is_empty()
-                || matches!(&enriched_construction, modules::EnrichmentConstruction::WindowUnavailable))
-                && let Err(reason) = #check
-            {}
+            if let Err(reason) = #check {}
         };
         let mut candidates = block.stmts.iter().filter_map(|statement| {
             if let syn::Stmt::Expr(syn::Expr::If(branch), None) = statement
@@ -14107,15 +14117,11 @@ pub(super) mod tests {
         });
         let matched_guard = candidates.next().unwrap();
         assert!(candidates.next().is_none());
-        let mut checks_empty_batch: syn::ExprIf = syn::parse_quote! {
-            if let Err(reason) = #check {}
-        };
-        checks_empty_batch.then_branch = matched_guard.then_branch.clone();
         let spurious_empty_timeout = module_expression_control(
             run,
             "run_auction",
-            syn::Expr::If(matched_guard.clone()),
-            syn::Expr::If(checks_empty_batch),
+            syn::parse_quote!(!calls.is_empty()),
+            syn::parse_quote!(true),
         );
         assert_eq!(
             super::enriched_tmax_gate(
