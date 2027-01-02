@@ -173,6 +173,12 @@ Module operator diagnostics use the `auctioneer::modules` log target and bounded
 fixed messages and compiled module keys, never rejected config values or request aliases. Most messages
 are reason names; the quoted sentence messages below are also fixed:
 
+General hook diagnostics emit once per reason/stage/compiled owner per auction;
+engine refusals emit once per stage. Response warnings remain per receiver.
+After the original deadline, request-stage engine diagnostics are silent, but
+raw, aggregate and final-stage failures remain visible because those stages
+still process returned bids.
+
 | Reason | Operator action |
 | --- | --- |
 | `module_qualification_unavailable` | Supply accepted facts for this adapter, selected modules and settings. |
