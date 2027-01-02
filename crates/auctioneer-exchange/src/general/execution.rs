@@ -34,6 +34,7 @@ use auctioneer_runtime::{
     ChargeKind, Clock, MonotonicInstant, Reservation, checked_allocation_capacity,
 };
 use serde_json::{Map, Value};
+use std::cell::Cell;
 use std::ptr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -122,6 +123,8 @@ pub(crate) struct GeneralWarning {
     pub stage: GeneralStage,
     pub receiver_index: Option<usize>,
     pub kind: GeneralWarningKind,
+    // Retain every wire warning; only the first owner/stage/reason emits a log.
+    pub emit_diagnostic: bool,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -162,7 +165,9 @@ pub(crate) struct GeneralExecution<'run, 'budget> {
     projection: ProjectionBinding<'run, 'budget>,
     maximum_sync_duration: Duration,
     instances: GeneralInstances<'run>,
-    disclosures: Vec<(&'static GeneralRegistration, GeneralDisclosure)>,
+    // Five stages times four diagnostic reasons fit in each granted owner's word.
+    disclosures: Vec<(&'static GeneralRegistration, GeneralDisclosure, Cell<u32>)>,
+    engine_diagnostics: Cell<u8>,
     initialized: bool,
     blocking: Vec<RetainedBlocking>,
     pending_processed: Option<ProcessedOutcome>,
@@ -227,6 +232,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
             maximum_sync_duration: input.resources.envelope().maximum_sync_duration,
             instances,
             disclosures: Vec::with_capacity(capacity),
+            engine_diagnostics: Cell::new(0),
             initialized: false,
             blocking: Vec::new(),
             pending_processed: None,
@@ -260,7 +266,17 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
                 warnings,
             });
         }
-        if self.disclosures.is_empty() {
+        if ![
+            GeneralStage::ProcessedAuctionRequest,
+            GeneralStage::BidderRequest,
+        ]
+        .iter()
+        .any(|stage| {
+            self.plan
+                .for_stage(*stage)
+                .iter()
+                .any(|owner| self.grant(owner).is_some())
+        }) {
             return Ok(ProcessedOutcome {
                 decision: ProcessedDecision::Continue,
                 keep: identity(entries.len())?,
@@ -280,9 +296,11 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
             warnings,
         };
         if let Err(error) = self.processed_stages(request, entries, &mut outcome) {
+            self.mark_diagnostics(&mut outcome.warnings);
             self.pending_processed = Some(outcome);
             return Err(error);
         }
+        self.mark_diagnostics(&mut outcome.warnings);
         Ok(outcome)
     }
 
@@ -373,9 +391,11 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
             disclosure,
             &mut outcome,
         ) {
+            self.mark_diagnostics(&mut outcome.warnings);
             self.pending_receiver = Some(outcome);
             return Err(error);
         }
+        self.mark_diagnostics(&mut outcome.warnings);
         Ok(outcome)
     }
 
@@ -389,7 +409,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         DerivedReadSet::from_requirements(
             self.disclosures
                 .iter()
-                .flat_map(|(owner, _)| owner.stages.iter())
+                .flat_map(|(owner, _, _)| owner.stages.iter())
                 .flat_map(|stage| stage.facts.iter()),
         )
     }
@@ -532,6 +552,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
                 )?;
             }
         }
+        self.mark_diagnostics(&mut warnings);
         Ok(FinalOutcome { warnings })
     }
 
@@ -564,7 +585,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
                 .general_decision(owner.key, answer)
                 .map_err(|_error| GeneralExecutionError::InvalidInput)?
             {
-                GeneralDecision::Run(grant) => disclosures.push((owner, grant)),
+                GeneralDecision::Run(grant) => disclosures.push((owner, grant, Cell::new(0))),
                 GeneralDecision::HostSkipped => {
                     add_warning(
                         warnings,
@@ -726,7 +747,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
     fn grant(&self, owner: &'static GeneralRegistration) -> Option<GeneralDisclosure> {
         self.disclosures
             .iter()
-            .find_map(|(registered, grant)| ptr::eq(*registered, owner).then_some(*grant))
+            .find_map(|(registered, grant, _)| ptr::eq(*registered, owner).then_some(*grant))
     }
 
     fn require_initialized(&self) -> Result<(), GeneralExecutionError> {
@@ -750,7 +771,44 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
     }
 
     pub(crate) fn record_engine_failure(&self, stage: GeneralStage) {
-        record_engine_failure(self.clock, self.deadline, stage);
+        let bit = 1_u8 << diagnostic_stage(stage);
+        if self.engine_diagnostics.get() & bit == 0 {
+            self.engine_diagnostics
+                .set(self.engine_diagnostics.get() | bit);
+            record_engine_failure(self.clock, self.deadline, stage);
+        }
+    }
+
+    fn first_diagnostic(&self, owner: &str, stage: GeneralStage, kind: GeneralWarningKind) -> bool {
+        let reason = match kind {
+            GeneralWarningKind::RequiredFactsUnavailable => 0,
+            GeneralWarningKind::CallbackFailed => 1,
+            GeneralWarningKind::InvalidAction => 2,
+            GeneralWarningKind::WorkLimitExceeded => 3,
+            GeneralWarningKind::HostUnavailable
+            | GeneralWarningKind::HostExecutionDenied
+            | GeneralWarningKind::PreDispatchDrop => return false,
+        };
+        let Some((_, _, emitted)) = self
+            .disclosures
+            .iter()
+            .find(|(entry, _, _)| entry.key == owner)
+        else {
+            return false;
+        };
+        let bit = 1_u32 << (u32::from(diagnostic_stage(stage)) * 4 + reason);
+        let first = emitted.get() & bit == 0;
+        emitted.set(emitted.get() | bit);
+        first
+    }
+
+    fn mark_diagnostics(&self, warnings: &mut [GeneralWarning]) {
+        let now = self.clock.now_monotonic();
+        for warning in warnings {
+            warning.emit_diagnostic = (diagnostic_stage(warning.stage) >= 2
+                || now < self.deadline.deadline_at)
+                && self.first_diagnostic(warning.owner, warning.stage, warning.kind);
+        }
     }
 
     fn request_finished(
@@ -765,6 +823,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         if now < self.deadline.deadline_at
             && fence.is_err()
             && within_work.as_ref().is_ok_and(|within| !within)
+            && self.first_diagnostic(owner.key, stage, GeneralWarningKind::WorkLimitExceeded)
         {
             log::warn!(target: "auctioneer::modules", "general_work_limit_exceeded; stage={stage:?}; owner={}", owner.key);
         }
@@ -991,6 +1050,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
                 )?,
             }
         }
+        self.mark_diagnostics(&mut outcome.warnings);
         Ok(outcome)
     }
 
@@ -1154,6 +1214,7 @@ fn add_warning(
         stage,
         receiver_index,
         kind,
+        emit_diagnostic: true,
     });
     Ok(())
 }
@@ -1993,7 +2054,7 @@ pub(super) const fn layouts() -> [super::LayoutRow; 19] {
         super::layout::<RetainedBlocking>("RetainedBlocking"),
         super::layout::<BlockingBacking<'static>>("BlockingBacking"),
         super::layout::<RootReferences<'static>>("RootReferences"),
-        super::layout::<(&'static GeneralRegistration, GeneralDisclosure)>(
+        super::layout::<(&'static GeneralRegistration, GeneralDisclosure, Cell<u32>)>(
             "GeneralDisclosureEntry",
         ),
     ]
@@ -2004,8 +2065,22 @@ pub(crate) fn record_engine_failure(
     deadline: AuctionDeadline,
     stage: GeneralStage,
 ) {
-    if clock.now_monotonic() < deadline.deadline_at {
+    if !matches!(
+        stage,
+        GeneralStage::ProcessedAuctionRequest | GeneralStage::BidderRequest
+    ) || clock.now_monotonic() < deadline.deadline_at
+    {
         log::warn!(target: "auctioneer::modules", "general_engine_unavailable; stage={stage:?}");
+    }
+}
+
+fn diagnostic_stage(stage: GeneralStage) -> u8 {
+    match stage {
+        GeneralStage::ProcessedAuctionRequest => 0,
+        GeneralStage::BidderRequest => 1,
+        GeneralStage::RawBidderResponse => 2,
+        GeneralStage::AllProcessedBidResponses => 3,
+        GeneralStage::AuctionResponse => 4,
     }
 }
 
@@ -2058,6 +2133,7 @@ mod tests {
         RequestConstructionCosts, ResolvedIsolateLimits, TargetPlatformConstants,
     };
     use serde_json::json;
+    use std::cell::Cell;
     use std::io::{self, Write as _};
     use std::{
         ptr, slice,
@@ -2371,12 +2447,13 @@ mod tests {
         instances: GeneralInstances<'run>,
     ) -> GeneralExecution<'run, 'static> {
         let privacy = PrivacyContext::allow_all_no_scrub();
-        let mut disclosures: Vec<(&'static GeneralRegistration, GeneralDisclosure)> = Vec::new();
+        let mut disclosures: Vec<(&'static GeneralRegistration, GeneralDisclosure, Cell<u32>)> =
+            Vec::new();
         if ready {
             for owner in plan_entries(checked) {
                 if disclosures
                     .iter()
-                    .any(|(existing, _)| ptr::eq(ptr::from_ref(*existing), ptr::from_ref(owner)))
+                    .any(|(existing, _, _)| ptr::eq(ptr::from_ref(*existing), ptr::from_ref(owner)))
                 {
                     continue;
                 }
@@ -2386,7 +2463,7 @@ mod tests {
                 else {
                     panic!("permissive component control must allow General");
                 };
-                disclosures.push((owner, grant));
+                disclosures.push((owner, grant, Cell::new(0)));
             }
         }
         let costs = construction_costs();
@@ -2412,6 +2489,7 @@ mod tests {
             maximum_sync_duration: Duration::from_millis(17),
             instances,
             disclosures,
+            engine_diagnostics: Cell::new(0),
             initialized: ready,
             blocking: Vec::new(),
             pending_processed: None,
@@ -3927,10 +4005,114 @@ mod tests {
         });
         testing_logger::setup();
         clock.advance(Duration::from_millis(100));
-        for stage in stages {
+        for stage in [
+            GeneralStage::ProcessedAuctionRequest,
+            GeneralStage::BidderRequest,
+        ] {
             super::record_engine_failure(&clock, deadline, stage);
         }
         testing_logger::validate(|captured| assert!(captured.is_empty()));
+    }
+
+    #[test]
+    fn receiver_and_raw_diagnostics_deduplicate_across_invocations_not_auctions() {
+        for _auction in 0..2 {
+            let checked = plan([&[], &[2, 7], &[2], &[], &[]]);
+            let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+            let deadline = clock
+                .now_monotonic()
+                .checked_add(Duration::from_millis(100))
+                .unwrap();
+            let receiver_hook = |_facts: &BidderFacts<'_>, _actions: &mut dyn BidderActions| {
+                Err(GeneralError::UnsupportedStage)
+            };
+            let raw_hook = |_facts: &RawResponseFacts<'_>,
+                            _actions: &mut dyn RawResponseActions| {
+                Err(GeneralError::UnsupportedStage)
+            };
+            let instances = GeneralInstances::component_controls(vec![
+                (
+                    &OWNERS[7],
+                    Box::new(FakeGeneral {
+                        bidder: Some(&receiver_hook),
+                        ..FakeGeneral::default()
+                    }),
+                ),
+                (
+                    &OWNERS[2],
+                    Box::new(FakeGeneral {
+                        raw_response: Some(&raw_hook),
+                        bidder: Some(&receiver_hook),
+                        ..FakeGeneral::default()
+                    }),
+                ),
+            ]);
+            let mut execution = component_driver(&checked, &clock, deadline, true, instances);
+            let mut input = request();
+            for (index, requested) in ["fake_first", "fake_second"].into_iter().enumerate() {
+                let receiver = ReceiverFacts {
+                    original_index: index,
+                    requested,
+                    canonical: "fake_bidder",
+                };
+                let outcome = execution
+                    .receiver(&mut input, &receiver, &[0], disclosure(GeoMode::Pass))
+                    .unwrap();
+                assert_eq!(
+                    outcome
+                        .warnings
+                        .iter()
+                        .map(|warning| warning.owner)
+                        .collect::<Vec<_>>(),
+                    ["fake_driver_response", "fake_driver_receiver"]
+                );
+                assert!(
+                    outcome
+                        .warnings
+                        .iter()
+                        .all(|warning| warning.kind == GeneralWarningKind::CallbackFailed
+                            && warning.emit_diagnostic == (index == 0))
+                );
+                let raw = execution.raw(&receiver, &[]).unwrap();
+                assert_eq!(raw.warnings.len(), 1);
+                assert_eq!(raw.warnings[0].kind, GeneralWarningKind::CallbackFailed);
+                assert_eq!(raw.warnings[0].emit_diagnostic, index == 0);
+            }
+            assert!(execution.first_diagnostic(
+                OWNERS[7].key,
+                GeneralStage::BidderRequest,
+                GeneralWarningKind::InvalidAction
+            ));
+            assert!(execution.first_diagnostic(
+                OWNERS[2].key,
+                GeneralStage::RawBidderResponse,
+                GeneralWarningKind::InvalidAction
+            ));
+            testing_logger::setup();
+            for _receiver in 0..2 {
+                execution.record_engine_failure(GeneralStage::BidderRequest);
+            }
+            clock.advance(Duration::from_millis(100));
+            for _receiver in 0..2 {
+                execution.record_engine_failure(GeneralStage::RawBidderResponse);
+            }
+            execution.record_engine_failure(GeneralStage::ProcessedAuctionRequest);
+            testing_logger::validate(|captured| {
+                assert_eq!(
+                    captured
+                        .iter()
+                        .map(|row| row.body.as_str())
+                        .collect::<Vec<_>>(),
+                    [
+                        "general_engine_unavailable; stage=BidderRequest",
+                        "general_engine_unavailable; stage=RawBidderResponse"
+                    ]
+                );
+                assert!(captured.iter().all(
+                    |row| row.target == "auctioneer::modules" && row.level == log::Level::Warn
+                ));
+            });
+        }
     }
 
     #[test]

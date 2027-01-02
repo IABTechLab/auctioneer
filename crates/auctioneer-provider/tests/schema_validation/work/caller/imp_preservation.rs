@@ -2174,6 +2174,7 @@ fn execution_new_recipe() -> syn::ImplItemFn {
             maximum_sync_duration: input.resources.envelope().maximum_sync_duration,
             instances,
             disclosures: Vec::with_capacity(capacity),
+            engine_diagnostics: Cell::new(0),
             initialized: false,
             blocking: Vec::new(),
             pending_processed: None,
@@ -2212,7 +2213,13 @@ fn execution_processed_recipe() -> syn::ImplItemFn {
                 warnings,
             });
         }
-        if self.disclosures.is_empty() {
+        if ![
+            GeneralStage::ProcessedAuctionRequest,
+            GeneralStage::BidderRequest,
+        ]
+        .iter()
+        .any(|stage| self.plan.for_stage(*stage).iter().any(|owner| self.grant(owner).is_some()))
+        {
             return Ok(ProcessedOutcome {
                 decision: ProcessedDecision::Continue,
                 keep: identity(entries.len())?,
@@ -2232,9 +2239,11 @@ fn execution_processed_recipe() -> syn::ImplItemFn {
             warnings,
         };
         if let Err(error) = self.processed_stages(request, entries, &mut outcome) {
+            self.mark_diagnostics(&mut outcome.warnings);
             self.pending_processed = Some(outcome);
             return Err(error);
         }
+        self.mark_diagnostics(&mut outcome.warnings);
         Ok(outcome)
     }
     }
@@ -2329,9 +2338,11 @@ fn execution_receiver_recipe() -> syn::ImplItemFn {
             disclosure,
             &mut outcome,
         ) {
+            self.mark_diagnostics(&mut outcome.warnings);
             self.pending_receiver = Some(outcome);
             return Err(error);
         }
+        self.mark_diagnostics(&mut outcome.warnings);
         Ok(outcome)
     }
     }
@@ -2422,7 +2433,7 @@ fn execution_initialize_recipe() -> syn::ImplItemFn {
                 .general_decision(owner.key, answer)
                 .map_err(|_error| GeneralExecutionError::InvalidInput)?
             {
-                GeneralDecision::Run(grant) => disclosures.push((owner, grant)),
+                GeneralDecision::Run(grant) => disclosures.push((owner, grant, Cell::new(0))),
                 GeneralDecision::HostSkipped => {
                     add_warning(
                         warnings,
@@ -2586,7 +2597,7 @@ fn execution_grant_recipe() -> syn::ImplItemFn {
     fn grant(&self, owner: &'static GeneralRegistration) -> Option<GeneralDisclosure> {
         self.disclosures
             .iter()
-            .find_map(|(registered, grant)| ptr::eq(*registered, owner).then_some(*grant))
+            .find_map(|(registered, grant, _)| ptr::eq(*registered, owner).then_some(*grant))
     }
     }
 }
@@ -2641,6 +2652,7 @@ fn execution_request_finished_recipe() -> syn::ImplItemFn {
         if now < self.deadline.deadline_at
             && fence.is_err()
             && within_work.as_ref().is_ok_and(|within| !within)
+            && self.first_diagnostic(owner.key, stage, GeneralWarningKind::WorkLimitExceeded)
         {
             log::warn!(target: "auctioneer::modules", "general_work_limit_exceeded; stage={stage:?}; owner={}", owner.key);
         }
@@ -2654,7 +2666,11 @@ fn execution_request_finished_recipe() -> syn::ImplItemFn {
 fn execution_failure_log_recipe() -> syn::ImplItemFn {
     syn::parse_quote! {
     pub(crate) fn record_engine_failure(&self, stage: GeneralStage) {
-        record_engine_failure(self.clock, self.deadline, stage);
+        let bit = 1_u8 << diagnostic_stage(stage);
+        if self.engine_diagnostics.get() & bit == 0 {
+            self.engine_diagnostics.set(self.engine_diagnostics.get() | bit);
+            record_engine_failure(self.clock, self.deadline, stage);
+        }
     }
     }
 }
@@ -2667,10 +2683,58 @@ pub(crate) fn record_engine_failure(
     deadline: AuctionDeadline,
     stage: GeneralStage,
 ) {
-    if clock.now_monotonic() < deadline.deadline_at {
+    if !matches!(stage, GeneralStage::ProcessedAuctionRequest | GeneralStage::BidderRequest)
+        || clock.now_monotonic() < deadline.deadline_at
+    {
         log::warn!(target: "auctioneer::modules", "general_engine_unavailable; stage={stage:?}");
     }
 }
+fn diagnostic_stage(stage: GeneralStage) -> u8 {
+    match stage {
+        GeneralStage::ProcessedAuctionRequest => 0,
+        GeneralStage::BidderRequest => 1,
+        GeneralStage::RawBidderResponse => 2,
+        GeneralStage::AllProcessedBidResponses => 3,
+        GeneralStage::AuctionResponse => 4,
+    }
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_first_diagnostic_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn first_diagnostic(&self, owner: &str, stage: GeneralStage, kind: GeneralWarningKind) -> bool {
+        let reason = match kind {
+            GeneralWarningKind::RequiredFactsUnavailable => 0,
+            GeneralWarningKind::CallbackFailed => 1,
+            GeneralWarningKind::InvalidAction => 2,
+            GeneralWarningKind::WorkLimitExceeded => 3,
+            GeneralWarningKind::HostUnavailable
+            | GeneralWarningKind::HostExecutionDenied
+            | GeneralWarningKind::PreDispatchDrop => return false,
+        };
+        let Some((_, _, emitted)) = self.disclosures.iter().find(|(entry, _, _)| entry.key == owner) else {
+            return false;
+        };
+        let bit = 1_u32 << (u32::from(diagnostic_stage(stage)) * 4 + reason);
+        let first = emitted.get() & bit == 0;
+        emitted.set(emitted.get() | bit);
+        first
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_mark_diagnostics_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn mark_diagnostics(&self, warnings: &mut [GeneralWarning]) {
+        let now = self.clock.now_monotonic();
+        for warning in warnings {
+            warning.emit_diagnostic = (diagnostic_stage(warning.stage) >= 2 || now < self.deadline.deadline_at)
+                && self.first_diagnostic(warning.owner, warning.stage, warning.kind);
+        }
+    }
     }
 }
 
@@ -3653,6 +3717,14 @@ fn execution_driver_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
         (
             "GeneralExecution::record_engine_failure",
             execution_failure_log_recipe(),
+        ),
+        (
+            "GeneralExecution::first_diagnostic",
+            execution_first_diagnostic_recipe(),
+        ),
+        (
+            "GeneralExecution::mark_diagnostics",
+            execution_mark_diagnostics_recipe(),
         ),
         ("GeneralExecution::within_work", execution_work_recipe()),
         (

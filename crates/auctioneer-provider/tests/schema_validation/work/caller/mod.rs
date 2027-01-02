@@ -2937,6 +2937,15 @@ fn module_request_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
                 "crate::general::execution::record_engine_failure",
             ),
             (
+                "GeneralWarning",
+                "crate::general::execution::GeneralWarning",
+            ),
+            (
+                "GeneralWarningKind",
+                "crate::general::execution::GeneralWarningKind",
+            ),
+            ("BidderName", "auctioneer_provider::BidderName"),
+            (
                 "execute_enrichment",
                 "crate::enrichment::execution::execute",
             ),
@@ -2990,6 +2999,7 @@ fn module_execution_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
             ("RootBacking", "super::root::RootBacking"),
             ("impression_facts", "super::impression::impression_facts"),
             ("build_data", "super::view::build_data"),
+            ("Cell", "std::cell::Cell"),
             (
                 "BidRequest",
                 "auctioneer_openrtb::types::bid_request::BidRequest",
@@ -4260,12 +4270,59 @@ fn enriched_tmax_gate(
     timing: &syn::File,
 ) -> Result<(), Refusal> {
     processed_enrichment_gate(block, modules)?;
+    module_function_group(
+        modules,
+        CallerUnit::ExchangeModules,
+        &policy_rejection_recipe(),
+    )?;
+    terminal_read_handoffs(block)?;
     let anchor = context_anchor(super::SourceRole::ExchangeRun, "run_auction");
     timing_recipes(timing)
         .map_err(|_error| shape(anchor.owner))
         .inspect_err(|_error| super::source_refusal("caller/module_timing", None))?;
     dispatch_fence_recipe(block)
         .inspect_err(|_error| super::source_refusal("caller/module_dispatch_fence", None))
+}
+
+#[derive(Default)]
+struct ModuleTerminalLiterals(Vec<syn::ExprStruct>);
+
+impl<'ast> syn::visit::Visit<'ast> for ModuleTerminalLiterals {
+    fn visit_expr_struct(&mut self, expression: &'ast syn::ExprStruct) {
+        if expression.path.is_ident("ModuleTerminal") {
+            self.0.push(expression.clone());
+        }
+        syn::visit::visit_expr_struct(self, expression);
+    }
+}
+
+fn terminal_read_handoffs(block: &syn::Block) -> Result<(), Refusal> {
+    let owner = Owner::Context(super::SourceRole::ExchangeRun);
+    let mut terminals = ModuleTerminalLiterals::default();
+    syn::visit::Visit::visit_block(&mut terminals, block);
+    // Five early exits and the ordinary completed-auction handoff.
+    if terminals.0.len() != 6 {
+        return Err(shape(owner));
+    }
+    for (index, actual) in terminals.0.iter().enumerate() {
+        let reads: syn::Expr = if index == 0 {
+            syn::parse_quote!(request_modules.reads)
+        } else {
+            syn::parse_quote!(general_reads)
+        };
+        let rejected = index == 0;
+        let expected: syn::ExprStruct = syn::parse_quote! {
+            ModuleTerminal {
+                privacy: &privacy,
+                reads: #reads,
+                host: frozen_module_host,
+                receivers: analytics_receivers.as_ref(),
+                general_rejected: #rejected,
+            }
+        };
+        same(owner, actual, &expected)?;
+    }
+    Ok(())
 }
 
 fn timing_recipes(file: &syn::File) -> Result<(), Refusal> {
@@ -4430,6 +4487,9 @@ fn dispatch_pair_recipe() -> syn::Block {
             enriched_construction.check_dispatch(ctx.clock.now_monotonic(), !calls.is_empty())
         {
             modules::log_dispatch_refusal(reason, ctx.clock, deadline);
+            capped.retain(|pbr| {
+                !modules::policy_rejected(module_scope.as_deref(), &receiver_warnings, &pbr.bidder)
+            });
             debug.discard_unsent(&mut bundles);
             drop(calls);
             drop(slots);
@@ -4472,6 +4532,26 @@ fn dispatch_pair_recipe() -> syn::Block {
             })?
         };
     }}
+}
+
+#[rustfmt::skip]
+fn policy_rejection_recipe() -> syn::File {
+    syn::parse_quote! {
+    pub(super) fn policy_rejected(
+        scope: Option<&OriginalModuleScope>,
+        warnings: &[GeneralWarning],
+        bidder: &BidderName,
+    ) -> bool {
+        scope.is_some_and(|original| {
+            warnings.iter().any(|warning| {
+                warning.kind == GeneralWarningKind::PreDispatchDrop
+                    && warning.receiver_index
+                        .and_then(|index| original.receivers.get(index))
+                        == Some(bidder)
+            })
+        })
+    }
+    }
 }
 
 fn receiver_module_gate(
@@ -13972,6 +14052,7 @@ pub(super) mod tests {
             ))),
         );
         assert_dispatch_stamp_refusals(&file, &modules, &timing);
+        assert_policy_timeout_and_terminal_refusals(&file, &modules, &timing);
         let changed_timing = module_expression_control(
             &timing,
             "EnrichedConstruction::at_entry",
@@ -13988,6 +14069,74 @@ pub(super) mod tests {
                 SourceRole::ExchangeRun
             )))
         );
+    }
+
+    fn assert_policy_timeout_and_terminal_refusals(
+        file: &syn::File,
+        modules: &syn::File,
+        timing: &syn::File,
+    ) {
+        let removed = module_expression_control(
+            file,
+            "run_auction",
+            syn::parse_quote!(capped.retain(|pbr| {
+                !modules::policy_rejected(module_scope.as_deref(), &receiver_warnings, &pbr.bidder)
+            })),
+            syn::parse_quote!(()),
+        );
+        assert!(
+            super::enriched_tmax_gate(&function(&removed, "run_auction"), modules, timing).is_err()
+        );
+        let changed = module_expression_control(
+            modules,
+            "policy_rejected",
+            syn::parse_quote!(warning.kind == GeneralWarningKind::PreDispatchDrop),
+            syn::parse_quote!(warning.kind == GeneralWarningKind::CallbackFailed),
+        );
+        assert_eq!(
+            super::enriched_tmax_gate(&function(file, "run_auction"), &changed, timing),
+            Err(Refusal::SourceShape(CallerUnit::ExchangeModules))
+        );
+        for target in 0..6 {
+            let mut block = function(file, "run_auction");
+            let mut control = LostTerminalReads {
+                target,
+                seen: 0,
+                changed: 0,
+            };
+            syn::visit_mut::VisitMut::visit_block_mut(&mut control, &mut block);
+            assert_eq!((control.seen, control.changed), (6, 1));
+            assert_eq!(
+                super::enriched_tmax_gate(&block, modules, timing),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+    }
+
+    struct LostTerminalReads {
+        target: usize,
+        seen: usize,
+        changed: usize,
+    }
+
+    impl syn::visit_mut::VisitMut for LostTerminalReads {
+        fn visit_expr_struct_mut(&mut self, expression: &mut syn::ExprStruct) {
+            if expression.path.is_ident("ModuleTerminal") {
+                if self.seen == self.target {
+                    let reads = expression
+                        .fields
+                        .iter_mut()
+                        .find(|field| field.member == syn::Member::Named(syn::parse_quote!(reads)))
+                        .unwrap();
+                    reads.expr = syn::parse_quote!(DerivedReadSet::default());
+                    self.changed += 1;
+                }
+                self.seen += 1;
+            }
+            syn::visit_mut::visit_expr_struct_mut(self, expression);
+        }
     }
 
     #[test]
@@ -14370,6 +14519,18 @@ pub(super) mod tests {
                 }),
             ),
             (3, "union_codes", indexed, linear),
+            (
+                2,
+                "GeneralExecution::first_diagnostic",
+                syn::parse_quote!(emitted.set(emitted.get() | bit)),
+                syn::parse_quote!(emitted.set(0)),
+            ),
+            (
+                2,
+                "GeneralExecution::mark_diagnostics",
+                syn::parse_quote!(diagnostic_stage(warning.stage) >= 2),
+                syn::parse_quote!(true),
+            ),
         ];
         for (index, name, original, replacement) in controls {
             let mut changed = files.clone();

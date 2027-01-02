@@ -5385,3 +5385,52 @@ output and unchanged caller input. Retain all small malformed/empty/code-set,
 proposal-capacity and atomic-discard controls. Do not add elapsed-time limits,
 dependencies, jobs, test targets, reservations or workload changes. Hosted
 GREEN and independent review remain required for the complete revised head.
+
+### Seven-finding review repair, 2027-01-02
+
+The prior complete GREEN is `de40383b`; it is not current-head acceptance.
+Keep the same spec, plan, workloads, limits and full hosted matrix. Address the
+seven open review threads together, without local Cargo execution:
+
+- [x] Publish tests-first `1479ff63` for response-only permission beside denied
+  request owners, response engine diagnostics after original expiry, and repeated
+  receiver warning delivery. Hosted secure owner at run `53266113493`, job
+  `164955855110`, reaches the intended three failures: `588 passed; 3 failed`,
+  exit 101. This is behavioral RED, not a setup failure.
+- [x] Publish tests-first `5a1b14d6` for a rejected receiver beside a slow receiver
+  and two early-analytics handoffs. Settings owner at run `53267255360`, job
+  `164959551338`, reaches `a rejected receiver is not its sibling's timeout`,
+  child `65 passed; 1 failed`, parent `26 passed; 1 failed`, exit 101. The two
+  later analytics rows have not run on that RED checkpoint.
+- [x] Implement request-stage grant selection independently of response-only
+  grants; preserve original auction expiry and the unqueried-host refusal.
+- [x] Keep response-stage engine diagnostics after expiry and deduplicate engine
+  diagnostics by stage and owner diagnostics by reason/stage/compiled owner
+  within each auction. Retain all per-receiver wire warnings and immediate
+  work-overrun diagnostics. Use inline words in the existing driver/disclosure
+  entries and actual layout witnesses, not a growing cache or fitted reserve.
+- [x] On the final construction fence only, use typed original receiver indices
+  and `PreDispatchDrop` records to exclude policy-rejected receivers from
+  synthetic timeout errors/status 101. Do not change genuine expiry exits.
+- [x] Retain the two new live rows: General reads IDs and rejects, or reaches
+  post-construction original expiry; both have an allowed analytics recipient
+  and an ID-denied recipient whose factory must not run. Require one allowed
+  dispatch only after successful completion and release of auction funding,
+  the correct outcome, and exact owned auxiliary-reservation release.
+  Compose the fixture's existing complete storage formulas for the actual two
+  analytics populations; this changes no production reserve or qualified
+  physical adapter domain.
+- [x] Extend existing source controls to all five early terminal handoffs plus
+  normal completion, and reject missing read unions, removed policy filtering
+  and diagnostic-state drift. Preserve all previous roster/refusal controls.
+- [x] Hoist scoped-bid receiver resolution out of the bid loop. Extend the
+  existing formatting step to the three other discovered provider roots;
+  add no job or test target.
+- [ ] Execute the complete fixing-head hosted matrix, including the two new
+  early analytics rows and ordinary/development source/lint owners. Record
+  actual output and any failures; no earlier GREEN substitutes for this head.
+- [ ] Publish result-backed dispositions in each original thread and obtain
+  current-head independent re-review. Leave thread resolution to REVIEWER.
+
+No approval, resolved thread, physical qualification or merge is inferred from
+these implementation checkboxes. The final CI and review gates remain open.

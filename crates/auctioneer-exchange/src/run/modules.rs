@@ -1017,6 +1017,22 @@ pub(super) fn receiver_warnings(
     Ok(())
 }
 
+pub(super) fn policy_rejected(
+    scope: Option<&OriginalModuleScope>,
+    warnings: &[GeneralWarning],
+    bidder: &BidderName,
+) -> bool {
+    scope.is_some_and(|original| {
+        warnings.iter().any(|warning| {
+            warning.kind == GeneralWarningKind::PreDispatchDrop
+                && warning
+                    .receiver_index
+                    .and_then(|index| original.receivers.get(index))
+                    == Some(bidder)
+        })
+    })
+}
+
 pub(super) struct ReceiverStage<'call, 'run, 'budget> {
     pub driver: &'call mut GeneralExecution<'run, 'budget>,
     pub original: &'call OriginalModuleScope,
@@ -1135,6 +1151,7 @@ pub(super) fn scoped_bids<'a>(
         return Err(invalid_scope());
     }
     ensure_slots::<ScopedBid<'_>>(ids.len())?;
+    let receiver = scope.receiver(name, aliases)?;
     bundle
         .bids
         .iter()
@@ -1147,7 +1164,11 @@ pub(super) fn scoped_bids<'a>(
                 .ok_or_else(invalid_scope)?;
             Ok(ScopedBid {
                 original_index: *original_index,
-                receiver: scope.receiver(name, aliases)?,
+                receiver: ReceiverFacts {
+                    original_index: receiver.original_index,
+                    requested: receiver.requested,
+                    canonical: receiver.canonical,
+                },
                 impression_index,
                 bid,
             })
@@ -1225,6 +1246,9 @@ fn warning_message(warning: &GeneralWarning) -> Option<&'static str> {
 }
 
 fn record_general_warning(warning: &GeneralWarning) {
+    if !warning.emit_diagnostic {
+        return;
+    }
     let diagnostic = match warning.kind {
         GeneralWarningKind::RequiredFactsUnavailable => Some("general_required_facts_unavailable"),
         GeneralWarningKind::CallbackFailed => Some("general_callback_failed"),
@@ -1246,8 +1270,17 @@ pub(super) fn append_warnings(
     bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
     prebid: &mut Vec<ErrorEntry>,
 ) -> Result<(), AuctionError> {
-    for warning in warnings {
-        record_general_warning(warning);
+    for (index, warning) in warnings.iter().enumerate() {
+        if warning.emit_diagnostic
+            && !warnings[..index].iter().any(|prior| {
+                prior.emit_diagnostic
+                    && prior.owner == warning.owner
+                    && prior.stage == warning.stage
+                    && prior.kind == warning.kind
+            })
+        {
+            record_general_warning(warning);
+        }
         let Some(message) = warning_message(warning) else {
             continue;
         };
@@ -2219,6 +2252,7 @@ mod tests {
                         stage: GeneralStage::AllProcessedBidResponses,
                         receiver_index: None,
                         kind,
+                        emit_diagnostic: true,
                     }],
                     &scope,
                     &mut budget,
@@ -2247,6 +2281,7 @@ mod tests {
                 stage: GeneralStage::BidderRequest,
                 receiver_index: None,
                 kind: GeneralWarningKind::PreDispatchDrop,
+                emit_diagnostic: true,
             }],
             &scope,
             &mut budget,
@@ -2271,6 +2306,7 @@ mod tests {
             stage: GeneralStage::BidderRequest,
             receiver_index: Some(receiver_index),
             kind: GeneralWarningKind::RequiredFactsUnavailable,
+            emit_diagnostic: true,
         });
         let mut budget = BookkeepingBudget::new(0x1000, 0x0100).unwrap();
         let mut bundles = BTreeMap::new();
@@ -2319,6 +2355,7 @@ mod tests {
                     stage,
                     receiver_index: None,
                     kind: GeneralWarningKind::CallbackFailed,
+                    emit_diagnostic: true,
                 };
                 let mut bundles = BTreeMap::new();
                 let mut warnings = Vec::new();
@@ -2872,6 +2909,7 @@ mod tests {
                         stage: GeneralStage::AuctionResponse,
                         receiver_index: None,
                         kind: GeneralWarningKind::CallbackFailed,
+                        emit_diagnostic: true,
                     }],
                 }),
                 &mut budget,

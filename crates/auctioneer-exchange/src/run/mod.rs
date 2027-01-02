@@ -639,6 +639,11 @@ pub async fn run_auction(
         enriched_construction.check_dispatch(ctx.clock.now_monotonic(), !calls.is_empty())
     {
         modules::log_dispatch_refusal(reason, ctx.clock, deadline);
+        // The original deadline is still live: a policy drop is not a timeout
+        // caused by an unrelated receiver's construction overrun.
+        capped.retain(|pbr| {
+            !modules::policy_rejected(module_scope.as_deref(), &receiver_warnings, &pbr.bidder)
+        });
         // These finalized calls never reached fanout. Do not publish their
         // tentative debug rows or bidder-capture refusal warnings as dispatches.
         debug.discard_unsent(&mut bundles);
