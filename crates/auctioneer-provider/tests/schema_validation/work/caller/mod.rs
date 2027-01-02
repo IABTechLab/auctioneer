@@ -2893,14 +2893,6 @@ fn module_seam_bindings(parsed: &ParsedSources) -> Result<(), Refusal> {
         actual,
         &declaration,
     )?;
-    imports(
-        parsed,
-        Owner::Context(SourceRole::ExchangeRun),
-        &[(
-            "GeneralStage",
-            "auctioneer_config_data::modules::GeneralStage",
-        )],
-    )?;
     module_request_imports(parsed)?;
     module_execution_imports(parsed)?;
     for unit in [
@@ -2920,6 +2912,14 @@ fn module_seam_bindings(parsed: &ParsedSources) -> Result<(), Refusal> {
 }
 
 fn module_request_imports(parsed: &ParsedSources) -> Result<(), Refusal> {
+    imports(
+        parsed,
+        Owner::Context(SourceRole::ExchangeRun),
+        &[(
+            "GeneralStage",
+            "auctioneer_config_data::modules::GeneralStage",
+        )],
+    )?;
     imports(
         parsed,
         Owner::Caller(CallerUnit::ExchangeModules),
