@@ -1299,8 +1299,8 @@ mod tests {
             original["imp"][0][field]["battr"] = json!(vec![500_i64; 50_000]);
             let input: BidRequest = serde_json::from_value(original.clone()).unwrap();
             let bounds = RequestConstructionLimits {
-                max_nodes: 65_536,
-                max_serialized_bytes: 262_144,
+                max_nodes: 0x0001_0000,
+                max_serialized_bytes: 0x0004_0000,
                 ..limits()
             };
             bounds.ensure(&input).unwrap();
