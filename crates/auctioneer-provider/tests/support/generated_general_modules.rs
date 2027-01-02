@@ -5102,6 +5102,10 @@ mod tests {
                     timing_logs.counts().enrichment_window,
                     [usize::from(late == Some(30)), 0]
                 );
+                assert_eq!(
+                    timing_logs.counts().enrichment_host_slow,
+                    usize::from(matches!(read, BoundaryRead::SlowEnrichment))
+                );
                 let expected_warnings: Option<&[&str]> = match (enrichment, tmax, late) {
                     (true, 40, None) => Some(&["enrichment stage unavailable"]),
                     (true, 100, Some(0)) => Some(&[
@@ -5189,6 +5193,117 @@ mod tests {
             }
             .unwrap();
             (completed, ledger, gate)
+        }
+
+        fn unsent_responses_do_not_invoke_raw_hooks(binding: &NativeBinding<'_>) {
+            use auctioneer_exchange::{FanoutError, TransportReach};
+            for empty_response in [false, true] {
+                let case = Case::Processed {
+                    writer_first: false,
+                    raw: Action::Exclude,
+                    aggregate: Action::Continue,
+                    final_selected: 1,
+                };
+                let corpus = GeneralCorpus::new(case).unwrap();
+                let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+                let host = Fixture::new(profile, Case::Receiver);
+                host.script.boundary_case(None, None);
+                let mut replies = bidder_results(Case::Receiver);
+                replies[1].transport_reach = TransportReach::NotReached;
+                replies[1].result = Err(FanoutError::Preflight);
+                if empty_response {
+                    replies[0].result = Ok(BidderHttpResponse::new(
+                        200,
+                        Vec::new(),
+                        serde_json::to_vec(&json!({"id": "fake_module_auction", "seatbid": []}))
+                            .unwrap(),
+                    ));
+                }
+                host.script.replace_bidder_responses(replies);
+                let (request, mut policy) = corpus.into_parts();
+                policy.general.processed_auction_request = vec!["fake_general_writer".into()];
+                policy.general.all_processed_bid_responses.clear();
+                policy.general.auction_response.clear();
+                let config = direct_config(policy);
+                let (completed, ledger, gate) = run_subset(&host, &request, &config, None);
+                let answered = &completed.outcome().bidders()
+                    [&auctioneer_provider::BidderName::new("fake_aaa")];
+                let unsent = &completed.outcome().bidders()
+                    [&auctioneer_provider::BidderName::new("fake_alias")];
+                assert!(
+                    answered.bids.is_empty(),
+                    "the reached raw hook must perform exclusion"
+                );
+                assert_eq!(answered.warnings.len(), usize::from(empty_response));
+                assert!(
+                    unsent.warnings.is_empty(),
+                    "the unsent empty candidate set is never observed"
+                );
+                assert_eq!(host.script.counts().bidder_calls, 2);
+                drop(completed);
+                assert_eq!((ledger.in_use(), gate.in_use()), (0, 0));
+            }
+        }
+
+        fn rejected_receivers_do_not_consume_a_nonexistent_dispatch_window(
+            binding: &NativeBinding<'_>,
+        ) {
+            let mode = HostMode::ConstructionAdvance { enrichment: true };
+            let corpus = GeneralCorpus::with_recipients(Case::Receiver)
+                .unwrap()
+                .with_mode(mode);
+            let advance = super::finite_fixture::construction_advance(corpus.policy()).unwrap();
+            let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+            let mut host = Fixture::new(profile, Case::Receiver);
+            host.mode = mode;
+            host.registry = Some(construction_registry(&host.clock, advance, 71));
+            host.script.boundary_case(None, None);
+            let (mut request, mut policy) = corpus.into_parts();
+            request.tmax = Some(100);
+            policy.analytics.clear();
+            policy
+                .general_settings
+                .as_mut()
+                .unwrap()
+                .fake_general_receiver_writer
+                .as_mut()
+                .unwrap()
+                .settings
+                .receiver_action = Some("reject".into());
+            let config = direct_config(policy);
+            let start = host.clock.now_monotonic();
+            let (completed, ledger, gate) = run_subset(&host, &request, &config, None);
+            assert!(
+                host.clock
+                    .now_monotonic()
+                    .checked_duration_since(start)
+                    .unwrap()
+                    > Duration::from_millis(29)
+            );
+            assert!(
+                host.clock.now_monotonic() < start.checked_add(Duration::from_millis(100)).unwrap()
+            );
+            assert_eq!(host.script.counts().enrichment, 1);
+            assert_eq!(host.script.counts().bidder_calls, 0);
+            for bundle in completed.outcome().bidders().values() {
+                assert!(!bundle.dispatched);
+                assert!(
+                    bundle.errors.is_empty(),
+                    "policy rejection is not an upstream timeout"
+                );
+                assert_eq!(bundle.warnings.len(), 1);
+            }
+            assert!(
+                completed
+                    .outcome()
+                    .response_material()
+                    .prebid_errors
+                    .is_empty()
+            );
+            let response = completed.into_wire_response().unwrap();
+            assert_eq!(to_value(response.response()).unwrap()["nbr"], json!(2));
+            drop(response);
+            assert_eq!((ledger.in_use(), gate.in_use()), (0, 0));
         }
 
         fn transport_reach_controls_retained_general_state(binding: &NativeBinding<'_>) {
@@ -5389,7 +5504,24 @@ mod tests {
                 policy.general.processed_auction_request.clear();
                 policy.general.auction_response.clear();
                 let config = direct_config(policy);
+                let logs = super::finite_tcf::LogScope::new();
                 let (completed, ledger, gate) = run_subset(&host, &request, &config, failure);
+                assert_eq!(
+                    logs.counts().general_engine,
+                    [
+                        0,
+                        0,
+                        usize::from(matches!(
+                            failure,
+                            Some((GeneralStage::RawBidderResponse, Some(0)))
+                        )),
+                        usize::from(matches!(
+                            failure,
+                            Some((GeneralStage::AllProcessedBidResponses, None))
+                        )),
+                        0,
+                    ]
+                );
                 for name in ["fake_aaa", "fake_alias"] {
                     let rejected = matches!(
                         failure,
@@ -5897,6 +6029,20 @@ mod tests {
                     usize::from(row == OutcomeRow::MissingHost)
                 );
                 assert_eq!(
+                    logs.counts().general_engine,
+                    [
+                        usize::from(row == OutcomeRow::ProcessedCapacity),
+                        usize::from(row == OutcomeRow::ReceiverCapacity),
+                        usize::from(matches!(
+                            row,
+                            OutcomeRow::RawCapacity | OutcomeRow::RawCapacityNoSibling
+                        )),
+                        usize::from(row == OutcomeRow::AggregateCapacity),
+                        usize::from(row == OutcomeRow::FinalCapacity),
+                    ],
+                    "{row:?}"
+                );
+                assert_eq!(
                     auctioneer_provider::test_support::fake_general::settings_constructions()
                         > before_factories,
                     !matches!(
@@ -6393,6 +6539,8 @@ mod tests {
             host_capability_admission(binding);
             construction_pair(binding);
             timing_and_role_boundaries();
+            unsent_responses_do_not_invoke_raw_hooks(binding);
+            rejected_receivers_do_not_consume_a_nonexistent_dispatch_window(binding);
             transport_reach_controls_retained_general_state(binding);
             denied_general_preserves_late_bidder_dispatch(binding);
             response_engine_failure_discards_browser_auctions(binding);
@@ -7095,9 +7243,11 @@ mod tests {
             pub(super) host_admission: [usize; 4],
             pub(super) construction_exceeded: usize,
             pub(super) enrichment_window: [usize; 2],
+            pub(super) enrichment_host_slow: usize,
+            pub(super) general_engine: [usize; 5],
         }
         thread_local! { static LOGS: Cell<Logs> = const { Cell::new(Logs {
-            active: false, missing: 0, denied: 0, other: 0, started: 0, acknowledged: 0, uncompleted: 0, enrichment: 0, analytics_denied: 0, metadata_invalid: 0, timing_infeasible: 0, demand_exceeded: 0, host_admission: [0; 4], construction_exceeded: 0, enrichment_window: [0; 2],
+            active: false, missing: 0, denied: 0, other: 0, started: 0, acknowledged: 0, uncompleted: 0, enrichment: 0, analytics_denied: 0, metadata_invalid: 0, timing_infeasible: 0, demand_exceeded: 0, host_admission: [0; 4], construction_exceeded: 0, enrichment_window: [0; 2], enrichment_host_slow: 0, general_engine: [0; 5],
         }) }; }
         struct Logger;
         impl log::Log for Logger {
@@ -7119,7 +7269,22 @@ mod tests {
                     );
                     let complete = write!(&mut message, "{}", record.args()).is_ok();
                     let length = usize::try_from(message.position()).unwrap();
-                    let code = complete.then(|| message.get_ref()[..length].split(|byte| *byte == b';').next().unwrap());
+                    let text = complete.then(|| &message.get_ref()[..length]);
+                    if record.level() == log::Level::Warn && record.target() == "auctioneer::modules" {
+                        let exact = match text {
+                            Some(b"enrichment_host_read_too_slow; owner=fake_enrichment_recipient") => Some(&mut state.enrichment_host_slow),
+                            Some(b"general_engine_unavailable; stage=ProcessedAuctionRequest") => Some(&mut state.general_engine[0]),
+                            Some(b"general_engine_unavailable; stage=BidderRequest") => Some(&mut state.general_engine[1]),
+                            Some(b"general_engine_unavailable; stage=RawBidderResponse") => Some(&mut state.general_engine[2]),
+                            Some(b"general_engine_unavailable; stage=AllProcessedBidResponses") => Some(&mut state.general_engine[3]),
+                            Some(b"general_engine_unavailable; stage=AuctionResponse") => Some(&mut state.general_engine[4]),
+                            _ => None,
+                        };
+                        if let Some(counter) = exact {
+                            *counter = counter.checked_add(1).unwrap();
+                        }
+                    }
+                    let code = text.map(|bytes| bytes.split(|byte| *byte == b';').next().unwrap());
                     let counter = match code {
                         Some(b"general_host_ceiling_unavailable") => &mut state.missing,
                         Some(b"general_host_execution_denied") => &mut state.denied,
