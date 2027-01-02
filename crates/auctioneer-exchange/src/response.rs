@@ -48,6 +48,9 @@ pub struct BidderResultBundle {
     /// True iff at least one outbound call dispatched (i.e. the bidder
     /// produced a `make_requests` result that survived limits + privacy).
     pub dispatched: bool,
+    /// At least one successful transport result was decoded by `make_bids`.
+    /// Empty decoded responses count; preflight, transport and decoder errors do not.
+    pub decoded_response: bool,
     /// Canonical identity is retained once, not copied into every provider record.
     pub browser_auctions: Option<BrowserAuctionResult>,
 }

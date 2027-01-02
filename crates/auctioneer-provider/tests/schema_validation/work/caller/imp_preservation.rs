@@ -2174,6 +2174,31 @@ fn execution_processed_recipe() -> syn::ImplItemFn {
         host: &dyn HostRestrictionSource,
     ) -> Result<ProcessedOutcome, GeneralExecutionError> {
         self.pending_processed = None;
+        if self.clock.now_monotonic() >= self.deadline.deadline_at {
+            return Err(GeneralExecutionError::Expired);
+        }
+        let mut warnings = Vec::new();
+        if let Some(owner) = self.initialize(privacy, host, &mut warnings)? {
+            add_warning(
+                &mut warnings,
+                owner,
+                GeneralStage::ProcessedAuctionRequest,
+                None,
+                GeneralWarningKind::HostUnavailable,
+            )?;
+            return Ok(ProcessedOutcome {
+                decision: ProcessedDecision::HostUnavailable,
+                keep: identity(entries.len())?,
+                warnings,
+            });
+        }
+        if self.disclosures.is_empty() {
+            return Ok(ProcessedOutcome {
+                decision: ProcessedDecision::Continue,
+                keep: identity(entries.len())?,
+                warnings,
+            });
+        }
         self.request_fence()?;
         #[cfg(any(test, feature = "test-support"))]
         if general_faults::should_refuse(GeneralStage::ProcessedAuctionRequest, None) {
@@ -2184,9 +2209,9 @@ fn execution_processed_recipe() -> syn::ImplItemFn {
         let mut outcome = ProcessedOutcome {
             decision: ProcessedDecision::Continue,
             keep: identity(entries.len())?,
-            warnings: Vec::new(),
+            warnings,
         };
-        if let Err(error) = self.processed_stages(request, entries, privacy, host, &mut outcome) {
+        if let Err(error) = self.processed_stages(request, entries, &mut outcome) {
             self.pending_processed = Some(outcome);
             return Err(error);
         }
@@ -2202,21 +2227,8 @@ fn execution_processed_stages_recipe() -> syn::ImplItemFn {
         &mut self,
         request: &mut BidRequest,
         entries: &[RequestedEntryFacts<'_>],
-        privacy: &PrivacyContext,
-        host: &dyn HostRestrictionSource,
         outcome: &mut ProcessedOutcome,
     ) -> Result<(), GeneralExecutionError> {
-        if let Some(owner) = self.initialize(privacy, host, &mut outcome.warnings)? {
-            outcome.decision = ProcessedDecision::HostUnavailable;
-            add_warning(
-                &mut outcome.warnings,
-                owner,
-                GeneralStage::ProcessedAuctionRequest,
-                None,
-                GeneralWarningKind::HostUnavailable,
-            )?;
-            return Ok(());
-        }
         let plan = self.plan;
         for &owner in plan.for_stage(GeneralStage::ProcessedAuctionRequest) {
             let Some(grant) = self.grant(owner) else {
@@ -2228,7 +2240,7 @@ fn execution_processed_stages_recipe() -> syn::ImplItemFn {
             let mut staged = copy_mask(&outcome.keep)?;
             let started = self.clock.now_monotonic();
             let invocation = self.invoke_processed(owner, request, &visible, &mut staged, grant);
-            let within_work = self.request_finished(started)?;
+            let within_work = self.request_finished(started, owner, GeneralStage::ProcessedAuctionRequest)?;
             if let Some(commit) = request_commit(
                 invocation,
                 within_work,
@@ -2331,7 +2343,7 @@ fn execution_receiver_stages_recipe() -> syn::ImplItemFn {
                 grant,
                 disclosure,
             );
-            let within_work = self.request_finished(started)?;
+            let within_work = self.request_finished(started, owner, GeneralStage::BidderRequest)?;
             if let Some(commit) = request_commit(
                 invocation,
                 within_work,
@@ -2597,12 +2609,48 @@ fn execution_request_at_recipe() -> syn::ImplItemFn {
 #[rustfmt::skip]
 fn execution_request_finished_recipe() -> syn::ImplItemFn {
     syn::parse_quote! {
-    fn request_finished(&self, started: MonotonicInstant) -> Result<bool, GeneralExecutionError> {
+    fn request_finished(
+        &self,
+        started: MonotonicInstant,
+        owner: &'static GeneralRegistration,
+        stage: GeneralStage,
+    ) -> Result<bool, GeneralExecutionError> {
         let now = self.clock.now_monotonic();
-        // Original expiry/window guards have precedence over callback results.
-        self.request_fence_at(now)?;
-        self.within_work(started, now)
+        let within_work = self.within_work(started, now);
+        let fence = self.request_fence_at(now);
+        if now < self.deadline.deadline_at
+            && fence.is_err()
+            && within_work.as_ref().is_ok_and(|within| !within)
+        {
+            log::warn!(target: "auctioneer::modules", "general_work_limit_exceeded; stage={stage:?}; owner={}", owner.key);
+        }
+        fence?;
+        within_work
     }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_failure_log_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    pub(crate) fn record_engine_failure(&self, stage: GeneralStage) {
+        record_engine_failure(self.clock, self.deadline, stage);
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn engine_failure_log_recipe() -> syn::File {
+    syn::parse_quote! {
+pub(crate) fn record_engine_failure(
+    clock: &dyn Clock,
+    deadline: AuctionDeadline,
+    stage: GeneralStage,
+) {
+    if clock.now_monotonic() < deadline.deadline_at {
+        log::warn!(target: "auctioneer::modules", "general_engine_unavailable; stage={stage:?}");
+    }
+}
     }
 }
 
@@ -3582,6 +3630,10 @@ fn execution_driver_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
             "GeneralExecution::request_finished",
             execution_request_finished_recipe(),
         ),
+        (
+            "GeneralExecution::record_engine_failure",
+            execution_failure_log_recipe(),
+        ),
         ("GeneralExecution::within_work", execution_work_recipe()),
         (
             "GeneralExecution::invoke_processed",
@@ -3640,6 +3692,7 @@ fn execution_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
         execution_impressions_recipe(),
         execution_visible_recipe(),
         execution_plan_population_recipe(),
+        engine_failure_log_recipe(),
     ] {
         module_function_group(file, unit, &expected)?;
     }

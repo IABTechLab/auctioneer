@@ -242,6 +242,31 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         host: &dyn HostRestrictionSource,
     ) -> Result<ProcessedOutcome, GeneralExecutionError> {
         self.pending_processed = None;
+        if self.clock.now_monotonic() >= self.deadline.deadline_at {
+            return Err(GeneralExecutionError::Expired);
+        }
+        let mut warnings = Vec::new();
+        if let Some(owner) = self.initialize(privacy, host, &mut warnings)? {
+            add_warning(
+                &mut warnings,
+                owner,
+                GeneralStage::ProcessedAuctionRequest,
+                None,
+                GeneralWarningKind::HostUnavailable,
+            )?;
+            return Ok(ProcessedOutcome {
+                decision: ProcessedDecision::HostUnavailable,
+                keep: identity(entries.len())?,
+                warnings,
+            });
+        }
+        if self.disclosures.is_empty() {
+            return Ok(ProcessedOutcome {
+                decision: ProcessedDecision::Continue,
+                keep: identity(entries.len())?,
+                warnings,
+            });
+        }
         self.request_fence()?;
         #[cfg(any(test, feature = "test-support"))]
         if general_faults::should_refuse(GeneralStage::ProcessedAuctionRequest, None) {
@@ -252,9 +277,9 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         let mut outcome = ProcessedOutcome {
             decision: ProcessedDecision::Continue,
             keep: identity(entries.len())?,
-            warnings: Vec::new(),
+            warnings,
         };
-        if let Err(error) = self.processed_stages(request, entries, privacy, host, &mut outcome) {
+        if let Err(error) = self.processed_stages(request, entries, &mut outcome) {
             self.pending_processed = Some(outcome);
             return Err(error);
         }
@@ -270,21 +295,8 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         &mut self,
         request: &mut BidRequest,
         entries: &[RequestedEntryFacts<'_>],
-        privacy: &PrivacyContext,
-        host: &dyn HostRestrictionSource,
         outcome: &mut ProcessedOutcome,
     ) -> Result<(), GeneralExecutionError> {
-        if let Some(owner) = self.initialize(privacy, host, &mut outcome.warnings)? {
-            outcome.decision = ProcessedDecision::HostUnavailable;
-            add_warning(
-                &mut outcome.warnings,
-                owner,
-                GeneralStage::ProcessedAuctionRequest,
-                None,
-                GeneralWarningKind::HostUnavailable,
-            )?;
-            return Ok(());
-        }
         let plan = self.plan;
         for &owner in plan.for_stage(GeneralStage::ProcessedAuctionRequest) {
             let Some(grant) = self.grant(owner) else {
@@ -296,7 +308,8 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
             let mut staged = copy_mask(&outcome.keep)?;
             let started = self.clock.now_monotonic();
             let invocation = self.invoke_processed(owner, request, &visible, &mut staged, grant);
-            let within_work = self.request_finished(started)?;
+            let within_work =
+                self.request_finished(started, owner, GeneralStage::ProcessedAuctionRequest)?;
             if let Some(commit) = request_commit(
                 invocation,
                 within_work,
@@ -404,7 +417,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
                 grant,
                 disclosure,
             );
-            let within_work = self.request_finished(started)?;
+            let within_work = self.request_finished(started, owner, GeneralStage::BidderRequest)?;
             if let Some(commit) = request_commit(
                 invocation,
                 within_work,
@@ -736,11 +749,28 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         )
     }
 
-    fn request_finished(&self, started: MonotonicInstant) -> Result<bool, GeneralExecutionError> {
+    pub(crate) fn record_engine_failure(&self, stage: GeneralStage) {
+        record_engine_failure(self.clock, self.deadline, stage);
+    }
+
+    fn request_finished(
+        &self,
+        started: MonotonicInstant,
+        owner: &'static GeneralRegistration,
+        stage: GeneralStage,
+    ) -> Result<bool, GeneralExecutionError> {
         let now = self.clock.now_monotonic();
-        // Original expiry/window guards have precedence over callback results.
-        self.request_fence_at(now)?;
-        self.within_work(started, now)
+        let within_work = self.within_work(started, now);
+        let fence = self.request_fence_at(now);
+        if now < self.deadline.deadline_at
+            && fence.is_err()
+            && within_work.as_ref().is_ok_and(|within| !within)
+        {
+            log::warn!(target: "auctioneer::modules", "general_work_limit_exceeded; stage={stage:?}; owner={}", owner.key);
+        }
+        // Outcome precedence is unchanged; report an overrun before applying it.
+        fence?;
+        within_work
     }
 
     fn work_finished(&self, started: MonotonicInstant) -> Result<bool, GeneralExecutionError> {
@@ -1527,7 +1557,10 @@ fn candidate_backing<'bid>(
         backing.push(Some(CandidateBacking {
             domains: borrowed_strings(fields, "adomain")?,
             categories: borrowed_strings(fields, "cat")?,
-            taxonomy: fields.get("cattax").and_then(Value::as_i64),
+            taxonomy: fields
+                .get("cattax")
+                .and_then(Value::as_i64)
+                .filter(|value| *value != 0),
             attributes,
         }));
     }
@@ -1559,7 +1592,12 @@ fn candidates<'a>(
             categories: valid_storage.categories.as_deref(),
             taxonomy: valid_storage.taxonomy,
             attributes: valid_storage.attributes.as_deref(),
-            deal_id: scoped.bid.bid.deal_id.as_deref(),
+            deal_id: scoped
+                .bid
+                .bid
+                .deal_id
+                .as_deref()
+                .filter(|value| !value.is_empty()),
         });
     }
     Ok(facts)
@@ -1959,6 +1997,16 @@ pub(super) const fn layouts() -> [super::LayoutRow; 19] {
             "GeneralDisclosureEntry",
         ),
     ]
+}
+
+pub(crate) fn record_engine_failure(
+    clock: &dyn Clock,
+    deadline: AuctionDeadline,
+    stage: GeneralStage,
+) {
+    if clock.now_monotonic() < deadline.deadline_at {
+        log::warn!(target: "auctioneer::modules", "general_engine_unavailable; stage={stage:?}");
+    }
 }
 
 #[cfg(test)]
@@ -3836,13 +3884,70 @@ mod tests {
     }
 
     #[test]
+    fn engine_failure_diagnostics_name_each_stage_and_respect_original_expiry() {
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let deadline = AuctionDeadline {
+            deadline_at: clock
+                .now_monotonic()
+                .checked_add(Duration::from_millis(100))
+                .unwrap(),
+            source: TmaxSource::Request,
+        };
+        let stages = [
+            GeneralStage::ProcessedAuctionRequest,
+            GeneralStage::BidderRequest,
+            GeneralStage::RawBidderResponse,
+            GeneralStage::AllProcessedBidResponses,
+            GeneralStage::AuctionResponse,
+        ];
+        testing_logger::setup();
+        for stage in stages {
+            super::record_engine_failure(&clock, deadline, stage);
+        }
+        testing_logger::validate(|captured| {
+            assert_eq!(
+                captured
+                    .iter()
+                    .map(|entry| entry.body.as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "general_engine_unavailable; stage=ProcessedAuctionRequest",
+                    "general_engine_unavailable; stage=BidderRequest",
+                    "general_engine_unavailable; stage=RawBidderResponse",
+                    "general_engine_unavailable; stage=AllProcessedBidResponses",
+                    "general_engine_unavailable; stage=AuctionResponse",
+                ]
+            );
+            assert!(
+                captured
+                    .iter()
+                    .all(|entry| entry.target == "auctioneer::modules"
+                        && entry.level == log::Level::Warn)
+            );
+        });
+        testing_logger::setup();
+        clock.advance(Duration::from_millis(100));
+        for stage in stages {
+            super::record_engine_failure(&clock, deadline, stage);
+        }
+        testing_logger::validate(|captured| assert!(captured.is_empty()));
+    }
+
+    #[test]
     fn denied_processed_owner_skips_general_input_and_cutoff_but_not_original_expiry() {
-        for (elapsed, oversized) in [(0, true), (75, false), (75, true), (100, true)] {
+        for (deadline_ms, elapsed, oversized) in [
+            (100, 0, true),
+            (100, 75, false),
+            (100, 75, true),
+            (100, 100, true),
+            (40, 0, false),
+            (40, 0, true),
+        ] {
             let checked = plan([&[3], &[], &[], &[], &[]]);
             let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
             let deadline = clock
                 .now_monotonic()
-                .checked_add(Duration::from_millis(100))
+                .checked_add(Duration::from_millis(deadline_ms))
                 .unwrap();
             let instances =
                 construct_instances(&checked, &[], None, Vec::with_capacity(1)).unwrap();
@@ -3859,11 +3964,11 @@ mod tests {
                 &PrivacyContext::allow_all_no_scrub(),
                 &Host {
                     denied: Some("fake_driver_forbidden"),
-                    forbid_query: elapsed == 100,
+                    forbid_query: elapsed >= deadline_ms,
                     ..Host::default()
                 },
             );
-            if elapsed == 100 {
+            if elapsed >= deadline_ms {
                 assert_eq!(result, Err(GeneralExecutionError::Expired));
             } else {
                 let outcome =

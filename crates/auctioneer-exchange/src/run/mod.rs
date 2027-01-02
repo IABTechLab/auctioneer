@@ -634,7 +634,13 @@ pub async fn run_auction(
     append_bidder_debug_warnings(debug.permission, &slots, aliases, ctx.bidders, &mut bundles);
     let expected_results = calls.len();
 
-    if let Err(reason) = enriched_construction.check_dispatch(ctx.clock.now_monotonic()) {
+    if (!calls.is_empty()
+        || matches!(
+            &enriched_construction,
+            modules::EnrichmentConstruction::WindowUnavailable
+        ))
+        && let Err(reason) = enriched_construction.check_dispatch(ctx.clock.now_monotonic())
+    {
         modules::log_dispatch_refusal(reason, ctx.clock, deadline);
         // These finalized calls never reached fanout. Do not publish their
         // tentative debug rows or bidder-capture refusal warnings as dispatches.
@@ -1571,6 +1577,11 @@ fn run_receiver_stage(
             Ok(outcome) => (Some(outcome), None),
             Err(error) => (stage.driver.take_receiver_outcome(), Some(error)),
         };
+        if failure.is_some_and(|error| error != GeneralExecutionError::Expired) {
+            stage.driver.record_engine_failure(
+                auctioneer_config_data::modules::GeneralStage::BidderRequest,
+            );
+        }
         let mut rejected = failure.is_some();
         if let Some(completed) = outcome {
             rejected |= completed.decision == ReceiverDecision::RejectReceiver;
@@ -1965,6 +1976,7 @@ fn process_one_result(
                     errors,
                     mut auction_configs,
                 }) => {
+                    bundle.decoded_response = true;
                     if let Some(capture) = debug.capture.as_mut() {
                         capture.adapter_errors(row.capture_association, &errors);
                     }

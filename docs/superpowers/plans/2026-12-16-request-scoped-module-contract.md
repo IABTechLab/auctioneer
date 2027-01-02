@@ -2116,8 +2116,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
 - [x] Complete composed acceptance of the directly confirmed `allow_fetch` rule.
   With a present false General answer, skip that owner for the whole request
   before factory/view/hook; continue with one operator-log WARN
-  `general_host_execution_denied` per skipped owner, no owner/request text
-  or protected data and no new wire `ext.warnings` entry. Keep it distinct
+  `general_host_execution_denied` per skipped owner, naming only its compiled module key, never a requested bidder name or protected data, and no new wire `ext.warnings` entry. Keep it distinct
   from case (c) and the missing-source WARN. RTD/analytics false refuses
   work before provider/input/summary/credentials/I/O;
   do not describe this as an existing non-bidder gate. Use immutable original
@@ -2215,7 +2214,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   predicate to the one generated unfiltered table; keep no empty-table
   fallback. Add no output marker or weaken the consumer's exact stdout check.
   Batch the actual alias callers into that same hosted RED checkpoint. Install
-  one local, reference-only, off-adapter fake_sibling declaration in the
+  one local, reference-only, all-adapter fake_sibling declaration in the
   existing copied-core workspace, without an executable file or active policy.
   Freeze these four additional cases before execution:
   config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners,
@@ -5318,3 +5317,35 @@ readiness. Independent whole-diff review, original-thread acceptance,
 remote issue reconciliation and merge remain external gates, not checked
 off by the executed runtime/source cases. Historical documentation-phase
 steps in Tasks 1–4 are not additional unfinished controller code.
+
+### Review repair, 2027-01-01
+
+Retain the existing suite, fixture domains, workload and resource limits.
+This batch addresses the carried README finding and the eight findings from
+the review of `31749a33`:
+
+- Read accepted General host answers before processed input/cutoff guards;
+  known denial continues, while original expiry still wins. If no host answer
+  can be obtained inside the protected window, retain case (b)'s no-bid.
+- Emit fixed WARN engine-failure diagnostics at all five stages, preserving
+  missing/slow-host diagnostic ownership and silence after original expiry.
+  Log a callback's work overrun and compiled key before a cutoff refusal.
+- Skip the construction-allowance fence for an empty dispatch batch without
+  hiding an existing `WindowUnavailable` result or original expiry.
+- Invoke raw-response hooks only after a successful `make_bids` result,
+  including an accepted empty response; keep unreached/error-only receivers out.
+- Expose zero taxonomy and empty deal IDs as absent only in module views.
+- Pin the four requested existing log lines with exact-output controls and
+  add live stage-specific engine-log assertions.
+- Restore canonical dependency ordering only; retain the complete parsed lock
+  graph, versions, sources and checksums. No local Cargo rewrite is claimed.
+- Repair the README table/log migration and the four stale descriptions.
+
+Tests-first `e0ab6acb` reached semantic RED in hosted secure job
+`164855395957`: `test result: FAILED. 583 passed; 3 failed; 0 ignored; 0
+measured; 0 filtered out; finished in 4.98s`, exit 101. The failures observe
+the denied-owner capacity refusal, missing overrun log and `Some(0)` taxonomy.
+Tests-first `906b6870` adds the live response/empty-batch and exact-log controls.
+Require its hosted result before publishing the fixing batch. Current-head
+full hosted GREEN and independent re-review remain required; no thread is
+resolved or approval inferred from these checkpoints.

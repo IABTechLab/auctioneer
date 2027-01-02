@@ -4295,6 +4295,7 @@ mod tests {
             clock: Arc<FakeClock>,
             advance: Duration,
             advertised: i64,
+            advance_before_receiver: bool,
         }
 
         impl Bidder for ConstructionBidder {
@@ -4303,6 +4304,9 @@ mod tests {
                 requested: Option<&'a BidderSettings>,
                 base: Option<&'a BidderSettings>,
             ) -> Result<Option<ConfiguredEndpoint<'a>>, BidderError> {
+                if self.advance_before_receiver {
+                    self.clock.advance(self.advance);
+                }
                 self.delegate.configured_endpoint(requested, base)
             }
 
@@ -4325,7 +4329,9 @@ mod tests {
                 sink: &mut OutboundRequestSink<'_>,
             ) -> Result<(), Vec<BidderError>> {
                 assert_eq!(request.tmax, Some(self.advertised));
-                self.clock.advance(self.advance);
+                if !self.advance_before_receiver {
+                    self.clock.advance(self.advance);
+                }
                 self.delegate.make_requests(request, info, sink)
             }
 
@@ -4351,6 +4357,7 @@ mod tests {
             clock: &Arc<FakeClock>,
             advance: Duration,
             advertised: i64,
+            advance_before_receiver: bool,
         ) -> BidderRegistry {
             let original = bidder_fixture::registry();
             let mut wrapped = BidderRegistry::new();
@@ -4370,6 +4377,7 @@ mod tests {
                             clock: Arc::clone(clock),
                             advance,
                             advertised,
+                            advance_before_receiver,
                         }),
                     )
                     .expect("the original registry names remain unique");
@@ -4890,6 +4898,7 @@ mod tests {
                     &host.clock,
                     advance,
                     i64::from(advertised),
+                    false,
                 ));
                 host.mode = mode;
                 let logs = super::finite_tcf::LogScope::new();
@@ -5252,11 +5261,23 @@ mod tests {
             let corpus = GeneralCorpus::with_recipients(Case::Receiver)
                 .unwrap()
                 .with_mode(mode);
-            let advance = super::finite_fixture::construction_advance(corpus.policy()).unwrap();
+            let allowance_ms = corpus
+                .policy()
+                .request_timing
+                .unwrap()
+                .construction_allowance_ms;
+            let advance =
+                Duration::from_millis(allowance_ms.checked_div(2).unwrap().checked_add(1).unwrap());
+            assert!(
+                advance <= super::finite_fixture::construction_advance(corpus.policy()).unwrap()
+            );
+            assert!(advance <= binding.execution.maximum_sync_duration);
             let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
             let mut host = Fixture::new(profile, Case::Receiver);
             host.mode = mode;
-            host.registry = Some(construction_registry(&host.clock, advance, 71));
+            // Endpoint configuration precedes General rejection; rejected
+            // receivers never reach the later make_requests decorator.
+            host.registry = Some(construction_registry(&host.clock, advance, 71, true));
             host.script.boundary_case(None, None);
             let (mut request, mut policy) = corpus.into_parts();
             request.tmax = Some(100);
@@ -5428,6 +5449,7 @@ mod tests {
                                 Duration::ZERO
                             },
                             advertised: 100,
+                            advance_before_receiver: false,
                         }),
                     )
                     .unwrap();

@@ -229,6 +229,27 @@ impl EnrichmentConstruction {
     }
 }
 
+fn general_host_answer_missing(input: &RequestModuleInput<'_, '_, '_>) -> bool {
+    let Some(host) = input.host else {
+        return false;
+    };
+    input.plan.general_plan().is_some_and(|plan| {
+        [
+            GeneralStage::ProcessedAuctionRequest,
+            GeneralStage::BidderRequest,
+            GeneralStage::RawBidderResponse,
+            GeneralStage::AllProcessedBidResponses,
+            GeneralStage::AuctionResponse,
+        ]
+        .iter()
+        .flat_map(|stage| plan.for_stage(*stage))
+        .any(|owner| {
+            host.module_restrictions(Component::General(owner.key))
+                .is_none()
+        })
+    })
+}
+
 impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
     pub(super) fn new() -> Self {
         Self {
@@ -267,7 +288,16 @@ impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
         self.reject_general = input.host_failed && input.plan.general_plan().is_some();
         match general_driver(input.ctx, input.plan, resolved.deadline) {
             Ok(driver) => self.general = driver.map(Box::new),
-            Err(_error) => self.reject_general = true,
+            Err(_error) => {
+                self.reject_general = true;
+                if !general_host_answer_missing(input) {
+                    crate::general::execution::record_engine_failure(
+                        input.ctx.clock,
+                        resolved.deadline,
+                        GeneralStage::ProcessedAuctionRequest,
+                    );
+                }
+            }
         }
         let underlying = input.request;
         *state.root = Some(Box::new(underlying.clone()));
@@ -321,6 +351,11 @@ impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
             }
         }
         self.reject_general |= failure.is_some_and(|error| error != GeneralExecutionError::Expired);
+        if failure.is_some_and(|error| error != GeneralExecutionError::Expired)
+            && !general_host_answer_missing(input)
+        {
+            driver.record_engine_failure(GeneralStage::ProcessedAuctionRequest);
+        }
         self.reads = driver.derived_reads();
         self.scope = Some(Box::new(scope));
         Ok(())
@@ -710,7 +745,7 @@ impl ModuleHostSnapshot {
         if self.entries.iter().any(|(component, answer)| {
             matches!(component, Component::General(_)) && answer.is_none()
         }) {
-            // A request-stage window failure is not a host policy denial.
+            log::warn!(target: "auctioneer::modules", "general_engine_unavailable; stage=ProcessedAuctionRequest");
             return;
         }
         for (component, answer) in &self.entries {
@@ -1475,6 +1510,7 @@ pub(super) fn response_stages(
                 }
             }
             Err(_error) => {
+                driver.record_engine_failure(GeneralStage::AllProcessedBidResponses);
                 for bundle in bundles.values_mut() {
                     bundle.bids.clear();
                     bundle.browser_auctions = None;
@@ -1505,7 +1541,7 @@ fn raw_response_stages(
 ) -> Result<(), AuctionError> {
     let scope = input.original;
     for name in &scope.receivers {
-        let Some(bundle) = bundles.get(name).filter(|bundle| bundle.dispatched) else {
+        let Some(bundle) = bundles.get(name).filter(|bundle| bundle.decoded_response) else {
             continue;
         };
         let ids = identities.get(name).ok_or_else(invalid_scope)?;
@@ -1523,6 +1559,7 @@ fn raw_response_stages(
                 retain_candidates(retained_bundle, retained_ids, &outcome.keep)?;
             }
             Err(_error) => {
+                driver.record_engine_failure(GeneralStage::RawBidderResponse);
                 let discarded = bundles.get_mut(name).ok_or_else(invalid_scope)?;
                 discarded.bids.clear();
                 discarded.browser_auctions = None;
@@ -1565,6 +1602,9 @@ pub(super) fn observe_selected(
     )
     .map_err(|_error| GeneralExecutionError::InvalidInput)
     .and_then(|facts| driver.final_response(&facts));
+    if result.is_err() {
+        driver.record_engine_failure(GeneralStage::AuctionResponse);
+    }
     let diagnostic = append_final_diagnostics(&result, bookkeeping, prebid, fund_diagnostics);
     if diagnostic.is_err() {
         log::warn!(target: "auctioneer::modules", "general final diagnostic omitted: response metadata capacity unavailable");
@@ -2633,6 +2673,7 @@ mod tests {
                     .map(|entry| entry.body.as_str())
                     .collect();
                 let expected: &[&str] = match case {
+                    0 | 9 => &["general_engine_unavailable; stage=ProcessedAuctionRequest"],
                     3 | 6 => &["general_host_ceiling_unavailable"],
                     4 => &["general_host_execution_denied; owner=fake_host_general"],
                     7 | 8 => &["general_host_read_too_slow"],

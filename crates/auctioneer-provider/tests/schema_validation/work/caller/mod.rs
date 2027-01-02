@@ -3250,6 +3250,7 @@ impl ModuleHostSnapshot {
         if self.entries.iter().any(|(component, answer)| {
             matches!(component, Component::General(_)) && answer.is_none()
         }) {
+            log::warn!(target: "auctioneer::modules", "general_engine_unavailable; stage=ProcessedAuctionRequest");
             return;
         }
         for (component, answer) in &self.entries {
@@ -3476,6 +3477,11 @@ fn processed_stage_recipe() -> syn::ImplItemFn {
             }
         }
         self.reject_general |= failure.is_some_and(|error| error != GeneralExecutionError::Expired);
+        if failure.is_some_and(|error| error != GeneralExecutionError::Expired)
+            && !general_host_answer_missing(input)
+        {
+            driver.record_engine_failure(GeneralStage::ProcessedAuctionRequest);
+        }
         self.reads = driver.derived_reads();
         self.scope = Some(Box::new(scope));
         Ok(())
@@ -3693,7 +3699,16 @@ fn request_general_recipe() -> syn::ImplItemFn {
         self.reject_general = input.host_failed && input.plan.general_plan().is_some();
         match general_driver(input.ctx, input.plan, resolved.deadline) {
             Ok(driver) => self.general = driver.map(Box::new),
-            Err(_error) => self.reject_general = true,
+            Err(_error) => {
+                self.reject_general = true;
+                if !general_host_answer_missing(input) {
+                    crate::general::execution::record_engine_failure(
+                        input.ctx.clock,
+                        resolved.deadline,
+                        GeneralStage::ProcessedAuctionRequest,
+                    );
+                }
+            }
         }
         let underlying = input.request;
         *state.root = Some(Box::new(underlying.clone()));
@@ -4012,6 +4027,12 @@ fn request_helper_recipes(modules: &syn::File) -> Result<(), Refusal> {
     module_free_recipe(
         modules,
         unit,
+        "general_host_answer_missing",
+        &general_host_answer_missing_recipe(),
+    )?;
+    module_free_recipe(
+        modules,
+        unit,
         "retain_general_receivers",
         &retain_receivers_recipe(),
     )
@@ -4054,6 +4075,32 @@ fn request_helper_recipes(modules: &syn::File) -> Result<(), Refusal> {
         &finish_enrichment_recipe(),
     )
     .inspect_err(|_error| super::source_refusal("caller/module_finish_enrichment", None))
+}
+
+#[rustfmt::skip]
+fn general_host_answer_missing_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+fn general_host_answer_missing(input: &RequestModuleInput<'_, '_, '_>) -> bool {
+    let Some(host) = input.host else {
+        return false;
+    };
+    input.plan.general_plan().is_some_and(|plan| {
+        [
+            GeneralStage::ProcessedAuctionRequest,
+            GeneralStage::BidderRequest,
+            GeneralStage::RawBidderResponse,
+            GeneralStage::AllProcessedBidResponses,
+            GeneralStage::AuctionResponse,
+        ]
+        .iter()
+        .flat_map(|stage| plan.for_stage(*stage))
+        .any(|owner| {
+            host.module_restrictions(Component::General(owner.key))
+                .is_none()
+        })
+    })
+}
+    }
 }
 
 #[rustfmt::skip]
@@ -4363,7 +4410,10 @@ fn dispatch_fence_recipe(block: &syn::Block) -> Result<(), Refusal> {
 #[rustfmt::skip]
 fn dispatch_pair_recipe() -> syn::Block {
     syn::parse_quote! {{
-        if let Err(reason) = enriched_construction.check_dispatch(ctx.clock.now_monotonic()) {
+        if (!calls.is_empty()
+            || matches!(&enriched_construction, modules::EnrichmentConstruction::WindowUnavailable))
+            && let Err(reason) = enriched_construction.check_dispatch(ctx.clock.now_monotonic())
+        {
             modules::log_dispatch_refusal(reason, ctx.clock, deadline);
             debug.discard_unsent(&mut bundles);
             drop(calls);
@@ -5460,6 +5510,11 @@ fn receiver_invocation_recipe() -> syn::Block {
                 Ok(outcome) => (Some(outcome), None),
                 Err(error) => (stage.driver.take_receiver_outcome(), Some(error)),
             };
+            if failure.is_some_and(|error| error != GeneralExecutionError::Expired) {
+                stage.driver.record_engine_failure(
+                    auctioneer_config_data::modules::GeneralStage::BidderRequest,
+                );
+            }
             let mut rejected = failure.is_some();
             if let Some(completed) = outcome {
                 rejected |= completed.decision == ReceiverDecision::RejectReceiver;
@@ -14036,7 +14091,10 @@ pub(super) mod tests {
             )))
         );
         let guard: syn::ExprIf = syn::parse_quote! {
-            if let Err(reason) = #check {}
+            if (!calls.is_empty()
+                || matches!(&enriched_construction, modules::EnrichmentConstruction::WindowUnavailable))
+                && let Err(reason) = #check
+            {}
         };
         let mut candidates = block.stmts.iter().filter_map(|statement| {
             if let syn::Stmt::Expr(syn::Expr::If(branch), None) = statement
@@ -14049,6 +14107,26 @@ pub(super) mod tests {
         });
         let matched_guard = candidates.next().unwrap();
         assert!(candidates.next().is_none());
+        let mut checks_empty_batch: syn::ExprIf = syn::parse_quote! {
+            if let Err(reason) = #check {}
+        };
+        checks_empty_batch.then_branch = matched_guard.then_branch.clone();
+        let spurious_empty_timeout = module_expression_control(
+            run,
+            "run_auction",
+            syn::Expr::If(matched_guard.clone()),
+            syn::Expr::If(checks_empty_batch),
+        );
+        assert_eq!(
+            super::enriched_tmax_gate(
+                &function(&spurious_empty_timeout, "run_auction"),
+                modules,
+                timing
+            ),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
         let legacy: syn::Expr = syn::parse_quote! {
             if enriched_construction.check_dispatch(ctx.clock.now_monotonic()).is_err() {
                 return Err(AuctionError::Internal("module construction window unavailable".into()));

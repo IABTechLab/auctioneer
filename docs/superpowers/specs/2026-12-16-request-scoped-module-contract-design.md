@@ -1373,6 +1373,7 @@ Codes use `i64` representation, not a new numerical range or protocol policy.
 Bid metadata accepts unknown integer enum values rather than reusing the
 stricter blocking-write allowlist. Wrong JSON types reject only the affected
 bid; null optional metadata is treated as absent for Prebid compatibility.
+Review reconciliation, 2027-01-01: bid `cattax = 0` and an empty `dealid` project as absent to module views; retain the original bid JSON unchanged. Request-side blocking validation is unchanged. Raw hooks run only for a receiver with at least one successful `make_bids` result, including an accepted empty response, not merely a queued/dispatched call; transport and decoder errors alone do not create a raw-hook invocation.
 Maintainer clarification, 2026-12-30: null elements inside bid `adomain` and
 `cat` arrays project as `""`, and null `attr` elements project as `0`, matching
 Prebid Server. Keep the bid's original JSON unchanged for the client. Other
@@ -1942,7 +1943,7 @@ skips that owner for the request before any factory, view or hook. Continue
 the auction with one operator-log WARN `general_host_execution_denied` per
 skipped owner, with no `ext.warnings` entry for that skip. The fixed message
 is distinct from case (c) and `general_host_ceiling_unavailable`; it includes
-no owner/request name, module text or protected value.
+only its compiled module key, never a requested bidder name, module-supplied text or protected value.
 For RTD/analytics a false answer refuses that recipient's work before input/
 summary construction, credentials or dispatch. This is an extension to
 implement in the non-bidder evaluator, not an already-existing recipient gate.
@@ -2596,6 +2597,7 @@ truthful, visibility-authorized response metadata/statuses in `ext`, with no
 General-specific error text, invented upstream status or winner-only output.
 This is the explicit generic no-bid policy, not a claim that OpenRTB requires
 this reason for every guard.
+Review reconciliation, 2027-01-01: an engine-owned General refusal emits one fixed operator WARN `general_engine_unavailable` with its stage (processed, receiver, raw, aggregate or final); it adds no sensitive wire reason. A known missing/slow General host answer keeps its existing single host diagnostic instead of an additional engine diagnostic. A request hook exceeding its synchronous work limit names the compiled owner and stage before applying a protected-window refusal. These engine/overrun diagnostics are silent once the original auction deadline wins; explicit policy rejection stays quiet.
 [OpenRTB 2.6 response signaling](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/main/2.6.md#objectbidresponse)
 permits a no-bid response with `nbr`; its referenced
 [reason list](https://github.com/InteractiveAdvertisingBureau/openrtb/blob/master/OpenRTB%20v3.0%20FINAL.md#list_nobidreasoncodes)
@@ -2822,11 +2824,11 @@ If the initial enrichment window is unavailable, or its own host answer is
 missing/too slow, skip uninvoked enrichment with a fixed warning, keep the
 original tmax, and continue bidders. A recipient read failure cannot erase
 another role's accepted answer. Clock regression remains an engine refusal.
-Implementation reconciliation, 2027-01-01: contextual enrichment is also skipped without a call when no bidder remains after privacy/processed filtering, or when the request has no `site` to receive the sole supported patch. Keep original bidder tmax in both cases. Slow host answers refuse the whole enrichment stage before any factory, not only the slow owner. A host-denied General owner imposes neither General's request cutoff nor its receiver-input limit when no receiver-stage owner may run; original auction expiry remains mandatory.
+Implementation reconciliation, 2027-01-01: contextual enrichment is also skipped without a call when no bidder remains after privacy/processed filtering, or when the request has no `site` to receive the sole supported patch. Keep original bidder tmax in both cases. Slow host answers refuse the whole enrichment stage before any factory, not only the slow owner. After accepted General host answers deny every owner, processed execution bypasses General input/cutoff checks, and receiver execution bypasses its input/cutoff checks when no receiver-stage owner may run; original auction expiry remains mandatory. If the host could not be queried before General's protected cutoff, the answer remains unavailable and case (b)'s fixed no-bid is retained even if the host would have denied execution: do not spend the protected bidder window to discover that hypothetical answer.
 If an invoked stage genuinely loses its construction/bidder window, use a
 typed no-dispatch/no-bid path, not Internal and not an unstamped fallback.
 
-Response failure reconciliation, 2027-01-01: raw-response engine failure discards both decoded bids and in-browser auction configurations for that receiver; aggregate engine failure discards both for every receiver. Valid raw-stage siblings survive. Analytics delivery copies the same effective policy limits used by bidder/enrichment work, not the larger installed host limits. General callback/required-fact/action/work refusals emit fixed WARN diagnostics with stage and compiled owner independently of response-warning capacity; normal policy rejection does not. One enrichment window failure emits one terminal diagnostic.
+Response failure reconciliation, 2027-01-01: raw-response engine failure discards both decoded bids and in-browser auction configurations for that receiver; aggregate engine failure discards both for every receiver. Valid raw-stage siblings survive. Analytics delivery copies the same effective policy limits used by bidder/enrichment work, not the larger installed host limits. General callback/required-fact/action/work refusals emit fixed WARN diagnostics with stage and compiled owner independently of response-warning capacity; normal policy rejection does not. Enrichment owner failure, whole-stage disposition and loss of the protected bidder window are separate diagnoses and may each emit their fixed line; the same terminal window state is not logged twice at entry and dispatch.
 
 If at least one authorized enrichment module was actually invoked, compute
 outbound bidder `tmax` once at **construction entry**: after the last RTD
@@ -2843,7 +2845,11 @@ window cannot remain; do not raise limits or extend the original deadline.
 Immediately before the existing batch `send_all`, after final bookkeeping,
 recheck that the allowance was not exceeded and the advertised value is no
 greater than the original window then remaining. No intervening await or
-unbounded work is permitted between this fence and the handoff. If the fence
+unbounded work is permitted between this fence and the handoff. If no calls
+remain after module rejection, skip the construction-allowance fence: there
+is no advertised dispatch window, and policy drops must not become upstream
+timeouts. Preserve an existing `WindowUnavailable` outcome and the original
+auction-expiry check even for an empty batch. If the fence
 fails, discard/release the prepared batch without dispatch using the existing
 spent-usable-budget/tmax-expired short-circuit result; never rewrite bodies
 late, refresh time or add another fanout path. Thus an enriched auction never

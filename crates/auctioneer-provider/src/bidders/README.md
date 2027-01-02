@@ -45,7 +45,7 @@ Request-local aliases retain their request-time binding and effective checks.
 Public definitions and aliases share a namespace with the discovered enrichment,
 analytics and General declarations. The provider build checks every public
 bidder declaration, not just linked factories. Module names stay reserved even
-when reference-only, feature-gated, off-adapter or inactive. Do not release a
+when reference-only, feature-gated or inactive. Non-bidder module declarations currently must list all four adapters (`axum`, `cloudflare`, `fastly`, `spin`); partial lists refuse discovery until CLI authoring is target-aware. This does not change bidder eligibility or certify module execution. Do not release a
 name by disabling its owner or by adding a second name list. Host policy
 validation and request alias resolution use the same generated identity table
 and activity-rule Unicode folding. A colliding alias refuses admission rather

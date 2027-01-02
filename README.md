@@ -187,6 +187,7 @@ are reason names; the quoted sentence messages below are also fixed:
 | `general_host_execution_denied` | Check the host's execution ceiling; the owner was deliberately skipped. |
 | `general_required_facts_unavailable` | Supply the declared protected facts and permissions; this hook was skipped. |
 | `general_callback_failed` / `general_action_discarded` / `general_work_limit_exceeded` | Inspect the compiled owner and stage; its change was discarded or its callback failed/exceeded its work bound. Ordinary policy rejection does not emit these warnings. |
+| `general_engine_unavailable` | Inspect the reported stage's time, input and funded capacity; the engine refused that stage's scope. |
 | `enrichment_contribution_discarded` | Inspect the fixed classification and compiled owner; that contribution was not committed. |
 | `enrichment_stage_unavailable` / `enrichment_bidder_window_unavailable` | Supply any missing enrichment host answer; check effective tmax, stage latency and the protected bidder/construction window. |
 | `enrichment_host_read_too_slow` | Bring this compiled owner's host lookup within its qualified synchronous bound; no enrichment owner runs with an unavailable answer. |
@@ -204,9 +205,9 @@ are reason names; the quoted sentence messages below are also fixed:
 | `analytics_transport_failed` / `analytics_transport_count_invalid` / `analytics_acknowledgement_failed` | Inspect the host transport's availability, result cardinality and bounded acknowledgement handling. |
 | "analytics auxiliary admission unavailable" | Check post-egress auxiliary funding/capacity and the remaining productive lifetime; delivery was not admitted. |
 | "analytics outcome projection unavailable" | Check funded outcome-projection capacity and missing/slow analytics host answers; no valid summary was handed off. |
-
-`analytics_access_denied` is a defensive delivery-time recheck failure, not a normal admission outcome. Analytics terminal statuses include `owner=<compiled key>`; shared transport errors use neutral outbound-call text, with module role/key attribution on failed module batches.
 | "general final diagnostic omitted: response metadata capacity unavailable" | Check funded response-bookkeeping capacity; the diagnostic was omitted. |
+
+`analytics_access_denied` is a defensive delivery-time recheck failure, not a normal admission outcome. Analytics terminal statuses include `owner=<compiled key>`. The shared transport message changed from "bidder outbound error" to "outbound call error", including for ordinary bidder calls; update alerts using the old text. Failed module calls additionally emit `module_outbound_error` on `auctioneer::fanout` with the compiled role and owner key.
 
 Analytics completion failures retain their typed terminal classifications;
 they do not change an already completed auction response. Original auction

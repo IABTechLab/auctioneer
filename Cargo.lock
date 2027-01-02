@@ -190,11 +190,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "auctioneer-provider",
  "auctioneer-config-data",
  "auctioneer-core",
  "auctioneer-exchange",
  "auctioneer-privacy",
+ "auctioneer-provider",
  "auctioneer-runtime",
  "axum",
  "edgezero-adapter-axum",
@@ -218,10 +218,10 @@ name = "auctioneer-adapter-cloudflare"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "auctioneer-provider",
  "auctioneer-config-data",
  "auctioneer-core",
  "auctioneer-exchange",
+ "auctioneer-provider",
  "auctioneer-runtime",
  "edgezero-adapter-cloudflare",
  "edgezero-core",
@@ -239,10 +239,10 @@ name = "auctioneer-adapter-fastly"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "auctioneer-provider",
  "auctioneer-config-data",
  "auctioneer-core",
  "auctioneer-exchange",
+ "auctioneer-provider",
  "auctioneer-runtime",
  "edgezero-adapter-fastly",
  "edgezero-core",
@@ -261,10 +261,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "auctioneer-provider",
  "auctioneer-config-data",
  "auctioneer-core",
  "auctioneer-exchange",
+ "auctioneer-provider",
  "auctioneer-runtime",
  "edgezero-adapter-spin",
  "edgezero-core",
@@ -392,13 +392,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "auctioneer-provider",
  "auctioneer-config",
  "auctioneer-config-data",
  "auctioneer-core",
  "auctioneer-exchange",
  "auctioneer-openrtb",
  "auctioneer-privacy",
+ "auctioneer-provider",
  "auctioneer-runtime",
  "base64 0.23.1",
  "bytes",
@@ -430,11 +430,11 @@ name = "auctioneer-exchange"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "auctioneer-provider",
  "auctioneer-config-data",
  "auctioneer-exchange",
  "auctioneer-openrtb",
  "auctioneer-privacy",
+ "auctioneer-provider",
  "auctioneer-runtime",
  "futures",
  "log",
@@ -522,10 +522,10 @@ name = "auctioneer-provider"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
- "auctioneer-provider",
  "auctioneer-config",
  "auctioneer-config-data",
  "auctioneer-openrtb",
+ "auctioneer-provider",
  "auctioneer-runtime",
  "flate2",
  "gimli",
