@@ -4287,12 +4287,12 @@ fn enriched_tmax_gate(
 #[derive(Default)]
 struct ModuleTerminalLiterals(Vec<syn::ExprStruct>);
 
-impl syn::visit_mut::VisitMut for ModuleTerminalLiterals {
-    fn visit_expr_struct_mut(&mut self, expression: &mut syn::ExprStruct) {
-        if expression.path.is_ident("ModuleTerminal") {
-            self.0.push(expression.clone());
+impl visit_mut::VisitMut for ModuleTerminalLiterals {
+    fn visit_expr_struct_mut(&mut self, i: &mut syn::ExprStruct) {
+        if i.path.is_ident("ModuleTerminal") {
+            self.0.push(i.clone());
         }
-        syn::visit_mut::visit_expr_struct_mut(self, expression);
+        visit_mut::visit_expr_struct_mut(self, i);
     }
 }
 
@@ -4300,7 +4300,7 @@ fn terminal_read_handoffs(block: &syn::Block) -> Result<(), Refusal> {
     let owner = Owner::Context(super::SourceRole::ExchangeRun);
     let mut terminals = ModuleTerminalLiterals::default();
     let mut inspected = block.clone();
-    syn::visit_mut::VisitMut::visit_block_mut(&mut terminals, &mut inspected);
+    terminals.visit_block_mut(&mut inspected);
     // Five early exits and the ordinary completed-auction handoff.
     if terminals.0.len() != 6 {
         return Err(shape(owner));
@@ -14105,7 +14105,7 @@ pub(super) mod tests {
                 seen: 0,
                 changed: 0,
             };
-            syn::visit_mut::VisitMut::visit_block_mut(&mut control, &mut block);
+            control.visit_block_mut(&mut block);
             assert_eq!((control.seen, control.changed), (6, 1));
             assert_eq!(
                 super::enriched_tmax_gate(&block, modules, timing),
@@ -14122,21 +14122,21 @@ pub(super) mod tests {
         changed: usize,
     }
 
-    impl syn::visit_mut::VisitMut for LostTerminalReads {
-        fn visit_expr_struct_mut(&mut self, expression: &mut syn::ExprStruct) {
-            if expression.path.is_ident("ModuleTerminal") {
+    impl VisitMut for LostTerminalReads {
+        fn visit_expr_struct_mut(&mut self, i: &mut syn::ExprStruct) {
+            if i.path.is_ident("ModuleTerminal") {
                 if self.seen == self.target {
-                    let reads = expression
+                    let reads = i
                         .fields
                         .iter_mut()
                         .find(|field| field.member == syn::Member::Named(syn::parse_quote!(reads)))
                         .unwrap();
                     reads.expr = syn::parse_quote!(DerivedReadSet::default());
-                    self.changed += 1;
+                    self.changed = self.changed.checked_add(1).expect("mutation count fits");
                 }
-                self.seen += 1;
+                self.seen = self.seen.checked_add(1).expect("terminal count fits");
             }
-            syn::visit_mut::visit_expr_struct_mut(self, expression);
+            visit_mut::visit_expr_struct_mut(self, i);
         }
     }
 

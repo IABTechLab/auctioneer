@@ -5447,3 +5447,12 @@ recipe. The mask, assertions and resource sizes are unchanged.
 Static comparison also requires the processed-stage recipe to retain the actual
 block-bodied stage-selection closure, rather than an expression-bodied variant;
 keep the exact recognizer and its refusal assertions unchanged.
+
+At `8bdee781`, discovery's functional owners pass, but its explicit conformance
+Clippy finds ten visitor-helper diagnostics: qualified paths, trait parameter
+names and unchecked mutation/traversal increments. Reuse the file's existing
+`visit_mut`/`VisitMut` imports and method syntax, retain the trait's `i` parameter,
+and use checked increments with test-only failure messages. Keep all six
+terminal-removal controls and exact `(6, 1)` assertions. The live-controller
+owner passes 66 child and 27 harness tests, plus strict settings Clippy, at this
+head; that is not full-matrix acceptance of the next lint-repair head.
