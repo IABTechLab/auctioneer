@@ -4287,19 +4287,20 @@ fn enriched_tmax_gate(
 #[derive(Default)]
 struct ModuleTerminalLiterals(Vec<syn::ExprStruct>);
 
-impl<'ast> syn::visit::Visit<'ast> for ModuleTerminalLiterals {
-    fn visit_expr_struct(&mut self, expression: &'ast syn::ExprStruct) {
+impl syn::visit_mut::VisitMut for ModuleTerminalLiterals {
+    fn visit_expr_struct_mut(&mut self, expression: &mut syn::ExprStruct) {
         if expression.path.is_ident("ModuleTerminal") {
             self.0.push(expression.clone());
         }
-        syn::visit::visit_expr_struct(self, expression);
+        syn::visit_mut::visit_expr_struct_mut(self, expression);
     }
 }
 
 fn terminal_read_handoffs(block: &syn::Block) -> Result<(), Refusal> {
     let owner = Owner::Context(super::SourceRole::ExchangeRun);
     let mut terminals = ModuleTerminalLiterals::default();
-    syn::visit::Visit::visit_block(&mut terminals, block);
+    let mut inspected = block.clone();
+    syn::visit_mut::VisitMut::visit_block_mut(&mut terminals, &mut inspected);
     // Five early exits and the ordinary completed-auction handoff.
     if terminals.0.len() != 6 {
         return Err(shape(owner));

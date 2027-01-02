@@ -1270,9 +1270,9 @@ pub(super) fn append_warnings(
     bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
     prebid: &mut Vec<ErrorEntry>,
 ) -> Result<(), AuctionError> {
-    for (index, warning) in warnings.iter().enumerate() {
+    for (position, warning) in warnings.iter().enumerate() {
         if warning.emit_diagnostic
-            && !warnings[..index].iter().any(|prior| {
+            && !warnings.iter().take(position).any(|prior| {
                 prior.emit_diagnostic
                     && prior.owner == warning.owner
                     && prior.stage == warning.stage

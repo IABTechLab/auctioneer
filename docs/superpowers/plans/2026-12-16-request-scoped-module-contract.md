@@ -5434,3 +5434,10 @@ seven open review threads together, without local Cargo execution:
 
 No approval, resolved thread, physical qualification or merge is inferred from
 these implementation checkboxes. The final CI and review gates remain open.
+
+The first fixing head `61b71b1c` exposes strict-lint errors for diagnostic-bit
+arithmetic, prefix slicing and a shadowed index, plus a source-check compile
+error because this workspace enables syn's mutable visitor but not its immutable
+visitor. Use disjoint bit fields, iterator `take`, a distinct position name and
+the existing mutable visitor over an owned syntax-tree clone. Keep source
+recipes synchronized. Add no feature, lint allowance or fallback recognizer.

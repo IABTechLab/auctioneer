@@ -2717,7 +2717,7 @@ fn execution_first_diagnostic_recipe() -> syn::ImplItemFn {
         let Some((_, _, emitted)) = self.disclosures.iter().find(|(entry, _, _)| entry.key == owner) else {
             return false;
         };
-        let bit = 1_u32 << (u32::from(diagnostic_stage(stage)) * 4 + reason);
+        let bit = 1_u32 << ((u32::from(diagnostic_stage(stage)) << 2) | reason);
         let first = emitted.get() & bit == 0;
         emitted.set(emitted.get() | bit);
         first

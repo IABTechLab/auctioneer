@@ -796,7 +796,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         else {
             return false;
         };
-        let bit = 1_u32 << (u32::from(diagnostic_stage(stage)) * 4 + reason);
+        let bit = 1_u32 << ((u32::from(diagnostic_stage(stage)) << 2) | reason);
         let first = emitted.get() & bit == 0;
         emitted.set(emitted.get() | bit);
         first
