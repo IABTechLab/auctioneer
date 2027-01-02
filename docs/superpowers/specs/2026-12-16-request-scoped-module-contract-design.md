@@ -1246,6 +1246,26 @@ untouched fields. These are protocol-code sets, not resource ceilings or
 additional workload limits. This helper is a detached engine transaction;
 its prospective whole request is not permitted module cross-stage state.
 
+Review repair, 2027-01-02: both string and integer-code unions index the
+proposal, not the growing publisher output. For p supplied entries and n
+publisher entries, sort/deduplicate proposal indices, scan publisher entries
+once with binary membership lookup, then restore first-proposal order before
+appending only missing values. Preserve publisher duplicates and order;
+never normalize the publisher list or sort the emitted additions. Including
+validation, work is `O(n + p log(p+1) + n log(p+1))`, not `O(n*p)`.
+
+The existing pre-funded transaction/Context owner must include one transient
+`Vec<(usize,bool)>` backing for the full p before deduplication, its inline
+header and the existing in-place sort stack, overlapping the prospective
+request and any old/new output backing. Use the actual target tuple layout
+and existing exact-reserve/growth rules, not a new coefficient or default
+reserve. One action releases its index before another starts. The finite
+native qualification corpus below performs string additions only: its
+integer proposal population is zero. The large integer-list unit control is
+functional/work-shape evidence, not an extension of that corpus or permission
+to reuse its accepted resource record for arbitrary attributes. Independently
+accepted host facts and downstream physical qualification remain required.
+
 Processed-request bidder actions are typed masks over existing requested
 bidder/impression entries. `include` means intersection with that admitted
 set, not discovery of new bidders; `exclude` only removes entries. Preserve

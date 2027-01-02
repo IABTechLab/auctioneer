@@ -1882,21 +1882,41 @@ fn union_codes(
     if values.iter().any(|value| !codes.contains(*value)) {
         return Err(GeneralError::InvalidAction);
     }
-    code_array(fields, key, codes)?;
+    let prior = code_array(fields, key, codes)?;
     if values.is_empty() {
         return Ok(());
     }
+    let mut pending = Vec::new();
+    pending
+        .try_reserve_exact(values.len())
+        .map_err(|_error| GeneralError::CapacityUnavailable)?;
+    pending.extend((0..values.len()).map(|index| (index, true)));
+    pending.sort_unstable_by_key(|(index, _)| (values.get(*index), *index));
+    pending.dedup_by_key(|(index, _)| values.get(*index));
+    if let Some(existing) = prior {
+        for entry in existing {
+            let value = entry.as_i64().ok_or(GeneralError::InvalidAction)?;
+            if let Ok(index) =
+                pending.binary_search_by(|(index, _)| values.get(*index).copied().cmp(&Some(value)))
+            {
+                let slot = pending.get_mut(index).ok_or(GeneralError::InvalidAction)?;
+                slot.1 = false;
+            }
+        }
+    }
+    pending.sort_unstable_by_key(|(index, _)| *index);
     let output = fields
         .entry(key)
         .or_insert_with(|| Value::Array(Vec::new()))
         .as_array_mut()
         .ok_or(GeneralError::InvalidAction)?;
-    for value in values {
-        if !output
-            .iter()
-            .any(|existing| existing.as_i64() == Some(*value))
-        {
-            output.push(Value::from(*value));
+    for (index, add) in pending {
+        if add {
+            let value = values
+                .get(index)
+                .copied()
+                .ok_or(GeneralError::InvalidAction)?;
+            output.push(Value::from(value));
         }
     }
     Ok(())

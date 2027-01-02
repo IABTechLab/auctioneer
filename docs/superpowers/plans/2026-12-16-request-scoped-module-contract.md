@@ -5349,3 +5349,39 @@ Tests-first `906b6870` adds the live response/empty-batch and exact-log controls
 Require its hosted result before publishing the fixing batch. Current-head
 full hosted GREEN and independent re-review remain required; no thread is
 resolved or approval inferred from these checkpoints.
+
+### Source-lint and integer-union review repair, 2027-01-02
+
+The hosted run at `7613bc7c` executes all 1,190 ordinary source cases and
+337 development cases successfully, but both explicit conformance lint
+owners fail because `module_seam_bindings` is 102 lines against the unchanged
+100-line policy. Move the existing GeneralStage import check into
+`module_request_imports`, which the seam still requires; remove no binding,
+deletion control, target selection or assertion. This is a test-helper
+ownership correction, not a source-proof or lint-policy exemption.
+
+For `general/blocking.rs::union_codes`, replace repeated scans of growing
+publisher output with the same proposal-index algorithm as `union_strings`.
+Keep validation/refusal order, publisher duplicates, original append order
+and sticky atomic discard. Synchronize the exact code-union source recipe.
+Extend the existing original-roster handoff control with a semantically
+equivalent linear membership lookup: changed source/digests must still
+refuse the mandatory source gate, independently of output equality.
+
+The transient requested-storage term is `V((usize,bool),p)` for the entire
+proposal before deduplication, plus its existing frame/header/sort owner and
+overlap with the staged request and output growth. Actual ABI layout and
+the same exact-reserve rule apply; do not introduce a fitted byte allowance.
+The closed native corpus's integer p remains zero and its existing
+`blocking_index` string charges stay unchanged. Any host admitting a nonzero
+integer proposal must qualify that additional transient under the same
+complete Context owner; these unit controls do not qualify a new domain.
+
+Add a functional control for each of banner/video/audio with 50,000 existing
+copies of vendor code 500 and a reverse-ordered 1,000-code proposal including
+duplicates and an already-present value. Check input/proposal/result against
+the existing 65,536-node and 262,144-byte test envelope, exact whole-request
+output and unchanged caller input. Retain all small malformed/empty/code-set,
+proposal-capacity and atomic-discard controls. Do not add elapsed-time limits,
+dependencies, jobs, test targets, reservations or workload changes. Hosted
+GREEN and independent review remain required for the complete revised head.

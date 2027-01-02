@@ -14309,6 +14309,17 @@ pub(super) mod tests {
     fn module_original_roster_only_filters_before_original_identity_handoffs() {
         let files = MODULE_IMP_SOURCES.map(syntax);
         assert_eq!(module_imp_gate(&files), Ok(()));
+        let indexed = module_call_expression(
+            &files[3],
+            "union_codes",
+            &syn::parse_quote!(binary_search_by),
+        );
+        let linear: syn::Expr = syn::parse_quote!(
+            pending
+                .iter()
+                .position(|(index, _)| { values.get(*index).copied() == Some(value) })
+                .ok_or(0_usize)
+        );
         let controls = [
             (
                 0,
@@ -14358,6 +14369,7 @@ pub(super) mod tests {
                     self.apply(change)
                 }),
             ),
+            (3, "union_codes", indexed, linear),
         ];
         for (index, name, original, replacement) in controls {
             let mut changed = files.clone();

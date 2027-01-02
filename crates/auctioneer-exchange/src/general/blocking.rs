@@ -539,21 +539,42 @@ fn union_codes(
     if values.iter().any(|value| !codes.contains(*value)) {
         return Err(GeneralError::InvalidAction);
     }
-    code_array(fields, key, codes)?;
+    let prior = code_array(fields, key, codes)?;
     if values.is_empty() {
         return Ok(());
     }
+    // Index proposals so publisher duplicates cannot amplify membership work.
+    let mut pending = Vec::new();
+    pending
+        .try_reserve_exact(values.len())
+        .map_err(|_error| GeneralError::CapacityUnavailable)?;
+    pending.extend((0..values.len()).map(|index| (index, true)));
+    pending.sort_unstable_by_key(|(index, _)| (values.get(*index), *index));
+    pending.dedup_by_key(|(index, _)| values.get(*index));
+    if let Some(existing) = prior {
+        for entry in existing {
+            let value = entry.as_i64().ok_or(GeneralError::InvalidAction)?;
+            if let Ok(index) =
+                pending.binary_search_by(|(index, _)| values.get(*index).copied().cmp(&Some(value)))
+            {
+                let slot = pending.get_mut(index).ok_or(GeneralError::InvalidAction)?;
+                slot.1 = false;
+            }
+        }
+    }
+    pending.sort_unstable_by_key(|(index, _)| *index);
     let output = fields
         .entry(key)
         .or_insert_with(|| Value::Array(Vec::new()))
         .as_array_mut()
         .ok_or(GeneralError::InvalidAction)?;
-    for value in values {
-        if !output
-            .iter()
-            .any(|existing| existing.as_i64() == Some(*value))
-        {
-            output.push(Value::from(*value));
+    for (index, add) in pending {
+        if add {
+            let value = values
+                .get(index)
+                .copied()
+                .ok_or(GeneralError::InvalidAction)?;
+            output.push(Value::from(value));
         }
     }
     Ok(())
@@ -1265,6 +1286,48 @@ mod tests {
             ])
         );
         assert_eq!(result["bapp"], json!(["com.fake.application"]));
+    }
+
+    #[test]
+    fn large_vendor_attribute_unions_preserve_publisher_duplicates_and_proposal_order() {
+        for (media, field) in [
+            (AttributeMedia::Banner, "banner"),
+            (AttributeMedia::Video, "video"),
+            (AttributeMedia::Audio, "audio"),
+        ] {
+            let mut original = serde_json::to_value(request(json!({}))).unwrap();
+            original["imp"][0][field]["battr"] = json!(vec![500_i64; 50_000]);
+            let input: BidRequest = serde_json::from_value(original.clone()).unwrap();
+            let bounds = RequestConstructionLimits {
+                max_nodes: 65_536,
+                max_serialized_bytes: 262_144,
+                ..limits()
+            };
+            bounds.ensure(&input).unwrap();
+            let mut proposed: Vec<i64> = (501..=1_500).rev().collect();
+            proposed.extend([500, 501, 1_500]);
+            assert!(serialized_json_bytes(&proposed).unwrap() < bounds.max_serialized_bytes);
+            assert!(u64::try_from(proposed.len()).unwrap() < bounds.max_nodes);
+            let mut expected = original.clone();
+            let mut expected_codes = vec![500_i64; 50_000];
+            expected_codes.extend((501..=1_500).rev());
+            expected["imp"][0][field]["battr"] = json!(expected_codes);
+            let expected_request: BidRequest = serde_json::from_value(expected.clone()).unwrap();
+            bounds.ensure(&expected_request).unwrap();
+            let mut staged =
+                RequestTransaction::begin(input.clone(), &SCOPE, None, bounds, true).unwrap();
+            BidderActions::add_blocking(
+                &mut staged,
+                BlockingAddition::MediaAttributes {
+                    impression_index: 7,
+                    media,
+                    values: &proposed,
+                },
+            )
+            .unwrap();
+            assert_eq!(wire(staged), expected);
+            assert_eq!(serde_json::to_value(&input).unwrap(), original);
+        }
     }
 
     #[test]
