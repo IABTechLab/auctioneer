@@ -907,6 +907,7 @@ mod tests {
                             forbid_construction: Some(false),
                         },
                     }),
+                    ..a::SettingsMap::default()
                 });
             }
             Ok(policy)
@@ -961,7 +962,7 @@ mod tests {
                 let supported_host = match self.base.mode {
                     HostMode::FixedReadyUnrestricted => true,
                     HostMode::ConstructionAdvance { .. } => {
-                        self.base.case == Case::Receiver && self.recipients
+                        self.base.case != Case::MaskOnlyReceiver && self.recipients
                     }
                     HostMode::Unsupported => false,
                 };
@@ -2904,20 +2905,28 @@ mod tests {
             corpus: &GeneralCorpus,
             evidence: NativeEvidence<'_, '_>,
         ) -> Result<AuctionResourceProfile, Failure> {
-            install_with_analytics_capacity(corpus, evidence, true)
+            install_with_analytics_capacity(corpus, evidence, true, false)
         }
 
         pub(super) fn install_without_analytics_capacity(
             corpus: &GeneralCorpus,
             evidence: NativeEvidence<'_, '_>,
         ) -> Result<AuctionResourceProfile, Failure> {
-            install_with_analytics_capacity(corpus, evidence, false)
+            install_with_analytics_capacity(corpus, evidence, false, false)
+        }
+
+        pub(super) fn install_two_analytics(
+            corpus: &GeneralCorpus,
+            evidence: NativeEvidence<'_, '_>,
+        ) -> Result<AuctionResourceProfile, Failure> {
+            install_with_analytics_capacity(corpus, evidence, true, true)
         }
 
         fn install_with_analytics_capacity(
             corpus: &GeneralCorpus,
             evidence: NativeEvidence<'_, '_>,
             analytics_capacity: bool,
+            two_analytics: bool,
         ) -> Result<AuctionResourceProfile, Failure> {
             // Exact row/host admission happens before measurement, q, profile or copy.
             corpus.admit()?;
@@ -2949,7 +2958,7 @@ mod tests {
             let caps = crate::config_funding_support::resource_inputs(
                 auctioneer_runtime::CatalogResourceCosts::UNCHANGED,
             );
-            let formula = measure_complete(&leaves, &caps)?;
+            let formula = analytics_population_bound(&leaves, &caps, two_analytics)?;
             let setup = host_setup(corpus, &leaves)?;
             let registry_storage = [CatalogStorage {
                 identity: binding.registry_setup_storage_sha256,
@@ -3008,6 +3017,25 @@ mod tests {
                 .map_err(|_error| Failure::UnsupportedCorpus)?
                 .with_module_resources(qualified)
                 .map_err(|_error| Failure::UnsupportedCorpus)
+        }
+
+        fn analytics_population_bound(
+            leaves: &[NativeLeaf],
+            caps: &AuctionResourceInputs,
+            two_analytics: bool,
+        ) -> Result<super::finite_fixture::CompleteFormula, Failure> {
+            let mut formula = measure_complete(leaves, caps)?;
+            if two_analytics {
+                // Two complete copies dominate the two same-protocol recipients,
+                // including collection minimums and retained/transient overlap.
+                // This is population composition, never a measured-fit reserve.
+                formula.context = formula.context.checked_mul(2).ok_or(Failure::Arithmetic)?;
+                formula.post_egress = formula
+                    .post_egress
+                    .checked_mul(2)
+                    .ok_or(Failure::Arithmetic)?;
+            }
+            Ok(formula)
         }
 
         fn qualify(
@@ -3690,7 +3718,7 @@ mod tests {
         use serde_json::json;
         use std::mem::{align_of, size_of};
         use std::ptr;
-        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
         use std::sync::{Arc, Mutex};
         use std::task::{Context, Poll, Waker};
         use std::time::Duration;
@@ -3721,6 +3749,7 @@ mod tests {
             analytics_pending: AtomicBool,
             receiver_blocks_expected: AtomicBool,
             boundary_tmax: Mutex<Option<&'static [u8]>>,
+            analytics_terminal: AtomicU8,
         }
 
         impl Host {
@@ -3749,6 +3778,7 @@ mod tests {
                     analytics_pending: AtomicBool::new(false),
                     receiver_blocks_expected: AtomicBool::new(true),
                     boundary_tmax: Mutex::new(None),
+                    analytics_terminal: AtomicU8::new(0),
                 }
             }
 
@@ -3776,6 +3806,11 @@ mod tests {
 
             pub(super) fn hold_analytics(&self, pending: bool) {
                 self.analytics_pending.store(pending, Ordering::SeqCst);
+            }
+
+            pub(super) fn expect_early_analytics(&self, rejected: bool) {
+                self.analytics_terminal
+                    .store(if rejected { 1 } else { 2 }, Ordering::SeqCst);
             }
 
             pub(super) fn replace_bidder_responses(&self, replies: Vec<BidderCallResult>) {
@@ -3831,7 +3866,11 @@ mod tests {
                         response
                     }
                     Role::Analytics => {
-                        assert_analytics_body(call.request.body(), responses.counts.bidder_calls);
+                        assert_analytics_body(
+                            call.request.body(),
+                            responses.counts.bidder_calls,
+                            self.analytics_terminal.load(Ordering::SeqCst),
+                        );
                         let response = responses.analytics.take().expect("one analytics send");
                         assert_eq!(responses.counts.analytics, 0);
                         responses.counts.analytics = 1;
@@ -3962,7 +4001,11 @@ mod tests {
                 .any(|window| window == fragment)
         }
 
-        fn assert_analytics_body(body: &[u8], attempted: u32) {
+        fn assert_analytics_body(body: &[u8], attempted: u32, terminal: u8) {
+            if terminal != 0 {
+                assert_early_analytics_body(body, attempted, terminal);
+                return;
+            }
             // Compact scalar fragments are not standalone JSON fixtures. Borrow
             // the existing wire bytes instead of allocating an oracle JSON tree.
             for fragment in [
@@ -3982,6 +4025,37 @@ mod tests {
             };
             for fragment in fields {
                 assert!(contains(body, fragment));
+            }
+            assert!(!contains(body, b"fake_user"));
+        }
+
+        fn assert_early_analytics_body(body: &[u8], attempted: u32, terminal: u8) {
+            assert_eq!(attempted, 0);
+            // Borrow scalar wire fragments: allocating/parsing an oracle tree
+            // during funded delivery would contaminate its allocation observation.
+            let (outcome, elapsed): (&[u8], &[u8]) = match terminal {
+                1 => (
+                    b"\"outcome\":\"general_rejected\",",
+                    b"\"elapsed\":{\"secs\":0,\"nanos\":0}",
+                ),
+                2 => (
+                    b"\"outcome\":\"no_bid\",",
+                    b"\"elapsed\":{\"secs\":0,\"nanos\":20000000}",
+                ),
+                _ => panic!("only the two declared early terminal rows"),
+            };
+            for fragment in [
+                outcome,
+                elapsed,
+                b"\"admitted\":2,",
+                b"\"attempted\":0,",
+                b"\"successful\":0,",
+                b"\"failed\":0,",
+            ] {
+                assert!(
+                    contains(body, fragment),
+                    "early summary must retain its actual outcome and counts"
+                );
             }
             assert!(!contains(body, b"fake_user"));
         }
@@ -4427,6 +4501,9 @@ mod tests {
                     _ => {}
                 }
                 let mut answer = UnrestrictedHostRestrictions.module_restrictions(component)?;
+                if matches!(component, Component::Analytics("fake_analytics_denied")) {
+                    answer.allow_ids = false;
+                }
                 if matches!(
                     (self.boundary_read, component),
                     (BoundaryRead::DeniedGeneral, Component::General(_))
@@ -4470,6 +4547,15 @@ mod tests {
                 case: Case,
                 deferred: bool,
             ) -> Self {
+                Self::new_with_host_window(profile, case, deferred, Duration::from_millis(31))
+            }
+
+            fn new_with_host_window(
+                profile: AuctionResourceProfile,
+                case: Case,
+                deferred: bool,
+                productive_lifetime: Duration,
+            ) -> Self {
                 block_on(ready(()));
                 let limits = profile.inputs().limits;
                 let clock = Arc::new(FakeClock::new(time::OffsetDateTime::UNIX_EPOCH));
@@ -4489,7 +4575,7 @@ mod tests {
                 let aux_work = Arc::new(AuxWorkBudget::new(limits.aux_route_peak_bytes));
                 let productive_until = clock
                     .now_monotonic()
-                    .checked_add(Duration::from_millis(31))
+                    .checked_add(productive_lifetime)
                     .unwrap();
                 let analytics = native_script::bind_analytics(
                     &script,
@@ -5325,6 +5411,214 @@ mod tests {
             assert_eq!(to_value(response.response()).unwrap()["nbr"], json!(2));
             drop(response);
             assert_eq!((ledger.in_use(), gate.in_use()), (0, 0));
+        }
+
+        fn mixed_policy_rejection_is_not_a_sibling_construction_timeout(
+            binding: &NativeBinding<'_>,
+        ) {
+            let mode = HostMode::ConstructionAdvance { enrichment: true };
+            let corpus = GeneralCorpus::with_recipients(Case::Receiver)
+                .unwrap()
+                .with_mode(mode);
+            let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+            let mut host = Fixture::new(profile, Case::Receiver);
+            host.mode = mode;
+            host.registry = Some(construction_registry(
+                &host.clock,
+                Duration::from_millis(15),
+                71,
+                true,
+            ));
+            host.script.boundary_case(None, None);
+            let (mut request, mut policy) = corpus.into_parts();
+            request.tmax = Some(100);
+            request.ext = Some(
+                serde_json::from_value(json!({"prebid": {"returnallbidstatus": true}})).unwrap(),
+            );
+            policy.analytics.clear();
+            let writer = &mut policy
+                .general_settings
+                .as_mut()
+                .unwrap()
+                .fake_general_receiver_writer
+                .as_mut()
+                .unwrap()
+                .settings;
+            writer.receiver_action = Some("reject".into());
+            writer.receiver_when = Some("first_original_receiver".into());
+            let config = direct_config(policy);
+            let started = host.clock.now_monotonic();
+            let (completed, ledger, gate) = run_subset(&host, &request, &config, None);
+            assert_eq!(
+                host.clock
+                    .now_monotonic()
+                    .checked_duration_since(started)
+                    .unwrap(),
+                Duration::from_millis(30)
+            );
+            assert_eq!(
+                host.script.counts(),
+                native_script::Counts {
+                    enrichment: 1,
+                    analytics: 0,
+                    bidder_calls: 0
+                }
+            );
+            let bundles = completed.outcome().bidders();
+            assert!(
+                bundles["fake_aaa"].errors.is_empty(),
+                "a rejected receiver is not its sibling's timeout"
+            );
+            assert_eq!(
+                bundles["fake_aaa"]
+                    .warnings
+                    .iter()
+                    .map(|entry| entry.message.as_str())
+                    .collect::<Vec<_>>(),
+                ["general policy rejected receiver"]
+            );
+            assert_eq!(
+                bundles["fake_alias"]
+                    .errors
+                    .iter()
+                    .map(|entry| entry.message.as_str())
+                    .collect::<Vec<_>>(),
+                ["timeout"]
+            );
+            let material = completed.outcome().response_material();
+            assert!(!material.seatnonbid.contains_key("fake_aaa"));
+            assert_eq!(material.seatnonbid["fake_alias"].len(), 1);
+            assert_eq!(material.seatnonbid["fake_alias"][0].statuscode, 101);
+            assert_eq!(
+                material
+                    .prebid_errors
+                    .iter()
+                    .map(|entry| entry.message.as_str())
+                    .collect::<Vec<_>>(),
+                ["tmax expired"]
+            );
+            drop(completed);
+            assert_eq!((ledger.in_use(), gate.in_use()), (0, 0));
+        }
+
+        fn early_analytics_configuration(policy: &mut ModulePolicy, rejected: bool) {
+            use auctioneer_provider::module_settings::analytics::fake_analytics_denied as denied;
+            policy.enrichment.clear();
+            policy.general.processed_auction_request = vec!["fake_general_reader".into()];
+            policy.general.raw_bidder_response.clear();
+            policy.general.all_processed_bid_responses.clear();
+            policy.general.auction_response.clear();
+            let general = policy.general_settings.as_mut().unwrap();
+            general.fake_general_writer = None;
+            let reader = &mut general.fake_general_reader.as_mut().unwrap().settings;
+            reader.processed_action = Some("reject".into());
+            reader.processed_index = None;
+            reader.processed_when = Some(
+                if rejected {
+                    "present_user_id"
+                } else {
+                    "absent_user_id"
+                }
+                .into(),
+            );
+            policy.analytics.push("fake_analytics_denied".into());
+            policy
+                .analytics_settings
+                .as_mut()
+                .unwrap()
+                .fake_analytics_denied = Some(denied::Entry {
+                settings: denied::Settings {
+                    endpoint: Some(super::ANALYTICS_ENDPOINT.into()),
+                    forbid_construction: Some(true),
+                },
+            });
+            if !rejected {
+                let timing = policy.request_timing.as_mut().unwrap();
+                timing.minimum_bidder_window_ms = 1;
+                timing.construction_allowance_ms = 1;
+            }
+        }
+
+        fn analytics_after_early_outcomes_retains_general_read_isolation(
+            binding: &NativeBinding<'_>,
+        ) {
+            for rejected in [true, false] {
+                let mode = HostMode::ConstructionAdvance { enrichment: false };
+                let corpus = GeneralCorpus::with_recipients(Case::Processed {
+                    writer_first: false,
+                    raw: Action::Continue,
+                    aggregate: Action::Continue,
+                    final_selected: 1,
+                })
+                .unwrap()
+                .with_mode(mode);
+                let profile = super::finite_live::install_two_analytics(
+                    &corpus,
+                    NativeEvidence::Reviewed(binding),
+                )
+                .unwrap();
+                // Existing analytics lifetime plus this row's original 20-ms
+                // auction, not a refreshed auction deadline or a default reserve.
+                let mut host = Fixture::new_with_host_window(
+                    profile,
+                    Case::Receiver,
+                    true,
+                    Duration::from_millis(20)
+                        .checked_add(Duration::from_millis(31))
+                        .unwrap(),
+                );
+                host.mode = mode;
+                host.script.boundary_case(None, None);
+                host.script.expect_early_analytics(rejected);
+                if !rejected {
+                    host.registry = Some(construction_registry(
+                        &host.clock,
+                        Duration::from_millis(10),
+                        20,
+                        false,
+                    ));
+                }
+                let denied = host
+                    .module_restrictions(Component::Analytics("fake_analytics_denied"))
+                    .unwrap();
+                assert!(denied.allow_fetch);
+                assert!(!denied.allow_ids);
+                assert!(
+                    host.module_restrictions(Component::Analytics("fake_analytics_recipient"))
+                        .unwrap()
+                        .allow_ids
+                );
+                let (mut request, mut policy) = corpus.into_parts();
+                request.tmax = Some(if rejected { 100 } else { 20 });
+                early_analytics_configuration(&mut policy, rejected);
+                assert_eq!(policy.analytics.len(), 2);
+                let config = direct_config(policy);
+                let (completed, ledger, gate) = run_subset(&host, &request, &config, None);
+                assert_eq!(completed.outcome().is_general_rejected(), rejected);
+                assert_eq!(
+                    host.script.counts(),
+                    native_script::Counts {
+                        enrichment: 0,
+                        analytics: 0,
+                        bidder_calls: 0
+                    }
+                );
+                assert_eq!(host.executor.state(), (false, false));
+                let mut response = completed.into_wire_response().unwrap();
+                response.finish(CompletionStatus::Success);
+                response.finish(CompletionStatus::Success);
+                assert_eq!(host.executor.state(), (true, false));
+                assert_eq!(host.script.counts().analytics, 0);
+                drop(response);
+                assert_eq!((ledger.in_use(), gate.in_use()), (0, 0));
+                assert_eq!(host.aux_gate.in_use(), 1);
+                assert!(host.aux_work.in_use() > 0);
+                host.executor.run_deferred(&host.script, false);
+                assert_eq!(host.executor.state(), (true, true));
+                assert_eq!(host.script.counts().analytics, 1);
+                assert_eq!(host.aux_work.in_use(), 0);
+                assert_eq!(host.aux_gate.in_use(), 0);
+            }
         }
 
         fn transport_reach_controls_retained_general_state(binding: &NativeBinding<'_>) {
@@ -6563,12 +6857,14 @@ mod tests {
             timing_and_role_boundaries();
             unsent_responses_do_not_invoke_raw_hooks(binding);
             rejected_receivers_do_not_consume_a_nonexistent_dispatch_window(binding);
+            mixed_policy_rejection_is_not_a_sibling_construction_timeout(binding);
             transport_reach_controls_retained_general_state(binding);
             denied_general_preserves_late_bidder_dispatch(binding);
             response_engine_failure_discards_browser_auctions(binding);
             inapplicable_enrichment_makes_no_call(binding);
             response_metadata_siblings(binding);
             live_outcomes(binding);
+            analytics_after_early_outcomes_retains_general_read_isolation(binding);
             hot_path_measurements(binding);
         }
 

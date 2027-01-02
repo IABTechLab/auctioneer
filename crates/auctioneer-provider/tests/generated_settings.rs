@@ -388,6 +388,7 @@ mod tests {
         for (role, key) in [
             ("enrichment", "fake_enrichment_recipient"),
             ("analytics", "fake_analytics_recipient"),
+            ("analytics", "fake_analytics_denied"),
         ] {
             let canonical_key = format!("fake_{role}");
             let canonical = workspace
