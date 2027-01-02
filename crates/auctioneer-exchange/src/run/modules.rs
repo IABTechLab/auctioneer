@@ -2732,6 +2732,47 @@ mod tests {
     }
 
     #[test]
+    fn final_stage_warning_logs_even_when_diagnostic_funding_is_refused() {
+        for funded in [true, false] {
+            testing_logger::setup();
+            let mut budget = BookkeepingBudget::new(1024, 64).unwrap();
+            let before = budget.retained_peak().unwrap();
+            let mut warnings = Vec::new();
+            let result = append_final_diagnostics(
+                &Ok(FinalOutcome {
+                    warnings: vec![GeneralWarning {
+                        owner: "fake_final_observer",
+                        stage: GeneralStage::AuctionResponse,
+                        receiver_index: None,
+                        kind: GeneralWarningKind::CallbackFailed,
+                    }],
+                }),
+                &mut budget,
+                &mut warnings,
+                |_peak| {
+                    if funded {
+                        Ok(())
+                    } else {
+                        Err(AuctionError::Internal("fake funding refusal".into()))
+                    }
+                },
+            );
+            assert_eq!(result.is_ok(), funded);
+            assert_eq!(warnings.len(), usize::from(funded));
+            assert_eq!(budget.retained_peak().unwrap() == before, !funded);
+            testing_logger::validate(|captured| {
+                assert_eq!(captured.len(), 1);
+                assert_eq!(captured[0].target, "auctioneer::modules");
+                assert_eq!(captured[0].level, log::Level::Warn);
+                assert_eq!(
+                    captured[0].body,
+                    "general_callback_failed; stage=AuctionResponse; owner=fake_final_observer"
+                );
+            });
+        }
+    }
+
+    #[test]
     fn final_diagnostic_admission_failure_preserves_metadata_and_counter_state() {
         let mut budget = BookkeepingBudget::new(1024, 64).unwrap();
         budget.response("fake_result").unwrap();

@@ -3836,6 +3836,148 @@ mod tests {
     }
 
     #[test]
+    fn denied_processed_owner_skips_general_input_and_cutoff_but_not_original_expiry() {
+        for (elapsed, oversized) in [(0, true), (75, false), (75, true), (100, true)] {
+            let checked = plan([&[3], &[], &[], &[], &[]]);
+            let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+            let deadline = clock
+                .now_monotonic()
+                .checked_add(Duration::from_millis(100))
+                .unwrap();
+            let instances =
+                construct_instances(&checked, &[], None, Vec::with_capacity(1)).unwrap();
+            let mut execution = component_driver(&checked, &clock, deadline, false, instances);
+            if oversized {
+                execution.limits.max_serialized_bytes = 0;
+            }
+            let mut input = request();
+            let before = serde_json::to_value(&input).unwrap();
+            clock.advance(Duration::from_millis(elapsed));
+            let result = execution.processed(
+                &mut input,
+                &entries(),
+                &PrivacyContext::allow_all_no_scrub(),
+                &Host {
+                    denied: Some("fake_driver_forbidden"),
+                    forbid_query: elapsed == 100,
+                    ..Host::default()
+                },
+            );
+            if elapsed == 100 {
+                assert_eq!(result, Err(GeneralExecutionError::Expired));
+            } else {
+                let outcome =
+                    result.expect("a denied owner imposes no General input/window checks");
+                assert_eq!(outcome.decision, ProcessedDecision::Continue);
+                assert_eq!(outcome.keep, [true, true]);
+                warning(
+                    &outcome.warnings,
+                    "fake_driver_forbidden",
+                    GeneralStage::ProcessedAuctionRequest,
+                    GeneralWarningKind::HostExecutionDenied,
+                );
+            }
+            assert_eq!(serde_json::to_value(&input).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn request_overrun_names_its_owner_before_cutoff_refusal_but_not_after_expiry() {
+        for processed in [true, false] {
+            for elapsed in [55, 100] {
+                let checked = if processed {
+                    plan([&[1], &[], &[], &[], &[]])
+                } else {
+                    plan([&[], &[7], &[], &[], &[]])
+                };
+                let owner = &OWNERS[if processed { 1 } else { 7 }];
+                let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+                let deadline = clock
+                    .now_monotonic()
+                    .checked_add(Duration::from_millis(100))
+                    .unwrap();
+                let processed_hook =
+                    |_facts: &ProcessedFacts<'_>, _actions: &mut dyn ProcessedActions| {
+                        clock.advance(Duration::from_millis(elapsed));
+                        Ok(AuctionDecision::Continue)
+                    };
+                let receiver_hook = |_facts: &BidderFacts<'_>, _actions: &mut dyn BidderActions| {
+                    clock.advance(Duration::from_millis(elapsed));
+                    Ok(ReceiverDecision::Continue)
+                };
+                let instances = GeneralInstances::component_control(
+                    owner,
+                    Box::new(FakeGeneral {
+                        processed: processed.then_some(&processed_hook),
+                        bidder: (!processed).then_some(&receiver_hook),
+                        ..FakeGeneral::default()
+                    }),
+                );
+                let mut execution = component_driver(&checked, &clock, deadline, true, instances);
+                testing_logger::setup();
+                let mut input = request();
+                let failure = if processed {
+                    execution
+                        .processed(
+                            &mut input,
+                            &entries(),
+                            &PrivacyContext::allow_all_no_scrub(),
+                            &Host::default(),
+                        )
+                        .err()
+                } else {
+                    execution
+                        .receiver(&mut input, &receiver(), &[0], disclosure(GeoMode::Pass))
+                        .err()
+                };
+                assert_eq!(
+                    failure,
+                    Some(if elapsed == 100 {
+                        GeneralExecutionError::Expired
+                    } else {
+                        GeneralExecutionError::WindowUnavailable
+                    })
+                );
+                testing_logger::validate(|captured| {
+                    assert_eq!(captured.len(), usize::from(elapsed != 100));
+                    if elapsed != 100 {
+                        assert_eq!(captured[0].target, "auctioneer::modules");
+                        assert_eq!(captured[0].level, log::Level::Warn);
+                        assert_eq!(
+                            captured[0].body,
+                            if processed {
+                                "general_work_limit_exceeded; stage=ProcessedAuctionRequest; owner=fake_driver_writer"
+                            } else {
+                                "general_work_limit_exceeded; stage=BidderRequest; owner=fake_driver_receiver"
+                            }
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn response_empty_taxonomy_and_deal_are_absent_only_in_the_module_view() {
+        for (taxonomy, deal, expected_taxonomy, expected_deal) in [
+            (0_i64, "", None, None),
+            (500_i64, "fake_deal", Some(500_i64), Some("fake_deal")),
+        ] {
+            let mut input = bid("fake_bid");
+            input.bid.other.insert("cattax".into(), json!(taxonomy));
+            input.bid.deal_id = Some(deal.into());
+            let before = serde_json::to_value(&input.bid).unwrap();
+            let scoped = [scoped(7, &input)];
+            let backing = super::candidate_backing(&scoped, None, true).unwrap();
+            let facts = super::candidates(&scoped, &backing, &[true]).unwrap();
+            assert_eq!(facts.len(), 1);
+            assert_eq!(facts[0].taxonomy, expected_taxonomy);
+            assert_eq!(facts[0].deal_id, expected_deal);
+            assert_eq!(serde_json::to_value(&input.bid).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn denied_receiver_owner_skips_general_limits_but_not_original_expiry() {
         let checked = plan([&[], &[7], &[], &[], &[]]);
         let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);

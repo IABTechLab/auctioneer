@@ -497,6 +497,7 @@ mod tests {
             (Role::Enrichment, "fake_enrichment"),
             (Role::Analytics, "fake_analytics"),
         ] {
+            testing_logger::setup();
             let result = block_on(fixture.adapter().send_all(
                 role,
                 key,
@@ -511,6 +512,25 @@ mod tests {
             ));
             assert_eq!(fixture.client.dispatch_count(), 0);
             assert_released(&fixture);
+            testing_logger::validate(|captured| {
+                let entries: Vec<_> = captured
+                    .iter()
+                    .filter(|row| row.body.starts_with("module_outbound_error;"))
+                    .collect();
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].target, "auctioneer::fanout");
+                assert_eq!(entries[0].level, log::Level::Warn);
+                assert_eq!(
+                    entries[0].body,
+                    match role {
+                        Role::Enrichment =>
+                            "module_outbound_error; role=enrichment; owner=fake_enrichment",
+                        Role::Analytics =>
+                            "module_outbound_error; role=analytics; owner=fake_analytics",
+                        Role::General => panic!("General has no outbound call"),
+                    }
+                );
+            });
         }
     }
 

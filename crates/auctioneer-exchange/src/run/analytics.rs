@@ -807,10 +807,20 @@ mod tests {
         let privacy = PrivacyContext::allow_all_no_scrub();
         let host = host();
         for selected in [[&UNAVAILABLE, &REGISTRY[0]], [&REGISTRY[0], &UNAVAILABLE]] {
+            testing_logger::setup();
             let terminal = input(&response, &[], &privacy, &host, &selected);
             let projection = project_terminal(&terminal).unwrap().unwrap();
             assert_eq!(projection.recipients.len(), 1);
             assert_eq!(projection.recipients[0].0.key, "fake_analytics_omit");
+            testing_logger::validate(|captured| {
+                assert_eq!(captured.len(), 1);
+                assert_eq!(captured[0].target, "auctioneer::modules");
+                assert_eq!(captured[0].level, log::Level::Warn);
+                assert_eq!(
+                    captured[0].body,
+                    "analytics_recipient_unavailable; owner=fake_analytics_unavailable"
+                );
+            });
         }
         let selected = [&UNAVAILABLE];
         assert!(
