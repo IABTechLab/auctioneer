@@ -2258,6 +2258,50 @@ mod tests {
     }
 
     #[test]
+    fn repeated_receiver_warnings_log_once_but_retain_each_response_warning() {
+        let scope = OriginalModuleScope {
+            receivers: vec![
+                BidderName::new("fake_first"),
+                BidderName::new("fake_second"),
+            ],
+            entries: Vec::new(),
+        };
+        let warnings = [0, 1].map(|receiver_index| GeneralWarning {
+            owner: "fake_general",
+            stage: GeneralStage::BidderRequest,
+            receiver_index: Some(receiver_index),
+            kind: GeneralWarningKind::RequiredFactsUnavailable,
+        });
+        let mut budget = BookkeepingBudget::new(0x1000, 0x0100).unwrap();
+        let mut bundles = BTreeMap::new();
+        testing_logger::setup();
+        append_warnings(
+            &warnings,
+            &scope,
+            &mut budget,
+            &mut bundles,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        for name in &scope.receivers {
+            assert_eq!(bundles[name].warnings.len(), 1);
+            assert_eq!(
+                bundles[name].warnings[0].message,
+                "general required facts unavailable"
+            );
+        }
+        testing_logger::validate(|captured| {
+            assert_eq!(captured.len(), 1);
+            assert_eq!(captured[0].target, "auctioneer::modules");
+            assert_eq!(captured[0].level, log::Level::Warn);
+            assert_eq!(
+                captured[0].body,
+                "general_required_facts_unavailable; stage=BidderRequest; owner=fake_general"
+            );
+        });
+    }
+
+    #[test]
     fn response_warning_quota_cannot_veto_a_collected_result() {
         let scope = OriginalModuleScope {
             receivers: Vec::new(),

@@ -3934,55 +3934,89 @@ mod tests {
     }
 
     #[test]
-    fn denied_processed_owner_skips_general_input_and_cutoff_but_not_original_expiry() {
-        for (deadline_ms, elapsed, oversized) in [
-            (100, 0, true),
-            (100, 75, false),
-            (100, 75, true),
-            (100, 100, true),
-            (40, 0, false),
-            (40, 0, true),
+    fn response_engine_failures_remain_visible_after_original_expiry() {
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let deadline = AuctionDeadline {
+            deadline_at: clock.now_monotonic(),
+            source: TmaxSource::Request,
+        };
+        testing_logger::setup();
+        for stage in [
+            GeneralStage::RawBidderResponse,
+            GeneralStage::AllProcessedBidResponses,
+            GeneralStage::AuctionResponse,
         ] {
-            let checked = plan([&[3], &[], &[], &[], &[]]);
-            let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
-            let deadline = clock
-                .now_monotonic()
-                .checked_add(Duration::from_millis(deadline_ms))
-                .unwrap();
-            let instances =
-                construct_instances(&checked, &[], None, Vec::with_capacity(1)).unwrap();
-            let mut execution = component_driver(&checked, &clock, deadline, false, instances);
-            if oversized {
-                execution.limits.max_serialized_bytes = 0;
-            }
-            let mut input = request();
-            let before = serde_json::to_value(&input).unwrap();
-            clock.advance(Duration::from_millis(elapsed));
-            let result = execution.processed(
-                &mut input,
-                &entries(),
-                &PrivacyContext::allow_all_no_scrub(),
-                &Host {
-                    denied: Some("fake_driver_forbidden"),
-                    forbid_query: elapsed >= deadline_ms,
-                    ..Host::default()
-                },
+            super::record_engine_failure(&clock, deadline, stage);
+        }
+        testing_logger::validate(|captured| {
+            assert_eq!(
+                captured
+                    .iter()
+                    .map(|row| row.body.as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "general_engine_unavailable; stage=RawBidderResponse",
+                    "general_engine_unavailable; stage=AllProcessedBidResponses",
+                    "general_engine_unavailable; stage=AuctionResponse",
+                ]
             );
-            if elapsed >= deadline_ms {
-                assert_eq!(result, Err(GeneralExecutionError::Expired));
-            } else {
-                let outcome =
-                    result.expect("a denied owner imposes no General input/window checks");
-                assert_eq!(outcome.decision, ProcessedDecision::Continue);
-                assert_eq!(outcome.keep, [true, true]);
-                warning(
-                    &outcome.warnings,
-                    "fake_driver_forbidden",
-                    GeneralStage::ProcessedAuctionRequest,
-                    GeneralWarningKind::HostExecutionDenied,
+            assert!(captured.iter().all(|row| row.target == "auctioneer::modules"
+                && row.level == log::Level::Warn));
+        });
+    }
+
+    #[test]
+    fn denied_processed_owner_skips_general_input_and_cutoff_but_not_original_expiry() {
+        for response_owner in [false, true] {
+            for (deadline_ms, elapsed, oversized) in [
+                (100, 0, true),
+                (100, 75, false),
+                (100, 75, true),
+                (100, 100, true),
+                (40, 0, false),
+                (40, 0, true),
+            ] {
+                let checked = plan([&[3], &[], if response_owner { &[2] } else { &[] }, &[], &[]]);
+                let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+                let deadline = clock
+                    .now_monotonic()
+                    .checked_add(Duration::from_millis(deadline_ms))
+                    .unwrap();
+                let instances =
+                    construct_instances(&checked, &[], None, Vec::with_capacity(2)).unwrap();
+                let mut execution = component_driver(&checked, &clock, deadline, false, instances);
+                if oversized {
+                    execution.limits.max_serialized_bytes = 0;
+                }
+                let mut input = request();
+                let before = serde_json::to_value(&input).unwrap();
+                clock.advance(Duration::from_millis(elapsed));
+                let result = execution.processed(
+                    &mut input,
+                    &entries(),
+                    &PrivacyContext::allow_all_no_scrub(),
+                    &Host {
+                        denied: Some("fake_driver_forbidden"),
+                        forbid_query: elapsed >= deadline_ms,
+                        ..Host::default()
+                    },
                 );
+                if elapsed >= deadline_ms {
+                    assert_eq!(result, Err(GeneralExecutionError::Expired));
+                } else {
+                    let outcome =
+                        result.expect("a denied owner imposes no General input/window checks");
+                    assert_eq!(outcome.decision, ProcessedDecision::Continue);
+                    assert_eq!(outcome.keep, [true, true]);
+                    warning(
+                        &outcome.warnings,
+                        "fake_driver_forbidden",
+                        GeneralStage::ProcessedAuctionRequest,
+                        GeneralWarningKind::HostExecutionDenied,
+                    );
+                }
+                assert_eq!(serde_json::to_value(&input).unwrap(), before);
             }
-            assert_eq!(serde_json::to_value(&input).unwrap(), before);
         }
     }
 
