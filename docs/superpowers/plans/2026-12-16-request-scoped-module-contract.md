@@ -5441,3 +5441,6 @@ error because this workspace enables syn's mutable visitor but not its immutable
 visitor. Use disjoint bit fields, iterator `take`, a distinct position name and
 the existing mutable visitor over an owned syntax-tree clone. Keep source
 recipes synchronized. Add no feature, lint allowance or fallback recognizer.
+The follow-up hosted strict lint at `41255b6f` requires an explicit integer
+suffix on the bit-position shift; supply that type in both implementation and
+recipe. The mask, assertions and resource sizes are unchanged.

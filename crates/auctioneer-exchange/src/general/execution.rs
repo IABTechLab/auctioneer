@@ -796,7 +796,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         else {
             return false;
         };
-        let bit = 1_u32 << ((u32::from(diagnostic_stage(stage)) << 2) | reason);
+        let bit = 1_u32 << ((u32::from(diagnostic_stage(stage)) << 2_u32) | reason);
         let first = emitted.get() & bit == 0;
         emitted.set(emitted.get() | bit);
         first
@@ -4016,7 +4016,7 @@ mod tests {
 
     #[test]
     fn receiver_and_raw_diagnostics_deduplicate_across_invocations_not_auctions() {
-        for _auction in 0..2 {
+        for _auction in 0_u8..2 {
             let checked = plan([&[], &[2, 7], &[2], &[], &[]]);
             let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
             let deadline = clock
@@ -4089,11 +4089,11 @@ mod tests {
                 GeneralWarningKind::InvalidAction
             ));
             testing_logger::setup();
-            for _receiver in 0..2 {
+            for _receiver in 0_u8..2 {
                 execution.record_engine_failure(GeneralStage::BidderRequest);
             }
             clock.advance(Duration::from_millis(100));
-            for _receiver in 0..2 {
+            for _receiver in 0_u8..2 {
                 execution.record_engine_failure(GeneralStage::RawBidderResponse);
             }
             execution.record_engine_failure(GeneralStage::ProcessedAuctionRequest);
