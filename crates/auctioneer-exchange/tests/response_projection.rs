@@ -96,6 +96,7 @@ mod tests {
                     warnings: Vec::new(),
                     timing: ResponseTimeStat::default(),
                     dispatched: true,
+                    decoded_response: true,
                     browser_auctions: None,
                 },
             )]),

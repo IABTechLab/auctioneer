@@ -319,6 +319,7 @@ mod tests {
                         warnings: vec![],
                         timing: ResponseTimeStat::default(),
                         dispatched: true,
+                        decoded_response: true,
                         browser_auctions: None,
                     },
                 )]),
@@ -413,6 +414,7 @@ mod tests {
                     warnings: vec![],
                     timing: ResponseTimeStat::default(),
                     dispatched: true,
+                    decoded_response: true,
                     browser_auctions: None,
                 },
             );
