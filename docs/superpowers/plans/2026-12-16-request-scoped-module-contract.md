@@ -5444,3 +5444,6 @@ recipes synchronized. Add no feature, lint allowance or fallback recognizer.
 The follow-up hosted strict lint at `41255b6f` requires an explicit integer
 suffix on the bit-position shift; supply that type in both implementation and
 recipe. The mask, assertions and resource sizes are unchanged.
+Static comparison also requires the processed-stage recipe to retain the actual
+block-bodied stage-selection closure, rather than an expression-bodied variant;
+keep the exact recognizer and its refusal assertions unchanged.

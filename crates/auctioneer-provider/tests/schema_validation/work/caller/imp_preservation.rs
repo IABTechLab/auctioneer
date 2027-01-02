@@ -2218,7 +2218,9 @@ fn execution_processed_recipe() -> syn::ImplItemFn {
             GeneralStage::BidderRequest,
         ]
         .iter()
-        .any(|stage| self.plan.for_stage(*stage).iter().any(|owner| self.grant(owner).is_some()))
+        .any(|stage| {
+            self.plan.for_stage(*stage).iter().any(|owner| self.grant(owner).is_some())
+        })
         {
             return Ok(ProcessedOutcome {
                 decision: ProcessedDecision::Continue,
