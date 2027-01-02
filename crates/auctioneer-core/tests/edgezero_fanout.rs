@@ -214,9 +214,9 @@ mod tests {
             vec!["imp-1".into()],
         )
         .unwrap();
-        let (_, request) = auctioneer_bidder::finalize_for_transport(
+        let (_, request) = auctioneer_provider::finalize_for_transport(
             raw_request,
-            &auctioneer_bidder::TransportFinalize {
+            &auctioneer_provider::TransportFinalize {
                 gpc: None,
                 compression: Some(Compression::Gzip),
                 max_encoded_bytes: 1 << 18,

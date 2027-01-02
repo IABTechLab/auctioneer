@@ -1,8 +1,11 @@
 //! Test fixtures excluded from ordinary serving builds.
 
+pub mod general_faults;
 pub mod privacy_fixture;
 mod response_budgets;
 
+pub use crate::enrichment::enrichment_layouts;
+pub use crate::general::general_layouts;
 pub use response_budgets::response_budgets;
 
 #[cfg(test)]

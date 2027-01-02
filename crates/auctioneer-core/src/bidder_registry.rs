@@ -7,8 +7,8 @@
 //! handler-layer symbols, so the singleton lives here and both sides
 //! import it.
 
-use auctioneer_bidder::{BidderRegistry, RegistryBuildError};
 use auctioneer_config_data::types::BidderInfo;
+use auctioneer_provider::{BidderRegistry, RegistryBuildError};
 #[cfg(test)]
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -105,7 +105,7 @@ pub(crate) mod info_work {
 static REGISTRY: OnceLock<Result<BidderRegistry, RegistryBuildError>> = OnceLock::new();
 
 pub(crate) fn registry_handle() -> Result<&'static BidderRegistry, RegistryBuildError> {
-    cached_registry(&REGISTRY, auctioneer_bidder::configured_registry)
+    cached_registry(&REGISTRY, auctioneer_provider::configured_registry)
 }
 
 /// Inspect an established fatal failure without constructing an unfunded registry.
@@ -158,7 +158,7 @@ mod tests {
     fn initialization_caches_failure_without_retrying_the_builder() {
         let cell = OnceLock::new();
         let calls = Cell::new(0_u32);
-        let error = auctioneer_bidder::RegistryBuildError::MissingBinding {
+        let error = auctioneer_provider::RegistryBuildError::MissingBinding {
             bidder: "fake_missing",
         };
         assert_eq!(super::cached_error(&cell), None);
@@ -185,7 +185,7 @@ mod tests {
         for _ in 0_usize..2 {
             let registry = super::cached_registry(&cell, || {
                 calls.set(calls.get() + 1);
-                Ok(auctioneer_bidder::BidderRegistry::new())
+                Ok(auctioneer_provider::BidderRegistry::new())
             })
             .unwrap();
             let pointer = ptr::from_ref(registry);

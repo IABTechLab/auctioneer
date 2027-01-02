@@ -1,7 +1,7 @@
 //! Select recipient root fields from the canonical typed request before copying.
 
 use crate::{alias::AliasMap, error::AuctionError};
-use auctioneer_bidder::BidderName;
+use auctioneer_provider::BidderName;
 use serde_json::{Map, Value};
 
 pub(super) fn project(

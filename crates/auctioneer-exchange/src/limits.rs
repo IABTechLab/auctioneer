@@ -1,7 +1,7 @@
 //! `max_bidders_per_auction` + `max_outbound_requests` enforcement.
 
 use crate::split::PerBidderRequest;
-use auctioneer_bidder::{BidderHttpRequest, BidderName};
+use auctioneer_provider::{BidderHttpRequest, BidderName};
 
 #[derive(Debug)]
 pub struct BidderCapDrop {
@@ -108,11 +108,11 @@ mod tests {
         apply_max_outbound,
     };
     use crate::ExchangeEndpointValidator;
-    use auctioneer_bidder::{
-        BidderRequestInfo, CallBudget, EntryPoint, OutboundRequestSink, SinkLimits,
-    };
     use auctioneer_config_data::types::BidderInfo;
     use auctioneer_openrtb::types::bid_request::BidRequest;
+    use auctioneer_provider::{
+        BidderRequestInfo, CallBudget, EntryPoint, OutboundRequestSink, SinkLimits,
+    };
 
     fn pbr(name: &str) -> PerBidderRequest {
         PerBidderRequest {

@@ -3,7 +3,7 @@
 //! separately and exists before each measurement window.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 use auctioneer_runtime::test_support::alloc_track;
@@ -15,12 +15,12 @@ static ALLOCATOR: alloc_track::CountingAllocator = alloc_track::CountingAllocato
 mod tests {
     use super::alloc_track;
     use crate::fake_bidder::{self, FakeBidder};
-    use auctioneer_bidder::BidderRegistry;
     use auctioneer_exchange::{
         resolve_aliases,
         split::{group_by_bidder, materialize_per_bidder},
     };
     use auctioneer_openrtb::types::bid_request::BidRequest;
+    use auctioneer_provider::BidderRegistry;
     use auctioneer_runtime::bounded_json::count_json_nodes;
     use auctioneer_runtime::budget::TYPED_CLONE_FACTOR;
     use serde_json::{Map, Value, json};
@@ -263,7 +263,7 @@ mod tests {
             &aliases.dropped_alias_names,
         )
         .unwrap();
-        let selected = vec![auctioneer_bidder::BidderName::new("fake_a0")];
+        let selected = vec![auctioneer_provider::BidderName::new("fake_a0")];
         let capacity = 256 * 1024 * TYPED_CLONE_FACTOR;
         let before = alloc_track::reset_peak();
         assert_eq!(

@@ -43,8 +43,8 @@ use crate::host_primitives::boot_log::install_boot_logger;
 use crate::host_primitives::gates::install_boot_envelope;
 use crate::host_primitives::registry::install_host_primitives;
 use crate::host_primitives::strategy::FanoutStrategy;
-use auctioneer_bidder::schema::initialize_native_schemas;
 use auctioneer_privacy::gcl::Gcl;
+use auctioneer_provider::schema::initialize_native_schemas;
 use auctioneer_runtime::{
     BudgetError, Clock, DecodeCooperator, RequestConstructionCosts, ResolvedIsolateLimits, Rng,
     TargetPlatformConstants, Timer,

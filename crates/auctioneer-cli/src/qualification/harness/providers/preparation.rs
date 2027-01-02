@@ -32,7 +32,7 @@ const SOURCE_ROOTS: &[&str] = &[
     "crates",
     ".cargo",
 ];
-const BIDDERS_ROOT: &str = "crates/auctioneer-bidder/src/bidders";
+const BIDDERS_ROOT: &str = "crates/auctioneer-provider/src/bidders";
 const PRODUCT_DEFAULTS: &str = "crates/auctioneer-config-data/data/product-defaults.toml";
 const FIXTURE_REQUEST: &str = "docs/testing/fixtures/provider-handlers/banner-request.json";
 const FIXTURE_ROLE: &str = "fake_provider";
@@ -1973,7 +1973,7 @@ pub(super) mod tests {
     async fn production_receipts_bind_bidder_manifests_source_and_retained_assets() {
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().canonicalize().unwrap();
-        let package = "crates/auctioneer-bidder/src/bidders/fake_receipts";
+        let package = "crates/auctioneer-provider/src/bidders/fake_receipts";
         let directory = repo.join(package);
         fs::create_dir_all(directory.join("fixtures")).unwrap();
         for (relative, bytes) in [

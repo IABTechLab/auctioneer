@@ -8,12 +8,14 @@
 use crate::host_primitives::fanout::{ProxyClientApi, classify};
 use crate::host_primitives::race::BiasedRace3;
 use async_trait::async_trait;
-use auctioneer_bidder::{BidderHttpResponse, ProxyError};
+use auctioneer_exchange::fanout::TransportReach;
 use auctioneer_exchange::{
     AuctionDeadline, BidderCall, BidderCallResult, FanoutError, TimeoutCause,
 };
+use auctioneer_provider::{BidderHttpResponse, ProxyError};
 use auctioneer_runtime::{Clock, Timer};
 use futures::FutureExt as _;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -74,6 +76,7 @@ impl FanoutStrategy for DelegateToDevStrategy {
         BidderCallResult {
             result: classify(outcome, call.max_decoded_bytes),
             elapsed,
+            transport_reach: TransportReach::Reached,
         }
     }
 }
@@ -103,6 +106,7 @@ impl FanoutStrategy for RaceTimersStrategy {
             return BidderCallResult {
                 result: Err(FanoutError::Timeout(TimeoutCause::AuctionDeadline)),
                 elapsed: Duration::ZERO,
+                transport_reach: TransportReach::NotReached,
             };
         }
         // Recompute the remaining budget against NOW, not against
@@ -123,7 +127,12 @@ impl FanoutStrategy for RaceTimersStrategy {
         let deadline_arm = timer
             .sleep(deadline_remaining)
             .map(|()| RaceOutcome::Timeout(TimeoutCause::AuctionDeadline));
-        let send_arm = client.send_one(call.request).map(RaceOutcome::Sent);
+        let transport_reach = Cell::new(TransportReach::NotReached);
+        // A ready timer can win before the send arm is ever polled.
+        let send_arm = async {
+            transport_reach.set(TransportReach::Reached);
+            RaceOutcome::Sent(client.send_one(call.request).await)
+        };
 
         let outcome = BiasedRace3::new(bidder_arm, deadline_arm, send_arm).await;
         let elapsed = clock.now_monotonic().saturating_duration_since(start);
@@ -131,10 +140,12 @@ impl FanoutStrategy for RaceTimersStrategy {
             RaceOutcome::Timeout(cause) => BidderCallResult {
                 result: Err(FanoutError::Timeout(cause)),
                 elapsed,
+                transport_reach: transport_reach.get(),
             },
             RaceOutcome::Sent(sent) => BidderCallResult {
                 result: classify(sent, call.max_decoded_bytes),
                 elapsed,
+                transport_reach: transport_reach.get(),
             },
         }
     }
@@ -147,10 +158,10 @@ mod tests {
     use super::{DelegateToDevStrategy, FanoutStrategy as _, RaceTimersStrategy};
     use crate::host_primitives::fanout::ProxyClientApi;
     use async_trait::async_trait;
-    use auctioneer_bidder::{BidderHttpRequest, BidderHttpResponse, ProxyError};
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderCallResult, FanoutError, TimeoutCause, TmaxSource,
     };
+    use auctioneer_provider::{BidderHttpRequest, BidderHttpResponse, ProxyError};
     use auctioneer_runtime::{Clock, FakeClock, ImmediateResolveTimer, MonotonicInstant, Timer};
     use futures::executor::block_on;
     use std::future::{Future, pending};

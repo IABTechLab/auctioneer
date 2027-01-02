@@ -5,10 +5,10 @@ pub mod dto;
 pub mod metadata;
 
 use crate::{AliasMap, response::ErrorEntry};
-use auctioneer_bidder::{BidderName, BidderRegistry};
 use auctioneer_config_data::types::AccountConfig;
 use auctioneer_openrtb::ext::request_prebid::DebugSignal;
 use auctioneer_openrtb::types::bid_request::BidRequest;
+use auctioneer_provider::{BidderName, BidderRegistry};
 
 /// Inspect before allocating tentative capture. Warning emission still waits
 /// for the engine's auction/finalized-call boundary, not this pure decision.
@@ -85,10 +85,10 @@ mod tests {
     use crate::AliasMap;
     use crate::fake_bidder::FakeBidder;
     use crate::response::ErrorEntry;
-    use auctioneer_bidder::{BidderName, BidderRegistry};
     use auctioneer_config_data::types::{AccountConfig, BidderInfo};
     use auctioneer_openrtb::ext::request_prebid::DebugSignal;
     use auctioneer_openrtb::types::bid_request::BidRequest;
+    use auctioneer_provider::{BidderName, BidderRegistry};
     use serde_json::json;
 
     #[test]

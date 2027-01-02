@@ -50,8 +50,13 @@ jobs:
         run: cargo fmt --all -- --check
 
       # rustfmt does not follow modules declared by generated include! code.
-      - name: Check discovered bidder source formatting
-        run: find crates/auctioneer-bidder/src/bidders -type f -name '*.rs' -exec rustfmt --edition 2024 --check {} +
+      - name: Check discovered provider source formatting
+        run: >-
+          find crates/auctioneer-provider/src/bidders
+          crates/auctioneer-provider/src/general
+          crates/auctioneer-provider/src/enrichment
+          crates/auctioneer-provider/src/analytics
+          -type f -name '*.rs' -exec rustfmt --edition 2024 --check {} +
 
       - name: Run cargo clippy (default features)
         run: cargo clippy --workspace --all-targets -- -D warnings

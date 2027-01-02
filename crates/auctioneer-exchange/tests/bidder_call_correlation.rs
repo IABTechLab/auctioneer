@@ -6,11 +6,6 @@ mod support;
 mod tests {
     use crate::support::response_budgets;
     use async_trait::async_trait;
-    use auctioneer_bidder::correlation::CorrelationMedia;
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
-        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink, TypedBid,
-    };
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig, ResourceLimits};
     use auctioneer_exchange::scrub::DisclosureAudit;
     use auctioneer_exchange::{
@@ -21,6 +16,11 @@ mod tests {
     use auctioneer_openrtb::types::{bid_request::BidRequest, bid_response::BidResponse};
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::correlation::CorrelationMedia;
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
+        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink, TypedBid,
+    };
     use auctioneer_runtime::{Clock as _, FakeClock, SeededRng};
     use futures::{
         channel::oneshot,
@@ -267,6 +267,7 @@ mod tests {
                     self.trace.lock().unwrap().completed_slots.push(slot);
                     complete.send(()).expect("completion observer remains open");
                     BidderCallResult {
+                        transport_reach: auctioneer_exchange::TransportReach::Reached,
                         result,
                         elapsed: Duration::from_millis(1),
                     }

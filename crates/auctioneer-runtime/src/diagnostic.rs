@@ -16,7 +16,7 @@
 //! So the bound belongs at construction, which is what this module is.
 //!
 //! It lives in `auctioneer-runtime` because the two call sites are in
-//! `auctioneer-exchange` and `auctioneer-bidder`, which both depend on it and
+//! `auctioneer-exchange` and `auctioneer-provider`, which both depend on it and
 //! neither of which depends on the other.
 
 /// The longest prefix of `text` that fits `limit` bytes.

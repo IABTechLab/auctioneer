@@ -44,8 +44,8 @@ mod tests {
     const BYTES_16_KIB: u32 = 1 << 14;
 
     /// The per-call metadata charge at the 100-impression limit, as
-    /// `auctioneer_bidder::outbound_meta_bytes(100)` returns it.
-    const OUTBOUND_META_BYTES: u32 = auctioneer_bidder::outbound_meta_bytes(100);
+    /// `auctioneer_provider::outbound_meta_bytes(100)` returns it.
+    const OUTBOUND_META_BYTES: u32 = auctioneer_provider::outbound_meta_bytes(100);
 
     /// Distinctive capacities, so an assertion that a gate carries the
     /// envelope's number cannot pass by coincidence against a default

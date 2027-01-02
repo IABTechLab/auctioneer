@@ -1,7 +1,6 @@
 //! Require object input while retaining Serde's typed field decoding.
 
 use core::{fmt, marker::PhantomData};
-#[cfg(test)]
 use serde::Deserialize;
 use serde::{
     Deserializer,
@@ -33,7 +32,6 @@ where
     deserializer.deserialize_map(FieldsVisitor(PhantomData))
 }
 
-#[cfg(test)]
 pub(crate) fn deserialize_object<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
@@ -42,10 +40,16 @@ where
     deserializer.deserialize_map(ObjectVisitor(PhantomData))
 }
 
-#[cfg(test)]
+pub(crate) fn deserialize_optional_object<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    deserialize_object(deserializer).map(Some)
+}
+
 struct ObjectVisitor<T>(PhantomData<fn() -> T>);
 
-#[cfg(test)]
 impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
     type Value = T;
 

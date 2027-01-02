@@ -129,7 +129,7 @@ mod tests {
             BootEnvelope {
                 limits: &limits,
                 target: &target,
-                outbound_meta_bytes: auctioneer_bidder::outbound_meta_bytes(
+                outbound_meta_bytes: auctioneer_provider::outbound_meta_bytes(
                     limits.max_impressions_per_auction,
                 ),
                 construction_costs: core_construction_costs(),

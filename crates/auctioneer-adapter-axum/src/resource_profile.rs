@@ -4,9 +4,9 @@
 //! four derived terms. Historical version-one output is not reproduced here.
 
 use auctioneer_adapter_axum::build_features;
-use auctioneer_bidder::CappedWriter;
 use auctioneer_core::host_primitives::{BootEnvelope, BudgetInputs, resolve_budget_inputs};
 use auctioneer_privacy::gvl::GVL_PARSE_CACHE_MAX_ENTRIES;
+use auctioneer_provider::CappedWriter;
 use auctioneer_runtime::{
     AuctionCharges, CatalogResourceCosts, Derived, RequestConstructionCosts, ResolvedIsolateLimits,
     TargetPlatformConstants, derive_isolate_budget_with_baked_config,

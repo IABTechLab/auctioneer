@@ -1,7 +1,7 @@
 //! Fixed debug wire types; only sanitized projections belong in these fields.
 
 use super::metadata::{DebugError, DebugMethod};
-use auctioneer_bidder::DebugBodyStatus;
+use auctioneer_provider::DebugBodyStatus;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -50,7 +50,7 @@ pub struct DebugResponse {
 mod tests {
     use super::{DebugHeaders, DebugHttpCall, DebugInfo, DebugRequest, DebugResponse};
     use crate::debug::metadata::{DebugError, DebugMethod};
-    use auctioneer_bidder::DebugBodyStatus;
+    use auctioneer_provider::DebugBodyStatus;
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
 

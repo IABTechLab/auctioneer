@@ -41,7 +41,7 @@ pub fn render(manifests: &BTreeMap<String, Manifest>) -> Result<String, syn::Err
     } else {
         quote! { match &self.0 { #(ImplementationSettings::#variants(_) => #keys,)* } }
     };
-    let object_decoder = object_decoder();
+    let object_decoder = object_decoder("a bidder settings object");
     Ok(quote! {
         use ::std::fmt::{Debug, Formatter, Result as FmtResult};
         #object_decoder
@@ -218,7 +218,7 @@ fn implementation(manifest: &Manifest) -> Result<TokenStream, syn::Error> {
     })
 }
 
-fn object_decoder() -> TokenStream {
+pub(crate) fn object_decoder(expected: &str) -> TokenStream {
     quote! {
         fn deserialize_object<'de, D, T>(deserializer: D) -> Result<T, D::Error>
         where D: ::serde::Deserializer<'de>, T: ::serde::Deserialize<'de> {
@@ -229,7 +229,7 @@ fn object_decoder() -> TokenStream {
             impl<'de, T: ::serde::Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
                 type Value = T;
                 fn expecting(&self, formatter: &mut Formatter<'_>) -> FmtResult {
-                    formatter.write_str("a bidder settings object")
+                    formatter.write_str(#expected)
                 }
                 fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
                     T::deserialize(MapAccessDeserializer::new(map))

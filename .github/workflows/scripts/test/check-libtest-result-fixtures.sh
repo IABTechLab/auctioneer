@@ -130,24 +130,36 @@ fi
 printf 'schema residency dispatch controls: %s passed\n' "$dispatch_checked"
 
 # Exercise the real compiler-lane wrapper with deterministic command results.
-# A failed owner must not suppress the other owners or become a successful lane.
+# A failed owner must not suppress either lane's other owners or become green.
 compiler_checked=0
-for mode in none source source-summary controls controls-summary lint; do
+for mode in none verbose nonliteral-diagnostics source source-summary controls controls-summary factory factory-summary registry registry-summary lint; do
   temp="$scratch/compiler-$mode"
   mkdir "$temp"
   actual=0
   (
     export RUNNER_TEMP="$temp"
     export AUCTIONEER__TEST__COMPILER_FAILURE="$mode"
+    unset AUCTIONEER__TEST__SCHEMA_DIAGNOSTICS
+    case "$mode" in
+      verbose) export AUCTIONEER__TEST__SCHEMA_DIAGNOSTICS=true ;;
+      nonliteral-diagnostics) export AUCTIONEER__TEST__SCHEMA_DIAGNOSTICS=TRUE ;;
+    esac
     cargo() {
       local role filtered=0
       case " $* " in
         ' clippy '*) role=lint ;;
         *' --test schema_source_conformance '*) role=source; filtered=6 ;;
         *' --test schema_build_controls '*) role=controls ;;
+        *' --test factory_binding_build '*) role=factory ;;
+        *' --test registry_build '*) role=registry ;;
         *) return 99 ;;
       esac
       printf '%s\n' "$role" >> "$RUNNER_TEMP/invocations"
+      if [[ "$role" == lint ]]; then
+        printf '%s\n' "$@" > "$RUNNER_TEMP/lint-arguments"
+      elif [[ "$role" == source ]]; then
+        printf '%s\n' "$@" > "$RUNNER_TEMP/source-arguments"
+      fi
       if [[ "$role" != lint ]]; then
         printf 'running 1 test\n'
         if [[ "$AUCTIONEER__TEST__COMPILER_FAILURE" == "$role-summary" ]]; then
@@ -162,13 +174,34 @@ for mode in none source source-summary controls controls-summary lint; do
       return 0
     }
     export -f cargo
-    bash "$script_dir/verify-schema-compiler-conformance.sh" schema
+    schema_status=0
+    discovery_status=0
+    bash "$script_dir/verify-schema-compiler-conformance.sh" schema || schema_status=$?
+    bash "$script_dir/verify-schema-compiler-conformance.sh" discovery || discovery_status=$?
+    if [[ "$schema_status" != 0 || "$discovery_status" != 0 ]]; then exit 1; fi
   ) > "$temp/output.log" 2>&1 || actual=$?
-  if [[ "$(cat "$temp/invocations")" != $'source\ncontrols\nlint' ]]; then
+  if [[ "$(cat "$temp/invocations")" != $'source\ncontrols\nfactory\nregistry\nlint' ]]; then
     printf 'compiler continuation did not execute every owner: %s\n' "$mode" >&2
     exit 1
   fi
-  if [[ "$mode" == none ]]; then
+  sed -n '/^--test$/{n;p;}' "$temp/lint-arguments" > "$temp/lint-targets"
+  if [[ "$(cat "$temp/lint-targets")" != $'schema_build_controls\nschema_source_conformance\nfactory_binding_build\nregistry_build' ]]; then
+    printf 'compiler lint did not retain every explicit target: %s\n' "$mode" >&2
+    exit 1
+  fi
+  expected_output=0
+  if [[ "$mode" == verbose ]]; then expected_output=1; fi
+  test "$(grep -Fxc -- --show-output "$temp/source-arguments" || true)" -eq "$expected_output" || {
+    printf 'compiler captured-output mode mismatch: %s\n' "$mode" >&2
+    exit 1
+  }
+  for label in schema-source schema-source-summary schema-controls schema-controls-summary factory factory-summary registry registry-summary conformance-clippy; do
+    test "$(grep -Ec "^$label exit: [0-9]+$" "$temp/output.log")" -eq 1 || {
+      printf 'compiler result was not recorded: %s/%s\n' "$mode" "$label" >&2
+      exit 1
+    }
+  done
+  if [[ "$mode" == none || "$mode" == verbose || "$mode" == nonliteral-diagnostics ]]; then
     test "$actual" -eq 0 || { printf 'passing compiler lane refused\n' >&2; exit 1; }
   else
     test "$actual" -ne 0 || { printf 'failed compiler owner accepted: %s\n' "$mode" >&2; exit 1; }
@@ -180,7 +213,7 @@ printf 'schema compiler continuation controls: %s passed\n' "$compiler_checked"
 # Exercise the real development wrapper, including its summary/roster checkers.
 # The fake executable is needed because that wrapper invokes cargo through env.
 development_checked=0
-for mode in lint none residency residency-summary residency-dispatch normal normal-summary staged staged-summary validation validation-summary validation-dispatch validation-roster; do
+for mode in lint none verbose nonliteral-diagnostics residency residency-summary residency-dispatch normal normal-summary staged staged-summary validation validation-summary validation-dispatch validation-roster; do
   temp="$scratch/development-$mode"
   mkdir -p "$temp/bin"
   sed -n 's/^  \(schema_validation::[^[:space:]]*\)$/\1/p' \
@@ -197,13 +230,16 @@ case " $* " in
   *' schema_validation:: '*) role=validation ;;
   *' tests::staged_ '*)
     case " $* " in
-      *insecure-bidders,auctioneer-bidder/schema-artifact-staging*) role=staged ;;
+      *insecure-bidders,auctioneer-provider/schema-artifact-staging*) role=staged ;;
       *) role=normal ;;
     esac
     ;;
   *) exit 99 ;;
 esac
 printf '%s\n' "$role" >> "$RUNNER_TEMP/invocations"
+if [[ "$role" == validation || "$role" == residency ]]; then
+  printf '%s\n' "$@" > "$RUNNER_TEMP/$role-arguments"
+fi
 selected_names="$RUNNER_TEMP/required.names"
 if [[ "$AUCTIONEER__TEST__DEVELOPMENT_FAILURE" == validation-roster ]]; then
   selected_names="$RUNNER_TEMP/incomplete-required.names"
@@ -250,19 +286,34 @@ if [[ "$AUCTIONEER__TEST__DEVELOPMENT_FAILURE" == "$role" ]]; then exit 17; fi
 CARGO
   chmod +x "$temp/bin/cargo"
   actual=0
-  PATH="$temp/bin:$PATH" RUNNER_TEMP="$temp" AUCTIONEER__TEST__DEVELOPMENT_FAILURE="$mode" \
+  diagnostics=''
+  case "$mode" in
+    verbose) diagnostics=true ;;
+    nonliteral-diagnostics) diagnostics=TRUE ;;
+  esac
+  PATH="$temp/bin:$PATH" RUNNER_TEMP="$temp" AUCTIONEER__TEST__DEVELOPMENT_FAILURE="$mode" AUCTIONEER__TEST__SCHEMA_DIAGNOSTICS="$diagnostics" \
     bash "$script_dir/verify-schema-metadata-development.sh" > "$temp/output.log" 2>&1 || actual=$?
   if [[ "$(cat "$temp/invocations")" != $'list\nresidency\nnormal\nstaged\nlint\nvalidation' ]]; then
     printf 'development continuation did not execute every owner: %s\n' "$mode" >&2
     exit 1
   fi
+  expected_output=0
+  if [[ "$mode" == verbose ]]; then expected_output=1; fi
+  test "$(grep -Fxc -- --show-output "$temp/validation-arguments" || true)" -eq "$expected_output" || {
+    printf 'development captured-output mode mismatch: %s\n' "$mode" >&2
+    exit 1
+  }
+  test "$(grep -Fxc -- --show-output "$temp/residency-arguments" || true)" -eq 0 || {
+    printf 'growth-frame transport unexpectedly changed: %s\n' "$mode" >&2
+    exit 1
+  }
   for label in residency-test residency-summary residency-dispatch normal-test normal-summary staged-test staged-summary conformance-clippy validation-test validation-summary validation-dispatch; do
     test "$(grep -Ec "^$label exit: [0-9]+$" "$temp/output.log")" -eq 1 || {
       printf 'development result was not recorded: %s/%s\n' "$mode" "$label" >&2
       exit 1
     }
   done
-  if [[ "$mode" == none ]]; then
+  if [[ "$mode" == none || "$mode" == verbose || "$mode" == nonliteral-diagnostics ]]; then
     test "$actual" -eq 0 || { printf 'passing development lane refused\n' >&2; exit 1; }
   else
     test "$actual" -ne 0 || { printf 'failed development owner accepted: %s\n' "$mode" >&2; exit 1; }

@@ -1,5 +1,7 @@
 //! `POST /openrtb2/auction` handler.
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::auction::CompletedResponse;
 use crate::auction::audit::CompletionStatus;
 use crate::auction::disabled_from_overlay as shared_disabled_from_overlay;
 use crate::auction::{
@@ -27,7 +29,6 @@ use crate::host_primitives::request_clock::RequestClock;
 use crate::host_primitives::strategy::FanoutStrategy;
 use crate::host_primitives::{CredentialLoader, EdgeZeroFanout};
 use crate::serialize::serialize_response_fitting_debug;
-use auctioneer_bidder::{BidderName, BidderRegistry};
 #[cfg(test)]
 use auctioneer_config_data::types::BidderInfo;
 use auctioneer_config_data::types::{
@@ -39,6 +40,7 @@ use auctioneer_openrtb::{RequestHeaders, WarningCode};
 use auctioneer_privacy::PrivacyError;
 use auctioneer_privacy::gcl::Gcl;
 use auctioneer_privacy::gvl::GvlStore;
+use auctioneer_provider::{BidderName, BidderRegistry};
 use auctioneer_runtime::{
     AuctionBudget, Clock, MonotonicInstant, ResolvedIsolateLimits, Rng, Timer,
 };
@@ -412,11 +414,12 @@ async fn auction_inner(
             gcl: Gcl::baked(),
             restrictions: &auctioneer_privacy::UnrestrictedHostRestrictions,
             credentials: Some(&credential_loader),
+            analytics_host: None,
             request_start,
             outer_deadline: None,
             now: clock.now(),
             debug_requested: *debug_requested,
-            entry_point: auctioneer_bidder::EntryPoint::Auction,
+            entry_point: auctioneer_provider::EntryPoint::Auction,
         },
         prepaid,
     );
@@ -640,6 +643,18 @@ fn egress_leg(
         // back unbound would mean handing the anchor back with it.
         .map(|response| bound(response, deadline))
         .map_err(|e| HandlerError::Internal(format!("response builder: {e}")))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn render_completed_fixture(
+    completed: &mut CompletedResponse,
+    clock: &(dyn Clock + Send + Sync),
+) -> Result<Response, EdgeError> {
+    match egress_leg(completed.response_mut(), clock, None) {
+        Ok(response) => Ok(response),
+        Err(error) => handler_error_to_response(error)
+            .map(|response| bound(response, EgressDeadline::for_refusal(clock.now_monotonic()))),
+    }
 }
 
 fn handler_error_to_response(err: HandlerError) -> Result<Response, EdgeError> {
@@ -1257,15 +1272,15 @@ mod tests {
             AuctionFunding, AuctionResourceInputs, AuctionResourceProfile, SchemaAllowance,
         };
         use crate::test_support::boot_parity_fixture::profile_for_adapter;
-        use auctioneer_bidder::{
-            Bidder, BidderError, BidderHttpResponse, BidderRequestInfo, BidderResponse,
-            DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-        };
         use auctioneer_config_data::types::BidderImplementationBinding;
         use auctioneer_exchange::{
             AuctionDeadline, BidderCall, BidderCallResult, FanoutInternalError,
         };
         use auctioneer_openrtb::types::bid_request::BidRequest;
+        use auctioneer_provider::{
+            Bidder, BidderError, BidderHttpResponse, BidderRequestInfo, BidderResponse,
+            DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+        };
         use auctioneer_runtime::{
             AdmissionGate, AuctionBudget, Clock as _, FakeClock, SeededRng,
             bounded_json::JsonFieldShape,
@@ -1930,8 +1945,8 @@ mod tests {
     #[test]
     fn disabled_set_tracks_compiled_defaults_and_base_vetoes_without_registry_rebuilds() {
         use crate::bidder_fixture::fake_bidder::FakeBidder;
-        use auctioneer_bidder::BidderRegistry;
         use auctioneer_config_data::types::BidderInfo;
+        use auctioneer_provider::BidderRegistry;
 
         let mut registry = BidderRegistry::new();
         for (name, parent) in [

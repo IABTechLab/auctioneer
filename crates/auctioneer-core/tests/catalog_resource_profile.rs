@@ -7,12 +7,12 @@ use fanout_limits as envelope;
 #[cfg(test)]
 mod tests {
     use super::envelope;
-    use auctioneer_bidder::catalog::{
+    use auctioneer_core::auction::audit::construction_costs;
+    use auctioneer_core::host_primitives::{boot_gates, resolve_budget_inputs};
+    use auctioneer_provider::catalog::{
         CatalogBuildIdentity, CatalogCostError, CatalogOwner, CatalogRequirement,
         CatalogRequirements, aggregate_catalog_costs,
     };
-    use auctioneer_core::auction::audit::construction_costs;
-    use auctioneer_core::host_primitives::{boot_gates, resolve_budget_inputs};
     use auctioneer_runtime::budget::derive_aux_work_for_profile;
     use auctioneer_runtime::{
         AuctionCharges, BudgetError, CatalogResourceCosts, Derived, IsolateTerms,
@@ -47,7 +47,7 @@ mod tests {
         derive_isolate_budget_with_baked_config(
             &inputs.limits,
             &target(),
-            auctioneer_bidder::outbound_meta_bytes(raw.max_impressions_per_auction),
+            auctioneer_provider::outbound_meta_bytes(raw.max_impressions_per_auction),
             construction_costs(),
             inputs.baked_config_bytes,
             costs,
@@ -64,7 +64,7 @@ mod tests {
         derive_isolate_budget_with_baked_config(
             limits,
             platform,
-            auctioneer_bidder::outbound_meta_bytes(limits.max_impressions_per_auction),
+            auctioneer_provider::outbound_meta_bytes(limits.max_impressions_per_auction),
             construction,
             baked_config_bytes,
             costs,
@@ -443,7 +443,7 @@ mod tests {
             _ => panic!("unexpected capture lane"),
         };
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../auctioneer-bidder/tests/conformance/fixtures/reference/schema-residency")
+            .join("../auctioneer-provider/tests/conformance/fixtures/reference/schema-residency")
             .join(filename);
         let bytes = fs::read(path).expect("immutable hosted matched-growth capture");
         assert_eq!(bytes.len(), length);
@@ -1105,7 +1105,7 @@ mod tests {
         calls.max_outbound_requests = 5;
         let longer = derive(&calls, CatalogResourceCosts::UNCHANGED).unwrap();
         let outbound_per_call = 0x0008_0000
-            + u64::from(auctioneer_bidder::outbound_meta_bytes(
+            + u64::from(auctioneer_provider::outbound_meta_bytes(
                 raw.max_impressions_per_auction,
             ))
             + 7680;
@@ -1159,7 +1159,7 @@ mod tests {
         let derived = derive_isolate_budget_with_baked_config(
             &inputs.limits,
             &target(),
-            auctioneer_bidder::outbound_meta_bytes(inputs.limits.max_impressions_per_auction),
+            auctioneer_provider::outbound_meta_bytes(inputs.limits.max_impressions_per_auction),
             construction_costs(),
             0,
             costs,
@@ -1175,7 +1175,7 @@ mod tests {
             let retained = derive_isolate_budget_with_baked_config(
                 &limits,
                 &target(),
-                auctioneer_bidder::outbound_meta_bytes(limits.max_impressions_per_auction),
+                auctioneer_provider::outbound_meta_bytes(limits.max_impressions_per_auction),
                 construction_costs(),
                 0,
                 costs,
@@ -1186,7 +1186,7 @@ mod tests {
             let checked = validate_isolate_limits(
                 &limits,
                 &target(),
-                auctioneer_bidder::outbound_meta_bytes(limits.max_impressions_per_auction),
+                auctioneer_provider::outbound_meta_bytes(limits.max_impressions_per_auction),
                 construction_costs(),
                 costs,
             );
@@ -1315,7 +1315,7 @@ mod tests {
                 derive_isolate_budget_with_baked_config(
                     &inputs.limits,
                     &target(),
-                    auctioneer_bidder::outbound_meta_bytes(raw.max_impressions_per_auction),
+                    auctioneer_provider::outbound_meta_bytes(raw.max_impressions_per_auction),
                     construction_costs(),
                     inputs.baked_config_bytes,
                     costs,

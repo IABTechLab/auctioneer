@@ -48,7 +48,7 @@
 mod support;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod config_funding_support;
@@ -63,7 +63,6 @@ mod tests {
     use crate::serving_catalog::{ServingBidder, default_active_site_media};
     use crate::support::ctx_with_config;
     use async_trait::async_trait;
-    use auctioneer_bidder::BidderHttpResponse;
     use auctioneer_config_data::types::MediaType;
     use auctioneer_core::handlers::{TestFanoutHandle, auction};
     use auctioneer_core::host_primitives::{
@@ -74,6 +73,7 @@ mod tests {
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutError,
         FanoutInternalError, TimeoutCause,
     };
+    use auctioneer_provider::BidderHttpResponse;
     use auctioneer_runtime::{Clock, FakeClock, Rng, SeededRng};
     use edgezero_core::body::Body;
     use edgezero_core::http::StatusCode;
@@ -297,6 +297,7 @@ mod tests {
                     assert!(seen.insert(imp), "one call per role impression");
                     if imp == ONTIME_IMP {
                         return BidderCallResult {
+                            transport_reach: auctioneer_exchange::TransportReach::Reached,
                             result: Ok(BidderHttpResponse::new(
                                 200,
                                 vec![],
@@ -317,6 +318,7 @@ mod tests {
                         _ => panic!("unexpected role impression {imp}"),
                     };
                     BidderCallResult {
+                        transport_reach: auctioneer_exchange::TransportReach::Reached,
                         result: Err(FanoutError::Timeout(cause)),
                         elapsed: AUCTION_BUDGET,
                     }

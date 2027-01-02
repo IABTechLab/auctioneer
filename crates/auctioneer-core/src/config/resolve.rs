@@ -16,7 +16,6 @@ use crate::config::{
     HostGdprOverride,
 };
 use crate::host_primitives::gates::boot_limits;
-use auctioneer_bidder::BidderName;
 use auctioneer_config_data::activity::merge_activities;
 use auctioneer_config_data::types::{
     AccountConfig, AccountGdprConfig, BidderInfo, ChannelEnabled, HostConfig, PurposeEnforcement,
@@ -25,6 +24,7 @@ use auctioneer_config_data::types::{
 use auctioneer_exchange::{AccountSource, AuctionError, ExchangeFeatures, UNRESOLVED_ACCOUNT_ID};
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_openrtb::types::inventory::Publisher;
+use auctioneer_provider::BidderName;
 use auctioneer_runtime::aux_work::MAX_CATALOG_IDENTITIES;
 use auctioneer_runtime::{BoundedJsonError, ResolvedIsolateLimits, count_json_nodes};
 use serde::{
@@ -991,11 +991,11 @@ mod tests {
     use crate::config::validate_effective;
     use crate::outbound::wave::tests::test_limits;
     use crate::test_support::config_store::configured_sync_host;
-    use auctioneer_bidder::BidderName;
     use auctioneer_config_data::activity::Activity;
     use auctioneer_config_data::types::{
         AccountConfig, BidderInfo, HostConfig, OptoutCookie, ResourceLimits, TriState,
     };
+    use auctioneer_provider::BidderName;
     use auctioneer_runtime::ResolvedIsolateLimits;
     use edgezero_core::config_store::DEFAULT_CONFIG_JSON_NODES;
     use std::sync::Arc;

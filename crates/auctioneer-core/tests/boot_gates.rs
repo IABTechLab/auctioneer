@@ -122,7 +122,7 @@ mod tests {
     }
 
     /// The owning bidder layout charge at this fixture's 100-impression limit.
-    const OUTBOUND_META_BYTES: u32 = auctioneer_bidder::outbound_meta_bytes(100);
+    const OUTBOUND_META_BYTES: u32 = auctioneer_provider::outbound_meta_bytes(100);
 
     /// `configure` runs on every `App` BUILD — on a serverless adapter
     /// that can be once per request. It must therefore be idempotent

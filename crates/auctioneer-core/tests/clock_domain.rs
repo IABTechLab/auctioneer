@@ -14,7 +14,7 @@ mod config_funding_support;
 use config_funding_support as config_funding;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod fanout_limits;
@@ -25,7 +25,6 @@ mod tests {
     use crate::serving_catalog;
     use crate::support::ctx_with_config;
     use async_trait::async_trait;
-    use auctioneer_bidder::BidderHttpResponse;
     use auctioneer_core::handlers::{TestFanoutHandle, auction};
     use auctioneer_core::host_primitives::{
         RequestClock, TestClockHandle, TestMonotonicClockHandle, TestRngHandle,
@@ -39,6 +38,7 @@ mod tests {
     use auctioneer_openrtb::types::bid_response::BidResponse;
     use auctioneer_openrtb::types::field::JsonField;
     use auctioneer_openrtb::types::inventory::Site;
+    use auctioneer_provider::BidderHttpResponse;
     use auctioneer_runtime::{Clock, FakeClock, MonotonicInstant, Rng, SeededRng};
     use edgezero_core::body::Body;
     use edgezero_core::http::StatusCode;
@@ -162,6 +162,7 @@ mod tests {
             Ok(calls
                 .iter()
                 .map(|_| BidderCallResult {
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     // Raw byte-string fixture: this is a wire body, a `&[u8]`/`Vec<u8>`.
                     // `serde_json::json!` yields a `Value`, so converting would mean
                     // `.to_string().into_bytes()` at the call site for no gain.

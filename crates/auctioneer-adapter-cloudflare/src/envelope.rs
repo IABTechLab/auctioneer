@@ -239,10 +239,10 @@ const MAX_IMPRESSIONS: u16 = 100;
 const MAX_ACTIVE_BODY_STREAMS: u32 = 32;
 
 /// Per-call outbound metadata reservation, as
-/// `auctioneer_bidder::outbound_meta_bytes(MAX_IMPRESSIONS)` returns it.
+/// `auctioneer_provider::outbound_meta_bytes(MAX_IMPRESSIONS)` returns it.
 ///
 /// Written as a literal because this crate does not depend on
-/// `auctioneer-bidder`. `envelope_meta_charge_matches_the_row` below pins
+/// `auctioneer-provider`. `envelope_meta_charge_matches_the_row` below pins
 /// this copy against the arithmetic the bidder crate performs.
 const OUTBOUND_META_BYTES: u32 = 5_248;
 
@@ -1187,7 +1187,7 @@ mod tests {
         assert_eq!(OUTBOUND_META_BYTES, 5_248);
         assert_eq!(
             OUTBOUND_META_BYTES,
-            auctioneer_bidder::outbound_meta_bytes(MAX_IMPRESSIONS)
+            auctioneer_provider::outbound_meta_bytes(MAX_IMPRESSIONS)
         );
         assert_eq!(3_584 + offset_table + 96 + correlation, OUTBOUND_META_BYTES);
     }

@@ -1,11 +1,11 @@
 // Checked fixtures: no test-only construction bypass of the outbound sink.
 
-use auctioneer_bidder::{
+use auctioneer_config_data::types::{BidderInfo, Capabilities, OpenRtbCapabilities, SyncerConfig};
+use auctioneer_exchange::ExchangeEndpointValidator;
+use auctioneer_provider::{
     BidderHttpRequest, BidderName, BidderRequestInfo, CallBudget, EntryPoint, OutboundBuildError,
     OutboundRequestSink, SinkLimits,
 };
-use auctioneer_config_data::types::{BidderInfo, Capabilities, OpenRtbCapabilities, SyncerConfig};
-use auctioneer_exchange::ExchangeEndpointValidator;
 
 /// Build a request through the same checked sink used by bidders.
 ///

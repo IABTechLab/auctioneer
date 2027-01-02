@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const BINDINGS: &[u8] = include_bytes!(
-    "../../../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-bindings.toml"
+    "../../../auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-bindings.toml"
 );
 pub(super) const REPOSITORY: &str = "https://github.com/prebid/prebid-server.git";
 const MAX_SCHEMA_BYTES: usize = 16 << 10;

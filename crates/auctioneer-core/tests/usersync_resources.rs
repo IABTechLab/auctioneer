@@ -41,7 +41,7 @@ mod tests {
             parser_transient_bytes: 0x4000,
             egress_handoff_factor: 2,
         };
-        let metadata = auctioneer_bidder::outbound_meta_bytes(limits.max_impressions_per_auction);
+        let metadata = auctioneer_provider::outbound_meta_bytes(limits.max_impressions_per_auction);
         install_boot_envelope(
             &limits,
             &target,
@@ -116,7 +116,7 @@ mod tests {
             parser_transient_bytes: 0x4000,
             egress_handoff_factor: 2,
         };
-        let metadata = auctioneer_bidder::outbound_meta_bytes(limits.max_impressions_per_auction);
+        let metadata = auctioneer_provider::outbound_meta_bytes(limits.max_impressions_per_auction);
         install_boot_envelope(
             &limits,
             &target,

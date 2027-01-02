@@ -18,7 +18,7 @@ mod config_funding_support;
 use config_funding_support as config_funding;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod fanout_limits;
@@ -82,6 +82,7 @@ mod tests {
             Ok(calls
                 .iter()
                 .map(|_| BidderCallResult {
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Err(FanoutError::Timeout(TimeoutCause::AuctionDeadline)),
                     elapsed: Duration::from_millis(50),
                 })
@@ -108,6 +109,7 @@ mod tests {
             Ok(calls
                 .iter()
                 .map(|_| BidderCallResult {
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Err(FanoutError::Timeout(TimeoutCause::Bidder)),
                     elapsed: self.spend,
                 })

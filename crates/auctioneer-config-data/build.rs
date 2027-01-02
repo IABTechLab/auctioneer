@@ -135,7 +135,7 @@ fn emit_bidders(out: &mut TokenStream) -> BuildResult<Vec<String>> {
     let default_root = Path::new(&manifest_dir)
         .parent()
         .ok_or("metadata crate must have a parent directory")?
-        .join("auctioneer-bidder/src/bidders");
+        .join("auctioneer-provider/src/bidders");
     let root = if env::var("CARGO_FEATURE_TEST_HARNESS_OVERRIDE").is_ok() {
         println!("cargo:rerun-if-env-changed=AUCTIONEER__BIDDERS__DIR");
         env::var_os("AUCTIONEER__BIDDERS__DIR").map_or(default_root, PathBuf::from)

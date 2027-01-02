@@ -15,7 +15,7 @@ revisions and source fingerprints are unchanged; see `docs/repository-import.md`
 
 The original license, upstream source hashes, complete schema, historical
 capture toolchain and Rust validation instructions live in
-`crates/auctioneer-bidder/tests/conformance/fixtures/usersync/`. Both directories use
+`crates/auctioneer-provider/tests/conformance/fixtures/usersync/`. Both directories use
 `schema_version`, `reference`, and `cases`; each case has `id`, `operation`,
 `provenance`, `input`, and `expected`.
 

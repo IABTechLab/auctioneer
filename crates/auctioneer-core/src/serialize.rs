@@ -23,8 +23,8 @@
 //! Auxiliary JSON payloads use a counted-size reservation through
 //! [`serialize_json_exact`], without imposing an additional output limit.
 
-use auctioneer_bidder::CappedWriter;
 use auctioneer_openrtb::types::bid_response::BidResponse;
+use auctioneer_provider::CappedWriter;
 use std::io::ErrorKind;
 
 use crate::host_primitives::gates::boot_limits;

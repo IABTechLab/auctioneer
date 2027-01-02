@@ -1,7 +1,7 @@
 //! Accepted `prebid` aliases retain bidder and auction-wide diagnostics.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 mod support;
 
@@ -12,7 +12,6 @@ mod tests {
     use async_trait::async_trait;
     use futures::executor::block_on;
 
-    use auctioneer_bidder::{BidderHttpResponse, BidderName, BidderRegistry};
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig, ResourceLimits};
     use auctioneer_exchange::scrub::DisclosureAudit;
     use auctioneer_exchange::{
@@ -28,6 +27,7 @@ mod tests {
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::gcl::Gcl;
     use auctioneer_privacy::gvl::GvlStore;
+    use auctioneer_provider::{BidderHttpResponse, BidderName, BidderRegistry};
     use auctioneer_runtime::{Clock as _, FakeClock, SeededRng};
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::LazyLock;
@@ -81,6 +81,7 @@ mod tests {
                 ..BidResponse::default()
             };
             Ok(vec![BidderCallResult {
+                transport_reach: auctioneer_exchange::TransportReach::Reached,
                 result: Ok(BidderHttpResponse::new(
                     200,
                     vec![],
@@ -238,7 +239,7 @@ mod tests {
     fn assert_preserved_timeout_diagnostics(response: BidResponse) {
         assert_eq!(response.id, "expired-prebid-alias");
         assert!(response.seatbid.is_empty());
-        assert_eq!(response.nbr, Some(7_i32));
+        assert_eq!(response.nbr, Some(2_i32));
         let ext = response.ext.expect("expired auction has ext");
         assert_eq!(
             ext["errors"],

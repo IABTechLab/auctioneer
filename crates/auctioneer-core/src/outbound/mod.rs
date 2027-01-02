@@ -27,12 +27,13 @@
 //! [`ComposedDeadline::selected_cause`]. Equality selects
 //! [`TimeoutCause::Bidder`].
 
+pub mod module_transport;
 pub mod wave;
 
 use async_trait::async_trait;
-use auctioneer_bidder::debug_projection::DebugBodyEligibility;
-use auctioneer_bidder::{BidderHttpRequest, BidderHttpResponse};
 use auctioneer_exchange::{TimeoutCause, UndecodableEncoding};
+use auctioneer_provider::debug_projection::DebugBodyEligibility;
+use auctioneer_provider::{BidderHttpRequest, BidderHttpResponse};
 use auctioneer_runtime::{MonotonicInstant, ResolvedIsolateLimits, brotli_state_bytes};
 use edgezero_core::body::Body;
 use edgezero_core::compression::{ContentEncoding, PassthroughReason, classify_content_encoding};
@@ -654,8 +655,8 @@ mod tests {
         MAX_RESPONSE_HEADER_BYTES, MAX_RESPONSE_HEADER_COUNT, ResponseBodyPolicy, cap_row_of,
         to_outbound, wave,
     };
-    use auctioneer_bidder::BidderHttpRequest;
     use auctioneer_exchange::{TimeoutCause, UndecodableEncoding};
+    use auctioneer_provider::BidderHttpRequest;
     use auctioneer_runtime::{MonotonicInstant, ResolvedIsolateLimits};
     use edgezero_core::http::HeaderMap;
     use edgezero_core::outbound::{ContentTypeProvenance, OutboundCachePolicy};
@@ -702,7 +703,7 @@ mod tests {
 
     #[test]
     fn original_content_type_evidence_survives_lifting_and_text_filtering() {
-        use auctioneer_bidder::debug_projection::{DebugBodySchema, DebugBodyStatus};
+        use auctioneer_provider::debug_projection::{DebugBodySchema, DebugBodyStatus};
         use edgezero_core::body::Body;
         use edgezero_core::http::{HeaderValue, Method, StatusCode};
         use edgezero_core::outbound::OutboundResponse;
@@ -799,7 +800,7 @@ mod tests {
 
     #[test]
     fn every_sdk_ineligibility_reason_stays_closed_with_json_looking_headers() {
-        use auctioneer_bidder::debug_projection::{DebugBodySchema, DebugBodyStatus};
+        use auctioneer_provider::debug_projection::{DebugBodySchema, DebugBodyStatus};
         use edgezero_core::outbound::{ContentTypeIneligibility, ContentTypeProvenance};
 
         let body = serde_json::to_vec(&serde_json::json!({"id":"private"})).unwrap();
@@ -900,7 +901,7 @@ mod tests {
                 "https://bidder.example/auction?q=a%2Fb",
             ),
         ] {
-            let endpoint = auctioneer_bidder::ConfiguredEndpoint::new(literal).unwrap();
+            let endpoint = auctioneer_provider::ConfiguredEndpoint::new(literal).unwrap();
             let converted = to_outbound(
                 BoundedOutboundRequest {
                     request: request(endpoint.as_str()),

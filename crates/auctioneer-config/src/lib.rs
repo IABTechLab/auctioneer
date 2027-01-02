@@ -23,6 +23,8 @@ mod bidder_settings_wire;
 #[cfg(feature = "config-model")]
 mod model_validation;
 #[cfg(feature = "config-model")]
+pub mod modules;
+#[cfg(feature = "config-model")]
 pub mod override_value;
 #[cfg(feature = "config-model")]
 pub mod policy;
@@ -55,6 +57,12 @@ pub mod disclosure_types;
 pub mod endpoint_contract;
 #[cfg(feature = "config-model")]
 pub mod limits;
+#[cfg(feature = "build-support")]
+pub mod module_discovery;
+#[cfg(feature = "build-support")]
+pub mod module_manifest;
+#[cfg(feature = "build-support")]
+pub mod module_settings_codegen;
 /// Non-serving schema artifact planning, available only to native build tooling.
 #[cfg(feature = "build-support")]
 pub mod schema_staging;

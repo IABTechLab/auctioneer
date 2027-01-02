@@ -1,6 +1,6 @@
 //! Winner selection.
 
-use auctioneer_bidder::{BidderName, TypedBid};
+use auctioneer_provider::{BidderName, TypedBid};
 
 #[derive(Clone, Debug)]
 pub struct Winner {

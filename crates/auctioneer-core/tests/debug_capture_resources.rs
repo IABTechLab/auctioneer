@@ -4,7 +4,7 @@ mod usersync_app;
 use usersync_app as app;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod bounded_store;
@@ -15,7 +15,6 @@ mod fanout_limits;
 #[cfg(test)]
 mod tests {
     use super::{app, serving_catalog};
-    use auctioneer_bidder::{BidderHttpResponse, DebugBodyEligibility};
     use auctioneer_core::{
         handlers::{TestFanoutHandle, auction::TestAuctionBudget},
         host_primitives::{
@@ -25,6 +24,7 @@ mod tests {
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
+    use auctioneer_provider::{BidderHttpResponse, DebugBodyEligibility};
     use auctioneer_runtime::{AuctionBudget, Clock as _, FakeClock};
     use edgezero_core::response_egress_framing::ResponseEgressFramingMode;
     use edgezero_core::{
@@ -81,6 +81,7 @@ mod tests {
                 Behavior::Parked => pending().await,
                 Behavior::Fail => Err(FanoutInternalError::NoOutboundCapability),
                 Behavior::Malformed => Ok(vec![BidderCallResult {
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::from_transport(
                         200,
                         vec![("content-type".into(), "application/json".into())],
@@ -96,6 +97,7 @@ mod tests {
                     elapsed: Duration::from_millis(1),
                 }]),
                 Behavior::Empty => Ok(vec![BidderCallResult {
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::from_transport(
                         204,
                         vec![("content-type".into(), "application/json".into())],

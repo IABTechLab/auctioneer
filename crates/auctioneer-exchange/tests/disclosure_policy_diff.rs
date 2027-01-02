@@ -9,7 +9,7 @@
 //! `scrub::tests::geo_rounding_leaves_non_finite_untouched`.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 mod frozen_scrub;
@@ -18,10 +18,6 @@ mod frozen_scrub;
 mod tests {
     use super::frozen_scrub;
     use crate::fake_bidder::{self, FakeBidder};
-    use auctioneer_bidder::{
-        Bidder as _, BidderName, BidderRegistry, BidderRequestInfo, CallBudget, EntryPoint,
-        OutboundRequestSink, SinkLimits,
-    };
     use auctioneer_config_data::types::IpKeepBits;
     use auctioneer_exchange::{
         resolve_aliases,
@@ -30,6 +26,10 @@ mod tests {
         validate_endpoint::ExchangeEndpointValidator,
     };
     use auctioneer_openrtb::types::bid_request::BidRequest;
+    use auctioneer_provider::{
+        Bidder as _, BidderName, BidderRegistry, BidderRequestInfo, CallBudget, EntryPoint,
+        OutboundRequestSink, SinkLimits,
+    };
     use auctioneer_runtime::count_json_nodes;
     use serde_json::{Value, json};
     use std::collections::{BTreeMap, BTreeSet};
@@ -720,13 +720,13 @@ mod tests {
             (
                 "corpus-native-eid-missing-uids",
                 include_str!(
-                    "../../auctioneer-bidder/tests/conformance/fixtures/openrtb/user-eids-uids-missing.json"
+                    "../../auctioneer-provider/tests/conformance/fixtures/openrtb/user-eids-uids-missing.json"
                 ),
             ),
             (
                 "corpus-legacy-eids-empty",
                 include_str!(
-                    "../../auctioneer-bidder/tests/conformance/fixtures/openrtb/user-ext-eids-empty.json"
+                    "../../auctioneer-provider/tests/conformance/fixtures/openrtb/user-ext-eids-empty.json"
                 ),
             ),
         ];

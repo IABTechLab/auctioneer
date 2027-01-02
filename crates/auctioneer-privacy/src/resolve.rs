@@ -179,6 +179,7 @@ impl PrivacyContext {
                 .is_some_and(|regs| regs.coppa == Some(1_i32)),
             no_sale: options.no_sale,
         };
+        context.module_us_opt_out = sources.module_us_opt_out();
         let (syntax, authenticity) = match diagnostic {
             Some(ConsentDiagnostic::Malformed) => (Some(sources.tcf().malformed_warning()), None),
             Some(reason) => (None, Some(reason.warning(sources.tcf()))),
@@ -318,6 +319,7 @@ fn enforced_but_empty(base: ResolvedEnforcement, now: OffsetDateTime) -> Privacy
     PrivacyContext {
         activities: base.activities,
         independent: IndependentPolicies::default(),
+        module_us_opt_out: false,
         warnings: Vec::new(),
         per_purpose_effective: base.per_purpose_effective,
         enforcement_active: true,
@@ -344,6 +346,7 @@ fn with_consent(
     PrivacyContext {
         activities: base.activities,
         independent: IndependentPolicies::default(),
+        module_us_opt_out: false,
         warnings: Vec::new(),
         per_purpose_effective: base.per_purpose_effective,
         enforcement_active: true,

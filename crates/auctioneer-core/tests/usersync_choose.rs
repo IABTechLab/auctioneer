@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn identity_shuffle_matches_four_reference_order_fixtures() {
         let corpus: Value = serde_json::from_str(include_str!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/usersync/chooser.json"
+            "../../auctioneer-provider/tests/conformance/fixtures/usersync/chooser.json"
         ))
         .unwrap();
         let cases = corpus["cases"].as_array().unwrap();
@@ -234,7 +234,7 @@ mod tests {
     fn disabled_automatic_sync_selection_matches_its_declared_policy_difference() {
         // This locally authored policy row is explicitly not an upstream capture.
         let divergences: Value = serde_json::from_str(include_str!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/usersync/divergences.json"
+            "../../auctioneer-provider/tests/conformance/fixtures/usersync/divergences.json"
         ))
         .unwrap();
         let row = divergences["cases"]
@@ -257,7 +257,7 @@ mod tests {
         let app: AuctioneerAppConfig = toml::from_str(&versioned).unwrap();
         // This frozen policy corpus names its own identities; keep its inputs and
         // expectations verbatim instead of projecting them into the fake namespace.
-        let mut reference_registry = auctioneer_bidder::BidderRegistry::new();
+        let mut reference_registry = auctioneer_provider::BidderRegistry::new();
         for (source_name, fixture_name) in [
             ("bidder_a", "fake_aaa"),
             ("bidder_b", "fake_bbb"),

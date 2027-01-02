@@ -120,8 +120,8 @@ requalify historical results for another executable.
 Check the package you changed, then its owning unit module:
 
 ```sh
-cargo check --locked -p auctioneer-bidder --lib
-cargo test --locked -p auctioneer-bidder --lib endpoint_builder::tests::
+cargo check --locked -p auctioneer-provider --lib
+cargo test --locked -p auctioneer-provider --lib endpoint_builder::tests::
 cargo test --locked -p auctioneer-core --lib config::
 ```
 
@@ -146,10 +146,10 @@ Run affected libraries and public contracts, then lint the selected targets.
 For an endpoint-construction change, for example:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --lib
-cargo test --locked -p auctioneer-bidder --test endpoint_expansion_bound --test fake_bidder_contract
-cargo test --locked -p auctioneer-bidder --test test_isolation
-cargo clippy --locked -p auctioneer-bidder --lib --tests -- -D warnings
+cargo test --locked -p auctioneer-provider --lib
+cargo test --locked -p auctioneer-provider --test endpoint_expansion_bound --test fake_bidder_contract
+cargo test --locked -p auctioneer-provider --test test_isolation
+cargo clippy --locked -p auctioneer-provider --lib --tests -- -D warnings
 cargo fmt --all -- --check
 ```
 
@@ -182,7 +182,7 @@ cargo test --locked -p auctioneer-core --features conformance-suite --test fanou
 ```
 
 Controlled-native schema allocation acceptance uses the isolated
-`auctioneer-bidder --test native_schema_resources` target. Its cold pattern state and
+`auctioneer-provider --test native_schema_resources` target. Its cold pattern state and
 counting allocator cannot share a process with warmed matcher unit controls.
 The onboarding target similarly owns installed boot gates and the generated-App
 registry; it cannot share the unfunded/custom-registry handler process. Both
@@ -199,11 +199,11 @@ Catalog publication has a portable cross-module target. Run both feature
 lanes natively and with the Wasmtime version in `.tool-versions` on `PATH`:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test catalog_publication
-cargo test --locked -p auctioneer-bidder --test catalog_publication --features insecure-bidders
+cargo test --locked -p auctioneer-provider --test catalog_publication
+cargo test --locked -p auctioneer-provider --test catalog_publication --features insecure-bidders
 export CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD"
-cargo test --locked -p auctioneer-bidder --test catalog_publication --target wasm32-wasip1 -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test catalog_publication --target wasm32-wasip1 --features insecure-bidders -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test catalog_publication --target wasm32-wasip1 -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test catalog_publication --target wasm32-wasip1 --features insecure-bidders -- --test-threads=1
 ```
 
 Each command must execute both tests, with zero ignored or filtered cases.
@@ -227,14 +227,14 @@ setting changes default selection, not availability. Run the relevant owner
 explicitly when changing the compiler, discovery or config rejection behavior:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test schema_build_controls -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test schema_source_conformance -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test factory_binding_build
-cargo test --locked -p auctioneer-bidder --test registry_build -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test generated_settings -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test insecure_bidders_snapshot -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test response_body_is_sealed -- --test-threads=1
-cargo test --locked -p auctioneer-bidder --test feature_exports_source_conformance -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test schema_build_controls -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test schema_source_conformance -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test factory_binding_build
+cargo test --locked -p auctioneer-provider --test registry_build -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test generated_settings -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test insecure_bidders_snapshot -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test response_body_is_sealed -- --test-threads=1
+cargo test --locked -p auctioneer-provider --test feature_exports_source_conformance -- --test-threads=1
 cargo test --locked -p auctioneer-config-data --test build_failure_harness
 cargo test --locked -p auctioneer-cli --test resource_boot_parity
 ```
@@ -249,6 +249,16 @@ full-source command is deliberately serial because its compiler experiments
 share a build lease; CI parallelizes those experiments on separate runners.
 Broad Clippy selection also omits these targets. Their mandatory owner jobs run
 strict explicit `cargo clippy --test NAME -- -D warnings` checks.
+
+Within the existing compiler matrix, the schema lane owns the real source
+suite and all secure/development normal/staged replays. The discovery lane
+owns `schema_build_controls`, `factory_binding_build` and `registry_build`,
+plus default-feature strict lint for those targets and
+`schema_source_conformance`. Development-feature source lint retains its
+existing schema owner. This separates the hermetic compiler work from the
+long source replay without changing any target, feature, assertion, fresh
+child process or timeout; the `all` script selection still runs every target
+and its explicit lint.
 
 The settings and synthetic-export suites select their own child features and
 clear inherited environment. Running them under all three parent scopes would
@@ -289,7 +299,17 @@ The ordinary feature predicate stays in `registry_source_conformance`; moving
 child compiler suites does not move that predicate out of the parent graphs.
 Large schema diagnostic reports are opt-in with
 `AUCTIONEER__TEST__SCHEMA_DIAGNOSTICS=true`; assertions and artifact inspection
-do not depend on that flag.
+do not depend on that flag. The source and development wrappers also use it
+to opt into libtest's captured output for successful tests. Normal runs keep
+per-case results, failure diagnostics, exact dispatch and the required growth
+frames without printing successful negative controls' expected panic dumps.
+
+The source-window refusal fixtures share only their immutable raw byte
+buffers, scoped to each fixture. Mutating a case copies the affected file;
+other cases and the pristine input retain their original bytes. Actual source
+reads, before/after hashing, compiler checks, closing checks, source recipes
+and cold measurement processes remain fresh. No descriptor, analysis result
+or successful proof is cached between cases.
 
 ### CLI Socket Isolation
 

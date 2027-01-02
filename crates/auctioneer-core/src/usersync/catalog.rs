@@ -2,9 +2,9 @@
 
 use std::cmp::Ordering;
 
-use auctioneer_bidder::BidderRegistry;
 use auctioneer_config_data::types::{BidderInfo, HostConfig};
 use auctioneer_config_data::usersync::validate_catalog_size;
+use auctioneer_provider::BidderRegistry;
 
 use crate::{
     bidder_registry::registry_handle,
@@ -13,7 +13,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CatalogError {
-    Registry(auctioneer_bidder::RegistryBuildError),
+    Registry(auctioneer_provider::RegistryBuildError),
     UnknownAliasBase,
     TooManyNames,
 }
@@ -296,8 +296,8 @@ mod tests {
     #[test]
     fn sync_catalog_uses_snapshot_activation_and_compiled_ancestry_for_host_aliases() {
         use crate::bidder_fixture::fake_bidder::FakeBidder;
-        use auctioneer_bidder::BidderRegistry;
         use auctioneer_config_data::types::BidderInfo;
+        use auctioneer_provider::BidderRegistry;
 
         let mut registry = BidderRegistry::new();
         for (name, parent) in [
@@ -352,8 +352,8 @@ mod tests {
     #[test]
     fn replacing_a_compiled_name_retains_original_and_replacement_sync_vetoes() {
         use crate::bidder_fixture::fake_bidder::FakeBidder;
-        use auctioneer_bidder::BidderRegistry;
         use auctioneer_config_data::types::BidderInfo;
+        use auctioneer_provider::BidderRegistry;
 
         for (baked_veto, overlay, expected) in [
             (false, "schema_version = 1\n", false),

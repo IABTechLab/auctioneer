@@ -22,5 +22,5 @@ help: the trait `FieldMetadata` is not implemented for `Unknown`
 note: required by a bound in `auctioneer_openrtb::field_metadata::Field::of`
  --> $WORKSPACE/crates/auctioneer-openrtb/src/field_metadata.rs
   |
-  |     pub const fn of<T: FieldMetadata + ?Sized>(name: &'static str, flattened: bool) -> Self {
+  |     pub const fn of<T: FieldMetadata + ?Sized>(
   |                        ^^^^^^^^^^^^^ required by this bound in `Field::of`

@@ -110,8 +110,10 @@ rebuilding; new bidder code or baked metadata still requires a rebuild.
 The shared-parity priorities are stored requests/accounts, currency/multibid/UID
 projection, creative caching, and full video delivery, including the video
 endpoint and ad-pod workflows. Remaining capabilities cover FPD, floors and
-adjustments, AMP/native, privacy/transparency, compressed ingress, hooks/modules,
-metrics/analytics, and browser privacy compatibility. See the roadmap for
+adjustments, AMP/native, privacy/transparency, compressed ingress,
+metrics, and browser privacy compatibility. General hooks, enrichment and
+completion analytics now have request-scoped controllers; physical adapter
+certification and real integrations remain separately gated. See the roadmap for
 dependencies and completion criteria; those future interfaces and endpoints
 are not claimed as implemented here.
 
@@ -134,10 +136,15 @@ flowchart LR
     Host --> Core["auctioneer-core: HTTP and host integration"]
     Core --> Exchange["auctioneer-exchange: auction orchestration"]
     Exchange --> Privacy["auctioneer-privacy: policy decisions"]
-    Exchange --> Bidders["auctioneer-bidder: request / response conversion"]
+    Exchange --> General["Local General request/response hooks"]
+    Exchange --> Enrichment["Contextual enrichment before bidder construction"]
+    Enrichment --> Fanout
+    Exchange --> Bidders["auctioneer-provider: request / response conversion"]
     Exchange --> Fanout["Auctioneer fanout bridge"]
     Fanout --> Outbound["EdgeZero outbound HTTP"]
     Outbound --> Remote["External bidder endpoints"]
+    Core --> Analytics["Analytics after successful response completion"]
+    Analytics --> Fanout
     Store["Provider config / secret stores"] --> Host
     Baked["Embedded config + GVL/GCL data"] --> Core
 ```
@@ -170,7 +177,7 @@ dependency boundaries within one system, not independently deployed services.
 | [`auctioneer-config-data`](../crates/auctioneer-config-data/src/lib.rs) | Compiled defaults, generated metadata/accessors, disclosure tables and reference-data archive | Build-time file reading/code generation; no request-time filesystem access |
 | [`auctioneer-runtime`](../crates/auctioneer-runtime/src/lib.rs)   | Clock/RNG/timer abstractions, portable limits, budgets, admission and egress accounting                            | Models resource policy without importing provider SDKs                                                         |
 | [`auctioneer-privacy`](../crates/auctioneer-privacy/src/lib.rs)   | Signal resolution, TCF parsing, GVL/GCL lookup, legal-basis and bidder permissions                                 | Determines policy; does not send HTTP or own the bidder registry                                               |
-| [`auctioneer-bidder`](../crates/auctioneer-bidder/src/lib.rs)     | Bidder trait, registry, endpoint/request helpers, protocol-specific bidder implementations                         | Synchronous conversion, no network I/O                                                                         |
+| [`auctioneer-provider`](../crates/auctioneer-provider/src/lib.rs)     | Bidder and module contracts, discovery registries, endpoint/request helpers, protocol-specific implementations | Synchronous conversion; host-owned module execution and transport remain outside this crate |
 | [`auctioneer-exchange`](../crates/auctioneer-exchange/src/lib.rs) | Aliases, request splitting, privacy enforcement, limits, fanout scheduling interface, targeting, response assembly | Reusable auction engine, no EdgeZero dependency                                                                |
 
 These seven libraries do not depend on EdgeZero, Tokio, reqwest, or provider
@@ -227,9 +234,9 @@ The main normal-dependency direction is:
 
 ```text
 provider adapters -> auctioneer-core -> auctioneer-exchange
-                               -> config / config-data / openrtb / privacy / bidder / runtime
-                     auctioneer-exchange -> bidder / privacy / config-data / openrtb / runtime
-                     auctioneer-bidder   -> config-data / openrtb
+                               -> config / config-data / openrtb / privacy / provider / runtime
+                     auctioneer-exchange -> provider / privacy / config-data / openrtb / runtime
+                     auctioneer-provider   -> config-data / openrtb
                      auctioneer-privacy  -> config-data / gvl-schema / openrtb / runtime
                      auctioneer-config-data -> config / gvl-schema
                      auctioneer-config      -> runtime
@@ -322,7 +329,7 @@ consume active slots. Bidder implementations then produce zero or more HTTP
 requests. The exchange validates endpoints and applies the outbound-request cap
 before handing calls to the fanout implementation.
 
-[`Bidder`](../crates/auctioneer-bidder/src/bidder.rs) separates `make_requests`
+[`Bidder`](../crates/auctioneer-provider/src/bidder.rs) separates `make_requests`
 from `make_bids`; the network operation lives between them. The current
 registry includes AppNexus, PubMatic, and a generic OpenRTB bidder
 implementation, alongside controlled-native priority implementations.
@@ -333,7 +340,7 @@ transport, including Axum's test-only socket fixtures.
 This is not a claim of compatibility with the entire upstream bidder catalog.
 
 [Automatic bidder registration](superpowers/specs/2026-09-27-bidder-registry-design.md)
-is implemented by the [bidder build script](../crates/auctioneer-bidder/build.rs)
+is implemented by the [bidder build script](../crates/auctioneer-provider/build.rs)
 and [discovery generator](../crates/auctioneer-config/src/bidder_discovery.rs).
 Bidder-owned `src/bidders/<bidder_key>/bidder.toml` declarations accompany
 `mod.rs` and conventional `create_bidder()` factories. The build discovers
@@ -450,7 +457,7 @@ operator runtime config
 
 The authoring file [`auctioneer.toml`](../auctioneer.toml) is the direct payload:
 required root `schema_version = 1`, `host`, `account_defaults`, `accounts`,
-`bidders`, `features` and `floor_currency`. There are no baked/startup/runtime
+`bidders`, `features`, `floor_currency` and `modules`. There are no baked/startup/runtime
 root wrappers, source modes or backward wire aliases. Builds never read operator
 policy. The SDK trait wrapper preserves model and wire layout. Accounts are carried in that runtime
 blob, not fetched from separate account records. Runtime-field environment
@@ -680,7 +687,7 @@ and bidder permission; it retains only bounded sanitized projections, not a
 raw traffic transcript. Endpoint origins, allowlisted headers, and fixed error
 categories replace sensitive metadata; unsupported or over-limit body projections
 are omitted. See [debug capture](../crates/auctioneer-exchange/src/debug/capture.rs)
-and [body projection](../crates/auctioneer-bidder/src/debug_projection.rs).
+and [body projection](../crates/auctioneer-provider/src/debug_projection.rs).
 This describes technical enforcement, not legal certification.
 
 ## 10. Routes and Operations

@@ -2,7 +2,7 @@
 
 use super::GroupedBidders;
 use crate::AuctionError;
-use auctioneer_bidder::BidderName;
+use auctioneer_provider::BidderName;
 use auctioneer_runtime::json_preflight::{MAX_CONSTRUCTION_DEPTH, preflight};
 use auctioneer_runtime::{
     ChargeKind, ResourceError, budget::TYPED_CLONE_FACTOR, serialized_json_bytes,

@@ -1,7 +1,7 @@
 //! Debug through the engine, without an HTTP envelope or a second response parse.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 use auctioneer_runtime::test_support::alloc_track;
@@ -22,11 +22,6 @@ mod tests {
     use super::{alloc_track, privacy_fixture, support};
     use crate::fake_bidder::{FakeBidder, create_bidder};
     use async_trait::async_trait;
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderErrorKind, BidderHttpResponse, BidderName, BidderRegistry,
-        BidderRequestInfo, BidderResponse, DebugBodyEligibility, DebugBodySchema,
-        OutboundRequestMeta, OutboundRequestSink,
-    };
     use auctioneer_config_data::types::{
         AccountConfig, BidderInfo, Compression, HostConfig, ResourceLimits,
     };
@@ -41,6 +36,11 @@ mod tests {
     use auctioneer_openrtb::types::bid_request::BidRequest;
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderErrorKind, BidderHttpResponse, BidderName, BidderRegistry,
+        BidderRequestInfo, BidderResponse, DebugBodyEligibility, DebugBodySchema,
+        OutboundRequestMeta, OutboundRequestSink,
+    };
     use auctioneer_runtime::debug_budget::debug_peak_bytes;
     use auctioneer_runtime::{
         AuctionBudget, ChargeKind, Clock, FakeClock, MonotonicInstant, SeededRng,
@@ -258,6 +258,16 @@ mod tests {
             Ok(outcomes
                 .into_iter()
                 .map(|(outcome, elapsed)| BidderCallResult {
+                    transport_reach: match &outcome {
+                        Outcome::Error(
+                            FanoutError::Preflight | FanoutError::OversizeRequest { .. },
+                        ) => auctioneer_exchange::TransportReach::NotReached,
+                        Outcome::Body(_)
+                        | Outcome::Uncertified(_)
+                        | Outcome::Syntax
+                        | Outcome::Empty
+                        | Outcome::Error(_) => auctioneer_exchange::TransportReach::Reached,
+                    },
                     result: match outcome {
                         Outcome::Body(body) => Ok(BidderHttpResponse::from_transport(
                             200,

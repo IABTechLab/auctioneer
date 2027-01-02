@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Reuse this lane's normal insecure binary, but prove the prefix runs every
 # listed ownership case exactly once instead of accepting a zero-test filter.
-cargo_args=(--locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance)
+cargo_args=(--locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance)
 env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test "${cargo_args[@]}" -- --list --format terse > "$RUNNER_TEMP/schema-residency-all.list"
 sed -n 's/: test$//p' "$RUNNER_TEMP/schema-residency-all.list" | LC_ALL=C sort > "$RUNNER_TEMP/schema-residency-all.names"
 total=$(wc -l < "$RUNNER_TEMP/schema-residency-all.names" | tr -d ' ')
@@ -18,6 +18,8 @@ validation_required=(
   schema_validation::handoff::tests::seed_and_options_drift_cannot_reuse_body_authority
   schema_validation::handoff::tests::unrelated_nonempty_syntax_cannot_replace_pristine_body
   schema_validation::handoff::source::tests::actual_sources_are_consumed_inside_the_bound_window
+  schema_validation::handoff::source::tests::replay_reuses_immutable_source_storage_without_caching_observations
+  schema_validation::handoff::source::tests::source_data_copy_on_write_detaches_only_the_changed_file
   schema_validation::type_support::tests::normalized_parent_binding_refuses_each_semantic_drift
   schema_validation::type_support::manifest::tests::model_manifest_requires_exact_paths_kind_and_checked_source_digests
   schema_validation::type_support::graph::tests::own_type_closure_retains_wrappers_payloads_and_nominal_identity
@@ -204,7 +206,9 @@ verify_owner() {
   else
     frames=0
     required="$RUNNER_TEMP/schema-validation-required.names"
-    output_args+=(--show-output)
+    if [[ "${AUCTIONEER__TEST__SCHEMA_DIAGNOSTICS:-}" == true ]]; then
+      output_args+=(--show-output)
+    fi
   fi
   env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test "${cargo_args[@]}" "$owner::" -- --test-threads=1 "${output_args[@]}" 2>&1 | tee "$log" || result=$?
   record_status "$label-test" "$result"
@@ -223,9 +227,9 @@ verify_staged() {
   local mode="$1" log result=0
   log="$RUNNER_TEMP/schema-metadata-development-$mode.log"
   if [[ "$mode" == normal ]]; then
-    env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$log" || result=$?
+    env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$log" || result=$?
   else
-    env AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT=unqualified cargo test --locked -p auctioneer-bidder --features insecure-bidders,auctioneer-bidder/schema-artifact-staging --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$log" || result=$?
+    env AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT=unqualified cargo test --locked -p auctioneer-provider --features insecure-bidders,auctioneer-provider/schema-artifact-staging --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$log" || result=$?
   fi
   record_status "$mode-test" "$result"
   run_check "$mode-summary" check_staged_summary "$log"

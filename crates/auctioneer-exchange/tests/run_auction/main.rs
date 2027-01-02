@@ -3,7 +3,7 @@
 //! `BidResponse` envelope.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 use auctioneer_exchange::test_support as support;
 
@@ -18,7 +18,6 @@ mod tests {
     use async_trait::async_trait;
     use futures::executor::block_on;
 
-    use auctioneer_bidder::{BidderHttpResponse, BidderName, BidderRegistry, DebugBodySchema};
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig, ResourceLimits};
     use auctioneer_exchange::scrub::DisclosureAudit;
     use auctioneer_exchange::targeting::Winner;
@@ -32,6 +31,7 @@ mod tests {
     use auctioneer_openrtb::types::field::JsonField;
     use auctioneer_openrtb::types::inventory::Site;
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
+    use auctioneer_provider::{BidderHttpResponse, BidderName, BidderRegistry, DebugBodySchema};
 
     const IMP_CAP_NOT_UNDER_TEST: PrepareLimits = PrepareLimits {
         max_impressions: 100,
@@ -61,7 +61,7 @@ mod tests {
 
     struct ObservedBidder(Arc<AtomicUsize>);
 
-    impl auctioneer_bidder::Bidder for ObservedBidder {
+    impl auctioneer_provider::Bidder for ObservedBidder {
         fn debug_body_schema(&self) -> DebugBodySchema {
             DebugBodySchema::Unsupported
         }
@@ -69,20 +69,20 @@ mod tests {
         fn make_requests(
             &self,
             request: &BidRequest,
-            info: &auctioneer_bidder::BidderRequestInfo<'_>,
-            sink: &mut auctioneer_bidder::OutboundRequestSink<'_>,
-        ) -> Result<(), Vec<auctioneer_bidder::BidderError>> {
-            auctioneer_bidder::Bidder::make_requests(&FakeBidder::default(), request, info, sink)
+            info: &auctioneer_provider::BidderRequestInfo<'_>,
+            sink: &mut auctioneer_provider::OutboundRequestSink<'_>,
+        ) -> Result<(), Vec<auctioneer_provider::BidderError>> {
+            auctioneer_provider::Bidder::make_requests(&FakeBidder::default(), request, info, sink)
         }
         fn make_bids(
             &self,
             request: &BidRequest,
-            sent: &auctioneer_bidder::OutboundRequestMeta,
+            sent: &auctioneer_provider::OutboundRequestMeta,
             response: &BidderHttpResponse,
-        ) -> Result<auctioneer_bidder::BidderResponse, Vec<auctioneer_bidder::BidderError>>
+        ) -> Result<auctioneer_provider::BidderResponse, Vec<auctioneer_provider::BidderError>>
         {
             self.0.fetch_add(1, Ordering::SeqCst);
-            auctioneer_bidder::Bidder::make_bids(&FakeBidder::default(), request, sent, response)
+            auctioneer_provider::Bidder::make_bids(&FakeBidder::default(), request, sent, response)
         }
     }
 
@@ -97,6 +97,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, _c)| BidderCallResult {
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(self.bodies.get(i).map_or_else(
                         || BidderHttpResponse::new(204, vec![], vec![]),
                         |body| BidderHttpResponse::new(200, vec![], body.clone()),
@@ -142,6 +143,7 @@ mod tests {
             Ok(calls
                 .into_iter()
                 .map(|_| BidderCallResult {
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(BidderHttpResponse::new(204, vec![], vec![])),
                     elapsed: Duration::from_millis(1),
                 })
@@ -250,6 +252,83 @@ mod tests {
     }
 
     const RESPONSE_BIDDERS: &[&str] = &["fake_aaa", "fake_bb", "fake_ccc", "fake_bmmmmm"];
+
+    #[test]
+    fn direct_general_plan_refuses_missing_execution_qualification_before_dispatch() {
+        use auctioneer_config_data::modules::GeneralStages;
+        use auctioneer_exchange::AuctionError;
+        use auctioneer_provider::general::GeneralPlan;
+
+        const ENDPOINT: &str = "https://fake.example.test/auction";
+        for supplied in [false, true] {
+            let mut registry = BidderRegistry::new();
+            registry
+                .register(leak_info("fake_bb", ENDPOINT), Box::<FakeBidder>::default())
+                .unwrap();
+            let request = prepare(
+                serde_json::from_value(json!({
+                    "id": "fake_module_admission", "site": {"id": "fake_site"},
+                    "regs": {"gdpr": 0_i32},
+                    "imp": [{"id": "fake_imp", "banner": {"w": 300_i32, "h": 250_i32},
+                        "ext": {"bidder": {"fake_bb": {}}}}]
+                }))
+                .unwrap(),
+                &RequestHeaders::default(),
+                &IMP_CAP_NOT_UNDER_TEST,
+            )
+            .unwrap();
+            let before = serde_json::to_value(&*request).unwrap();
+            let host = host_with_caps(1000, 2000);
+            let config = AccountConfig::default();
+            let account = ResolvedAccount {
+                id: "fake_publisher".into(),
+                source: AccountSource::DefaultFallback,
+                config: &config,
+            };
+            let fanout = EndpointFanout::default();
+            let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+            let rng = SeededRng::new(42);
+            let ctx = AuctionContext::with_request_start(
+                clock.now_monotonic(),
+                &host,
+                &account,
+                &registry,
+                &fanout,
+                &clock,
+                &rng,
+                GvlStore::baked(),
+                Gcl::baked(),
+                clock.now(),
+                false,
+            );
+            let mut plan = AuctionPlan::new(
+                ResolvedAliases::empty(),
+                BTreeSet::new(),
+                response_budgets(ctx.bidders, ctx.host),
+                BTreeMap::new(),
+            );
+            if supplied {
+                let checked = GeneralPlan::try_new(&GeneralStages::default(), &[]).unwrap();
+                plan = plan.with_general_plan(checked);
+            }
+            let result = block_on(run_auction(
+                &request,
+                &ctx,
+                &plan,
+                &mut DisclosureAudit::default(),
+            ));
+            if supplied {
+                assert!(matches!(result, Err(AuctionError::Internal(message))
+                    if message == "module execution is unavailable"));
+                assert!(fanout.0.lock().unwrap().is_empty());
+            } else {
+                let response = result.unwrap().into_bid_response().unwrap();
+                assert_eq!(response.id, "fake_module_admission");
+                assert_eq!(fanout.0.lock().unwrap().as_slice(), [ENDPOINT]);
+            }
+            assert_eq!(serde_json::to_value(&*request).unwrap(), before);
+        }
+    }
 
     fn auction_with_bidder_response(body: &[u8]) -> BidResponse {
         let mut registry = BidderRegistry::new();

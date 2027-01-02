@@ -1,15 +1,15 @@
 //! `BidResponse` + `SeatBid` + `Bid`.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::ext::bid::ExtBid;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct BidResponse {
     pub id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seatbid: Vec<SeatBid>,
-    /// `nbr` — present only when no live bidders.
+    /// `nbr` — the engine's explicit terminal no-bid reason, when applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nbr: Option<i32>,
     /// Unspecified when empty; omitted from serialized responses in that case.
@@ -19,6 +19,39 @@ pub struct BidResponse {
     pub ext: Option<serde_json::Value>,
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Borrow the original owners without constructing a second JSON tree. The
+/// explicit unknown-error no-bid form carries its required empty seat array;
+/// all other empty-seat/currency omission rules remain unchanged.
+#[derive(Serialize)]
+struct ResponseWire<'a> {
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seatbid: Option<&'a [SeatBid]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nbr: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cur: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ext: Option<&'a serde_json::Value>,
+    #[serde(flatten)]
+    other: &'a serde_json::Map<String, serde_json::Value>,
+}
+
+impl Serialize for BidResponse {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ResponseWire {
+            id: &self.id,
+            seatbid: (!self.seatbid.is_empty() || self.nbr == Some(0))
+                .then_some(self.seatbid.as_slice()),
+            nbr: self.nbr,
+            cur: (!self.cur.is_empty()).then_some(self.cur.as_str()),
+            ext: self.ext.as_ref(),
+            other: &self.other,
+        }
+        .serialize(serializer)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -131,6 +164,41 @@ mod tests {
                 serde_json::to_value(response).expect("serialize response"),
                 expected_currency_response(populated)
             );
+        }
+    }
+
+    #[test]
+    fn unknown_error_no_bid_preserves_an_explicit_empty_seatbid_array() {
+        let response = BidResponse {
+            id: "fake_rejected_auction".into(),
+            nbr: Some(0_i32),
+            ext: Some(json!({"warnings": ["fake_prior_warning"]})),
+            ..BidResponse::default()
+        };
+        assert!(response.seatbid.is_empty());
+        assert!(response.cur.is_empty());
+        assert_eq!(
+            serde_json::to_value(&response).unwrap(),
+            json!({
+                "id": "fake_rejected_auction", "seatbid": [], "nbr": 0_i32,
+                "ext": {"warnings": ["fake_prior_warning"]}
+            })
+        );
+    }
+
+    #[test]
+    fn ordinary_no_live_and_post_dispatch_no_bids_keep_their_existing_omission_rules() {
+        for reason in [None, Some(7_i32)] {
+            let response = BidResponse {
+                id: "fake_ordinary_no_bid".into(),
+                nbr: reason,
+                ..BidResponse::default()
+            };
+            let expected = reason.map_or_else(
+                || json!({"id": "fake_ordinary_no_bid"}),
+                |code| json!({"id": "fake_ordinary_no_bid", "nbr": code}),
+            );
+            assert_eq!(serde_json::to_value(response).unwrap(), expected);
         }
     }
 

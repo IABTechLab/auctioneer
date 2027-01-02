@@ -89,7 +89,7 @@ fn policy_diagnostic(
             .values()
             .filter_map(|entry| entry.settings.as_ref())
         {
-            let declaration = auctioneer_bidder::bidder_declarations()
+            let declaration = auctioneer_provider::bidder_declarations()
                 .iter()
                 .find(|row| row.key == settings.implementation_key());
             if let Some(missing) = declaration.filter(|row| !row.has_settings)
@@ -162,7 +162,7 @@ mod tests {
         let config = AuctioneerAppConfig::default();
         let registry = super::validation_error(
             &super::CompiledPolicyError::Registry(
-                auctioneer_bidder::RegistryBuildError::MissingBinding {
+                auctioneer_provider::RegistryBuildError::MissingBinding {
                     bidder: "fake_secret_canary",
                 },
             ),
@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn compiled_settings_owners_are_available_without_development_transport() {
         let mut checked = 0_usize;
-        for declaration in auctioneer_bidder::bidder_declarations() {
+        for declaration in auctioneer_provider::bidder_declarations() {
             if !declaration.has_settings {
                 continue;
             }

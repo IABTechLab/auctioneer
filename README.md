@@ -44,6 +44,7 @@ see the [vision](vision.md) for the distinction from the existing library.
 - **Signed user sync**: `/cookie_sync`, `/setuid`, `/getuids`, and the preflight use the generated App; issued UID state requires a MAC envelope. [Recorded native and Chromium loopback checks](docs/superpowers/plans/2026-09-30-usersync-verification.md) do not establish third-party-cookie acceptance or hosted-provider readiness.
 - **Bounded diagnostics**: permission-gated capture and sanitized projection into auction `ext.debug` are implemented. [Local diagnostic and qualification evidence](docs/testing/evidence/diagnostics-qualification-verification-20261015.md) retains explicit provider, resource, and publisher-readiness limitations.
 - **Controlled-native bidder delivery**: source registration is generated, and all 14 priority selected flows, including Sharethrough, Rubicon, and APS, are implemented under the [approved native contract](docs/superpowers/specs/2026-10-30-controlled-native-bidders-completion-design.md). [Recorded local acceptance](docs/testing/evidence/controlled-native-bidders-20261030.md) is not full-catalog completion or complete worst-case resource certification. New priority publications are native-only and inactive by default; existing guest publications remain unchanged.
+- **Request-scoped modules**: discovered General hooks, contextual enrichment and post-egress analytics controllers use the single runtime policy. No production module ships by default. Activation requires accepted host timing, resource and privacy facts; controller tests do not certify physical adapter readiness.
 
 Complete resource certification is outstanding; affected guest production
 readiness remains blocked. Hosted execution, Trusted Server embedding, and
@@ -59,8 +60,8 @@ The next priorities are direct Trusted Server embedding and a selected-bidder
 publisher pilot, then demand-led bidder expansion. Stored requests/accounts,
 currency/multibid/auction identity, creative caching, and full video delivery
 follow. Other shared parity work covers first-party data, floors/adjustments,
-AMP/native, privacy/transparency, compressed ingress, hooks/modules,
-metrics/analytics, and browser privacy compatibility. Residual full-catalog
+AMP/native, privacy/transparency, compressed ingress,
+metrics and browser privacy compatibility. Further module implementations and physical certification remain separate from the existing controllers. Residual full-catalog
 migration remains distinct from priority-flow delivery and bidder expansion.
 These plans do not claim implementation or production readiness.
 
@@ -93,8 +94,8 @@ for focused commands, required-feature checks and isolation rules. Retain
 Cargo's incremental cache; do not routinely clean targets between edits.
 
 ```sh
-cargo check --locked -p auctioneer-bidder --lib
-cargo test --locked -p auctioneer-bidder --lib endpoint_builder::tests::
+cargo check --locked -p auctioneer-provider --lib
+cargo test --locked -p auctioneer-provider --lib endpoint_builder::tests::
 ```
 
 Broad native checks (not the complete CI/guest/qualification matrix):
@@ -117,16 +118,107 @@ handler-to-socket privacy test. Its test-only dependency permits loopback
 transport; the fixture explicitly enables and configures its bidder. The test sweeps
 CCPA and all three disclosure activities independently.
 
+## Adding bidders
+
+Bidder implementations live in `auctioneer-provider`, under one
+`src/bidders/<implementation_key>/` folder per implementation. Build-time
+discovery reads that folder's `bidder.toml`; adding a bidder does not require a
+central registration list, a new crate or a per-bidder CI job.
+
+Start with the [bidder authoring workflow](docs/bidders/README.md#adding-a-bidder)
+and the [implementation rules](crates/auctioneer-provider/src/bidders/README.md).
+Keep source provenance, parameter schemas, protocol captures and conformance
+tests with their owner. A discovered factory is not permission to publish or
+enable it: metadata, endpoint, privacy, resource and adapter acceptance still
+apply. The inert [template](docs/templates/bidder/README.md) is a starting point,
+not an implemented or qualified bidder.
+
 ## Auction privacy configuration
 
 [`auctioneer.toml`](auctioneer.toml) is the direct runtime policy: root
 `schema_version = 1`, `host`, `account_defaults`, `accounts`, `bidders`,
-`features` and `floor_currency`. Existing EdgeZero typed validate/diff/push
+`features`, `floor_currency` and `modules`. Existing EdgeZero typed validate/diff/push
 commands consume that payload without `baked`, `startup` or `runtime` wrappers.
 Neutral compiled defaults are product data, never operator input to a build.
 CCPA and LMT enforcement default off; activity
 controls default to allow. GDPR enablement does not bypass independent
 CCPA, LMT, COPPA, or activity decisions. COPPA has no disable override.
+The module contract separately requires General, enrichment and analytics to
+honor US opt-outs and malformed selected US Privacy input regardless of host,
+account or channel CCPA settings: withhold IDs/user FPD, coarsen geo/IP and
+preserve TID permission. Those bidder-policy switches cannot relax module
+data restrictions. Ordered module execution requires discovered owners,
+explicit applicable timing, accepted resource facts and host capabilities;
+the reference leaves every module list empty and supplies no timing defaults.
+General request stages reserve `M + R`; enrichment reserves `M + 2R`, where
+`M` is `minimum_bidder_window_ms` and `R` is `construction_allowance_ms`.
+The additional enrichment allowance protects timeout completion before construction.
+Authoring validates feasibility against `max_tmax_ms`, not every request's
+effective tmax. A smaller `default_tmax_ms` can therefore leave requests that
+omit tmax without the required window; set it above the applicable reservation
+if those requests must execute modules. An explicit short tmax is not enlarged.
+Native acceptance does not certify a physical adapter.
+When no requested bidder can dispatch, the response uses OpenRTB Invalid
+Request (`nbr = 2`), correcting the previous erroneous value 7. A live bidder
+returning no bids or failing does not set this reason; explicit General
+rejection remains `nbr = 0`.
+Typed validate/diff/push checks module declarations, not adapter execution
+qualification. Selecting linked modules without accepted target resource facts
+refuses serving before any module factory or network request, using the fixed
+unavailable HTTP 500 category and operator diagnostic
+`module_qualification_unavailable`. A successful policy push is not a readiness
+certificate; no shipped adapter is declared module-ready by the native fixture.
+
+Module operator diagnostics use the `auctioneer::modules` log target and bounded
+fixed messages and compiled module keys, never rejected config values or request aliases. Most messages
+are reason names; the quoted sentence messages below are also fixed:
+
+General hook diagnostics emit once per reason/stage/compiled owner per auction;
+engine refusals emit once per stage. Response warnings remain per receiver.
+After the original deadline, request-stage engine diagnostics are silent, but
+raw, aggregate and final-stage failures remain visible because those stages
+still process returned bids.
+
+| Reason | Operator action |
+| --- | --- |
+| `module_qualification_unavailable` | Supply accepted facts for this adapter, selected modules and settings. |
+| `module_demand_invalid` / `module_demand_exceeded` | Supply a measurable selected policy within its independently qualified settings/population domain. Admission refuses with HTTP 500. |
+| `module_policy_invalid` / `module_settings_invalid` | Correct the policy structure or discovered owner settings before activation. Admission refuses with HTTP 500. |
+| `module_timing_infeasible` | Leave stage time below `max_tmax_ms` after the applicable reservation. |
+| `module_transport_unavailable` | Install the module transport owned by this host service. |
+| `module_analytics_host_unavailable` / `module_analytics_funding_unavailable` | Supply the productive completion host and accepted post-egress funding. |
+| `module_analytics_owner_mismatch` | Use the same transport and clock for the auction and completion owner. |
+| `general_host_ceiling_unavailable` | Supply the missing role-specific host answer; a policy push does not supply host capabilities. |
+| `general_host_read_too_slow` | Bring the host lookup within its qualified synchronous bound. |
+| `general_host_execution_denied` | Check the host's execution ceiling; the owner was deliberately skipped. |
+| `general_required_facts_unavailable` | Supply the declared protected facts and permissions; this hook was skipped. |
+| `general_callback_failed` / `general_action_discarded` / `general_work_limit_exceeded` | Inspect the compiled owner and stage; its change was discarded or its callback failed/exceeded its work bound. Ordinary policy rejection does not emit these warnings. |
+| `general_engine_unavailable` | Inspect the reported stage's time, input and funded capacity; the engine refused that stage's scope. |
+| `enrichment_contribution_discarded` | Inspect the fixed classification and compiled owner; that contribution was not committed. |
+| `enrichment_stage_unavailable` / `enrichment_bidder_window_unavailable` | Supply any missing enrichment host answer; check effective tmax, stage latency and the protected bidder/construction window. |
+| `enrichment_host_read_too_slow` | Bring this compiled owner's host lookup within its qualified synchronous bound; no enrichment owner runs with an unavailable answer. |
+| `enrichment_construction_allowance_exceeded` / `enrichment_dispatch_window_unavailable` | Check construction/credential latency against the configured allowance and original dispatch window. No unsent batch is dispatched. |
+| `general_bid_metadata_invalid` | Inspect the compiled bidder's metadata conversion; valid sibling bids survive. |
+| `general_response_diagnostic_omitted` | Check the funded response-bookkeeping capacity; the omitted warning does not restore refused bids. |
+| `analytics_start_expired` | Check the post-egress lifetime and host scheduling; no late delivery is started. |
+| `analytics_response_not_completed` | Delivery was not started because response egress did not complete successfully. |
+| `analytics_expired` / `analytics_clock_regressed` / `analytics_window_unavailable` | Check the productive lifetime and monotonic host clock. |
+| `analytics_executor_unavailable` / `analytics_executor_capacity_unavailable` | Supply an available executor with funded capacity. |
+| `analytics_recipient_unavailable` | Check the selected recipient's required facts and current privacy/authorization decision; no denied delivery is attempted. |
+| `analytics_recipient_denied` (INFO) | This compiled recipient was intentionally withheld by privacy/activity or derived-data authorization; no delivery is attempted. |
+| `analytics_capacity_unavailable` / `analytics_work_limit_exceeded` | Check accepted analytics storage/work funding and recipient execution against its qualified bounds. |
+| `analytics_endpoint_invalid` / `analytics_construction_discarded` | Correct the recipient's admitted endpoint or bounded request construction; no discarded request is sent. |
+| `analytics_transport_failed` / `analytics_transport_count_invalid` / `analytics_acknowledgement_failed` | Inspect the host transport's availability, result cardinality and bounded acknowledgement handling. |
+| "analytics auxiliary admission unavailable" | Check post-egress auxiliary funding/capacity and the remaining productive lifetime; delivery was not admitted. |
+| "analytics outcome projection unavailable" | Check funded outcome-projection capacity and missing/slow analytics host answers; no valid summary was handed off. |
+| "general final diagnostic omitted: response metadata capacity unavailable" | Check funded response-bookkeeping capacity; the diagnostic was omitted. |
+
+`analytics_access_denied` is a defensive delivery-time recheck failure, not a normal admission outcome. Analytics terminal statuses include `owner=<compiled key>`. The shared transport message changed from "bidder outbound error" to "outbound call error", including for ordinary bidder calls; update alerts using the old text. Failed module calls additionally emit `module_outbound_error` on `auctioneer::fanout` with the compiled role and owner key.
+
+Analytics completion failures retain their typed terminal classifications;
+they do not change an already completed auction response. Original auction
+expiry takes precedence over live-window diagnostics.
+
 Activity configuration accepts at most 128 rules per activity, 128 combined
 name/type entries per rule, and 128 UTF-8 bytes per component name. Runtime
 rule arrays replace inherited arrays; `rules = []` clears them.
@@ -360,7 +452,7 @@ certification, affiliation or endorsement.
 
 The [NOTICE](NOTICE) records upstream credit and the retained Prebid Server
 copyright notice. The unchanged
-[shared reference license](crates/auctioneer-bidder/src/bidders/LICENSE.reference)
+[shared reference license](crates/auctioneer-provider/src/bidders/LICENSE.reference)
 remains with the bidder source witnesses. The patched schema compiler retains
 its [MIT license](vendor/jsonschema-macros-core/LICENSE). The patched
 `regex-automata` retains its [MIT](vendor/regex-automata/LICENSE-MIT) or

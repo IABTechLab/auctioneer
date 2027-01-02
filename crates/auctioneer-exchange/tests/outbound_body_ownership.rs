@@ -136,8 +136,8 @@ mod tests {
     use std::thread;
 
     use super::alloc_track::{peak_on_this_thread, reset_on_this_thread};
-    use auctioneer_bidder::bidder::EntryPoint;
-    use auctioneer_bidder::{
+    use auctioneer_provider::bidder::EntryPoint;
+    use auctioneer_provider::{
         BidderHttpRequest, BidderName, BidderRequestInfo, CallBudget, EndpointRejectReason,
         EndpointValidator, OutboundRequestSink, SinkLimits,
     };

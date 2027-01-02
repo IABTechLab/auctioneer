@@ -1,7 +1,7 @@
 //! Portable service admission, independent of any real bidder implementation.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 mod support;
 
@@ -10,7 +10,6 @@ mod tests {
     use super::fake_bidder::FakeBidder;
     use super::support::response_budgets;
     use async_trait::async_trait;
-    use auctioneer_bidder::{BidderHttpResponse, BidderRegistry, BidderRequestInfo};
     use auctioneer_config_data::types::{AccountConfig, BidderInfo};
     use auctioneer_exchange::scrub::DisclosureAudit;
     use auctioneer_exchange::{
@@ -23,6 +22,7 @@ mod tests {
         types::{bid_request::BidRequest, bid_response::BidResponse},
     };
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{BidderHttpResponse, BidderRegistry, BidderRequestInfo};
     use auctioneer_runtime::bidder_credentials::{
         BidderCredentialSource, BidderCredentials, CredentialUnavailable,
     };
@@ -62,6 +62,7 @@ mod tests {
                 .map(|call| {
                     self.0.lock().unwrap().push(call.request.url().to_owned());
                     BidderCallResult {
+                        transport_reach: auctioneer_exchange::TransportReach::Reached,
                         result: Ok(BidderHttpResponse::new(204, vec![], vec![])),
                         elapsed: Duration::ZERO,
                     }

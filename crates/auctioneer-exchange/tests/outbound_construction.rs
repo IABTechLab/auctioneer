@@ -1,5 +1,5 @@
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 mod support;
 
@@ -8,10 +8,6 @@ mod tests {
     use crate::fake_bidder::FakeBidder;
     use crate::support::response_budgets;
     use async_trait::async_trait;
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
-        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-    };
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig};
     use auctioneer_exchange::construction_costs;
     use auctioneer_exchange::scrub::DisclosureAudit;
@@ -24,6 +20,10 @@ mod tests {
     use auctioneer_openrtb::types::{bid_request::BidRequest, bid_response::BidResponse};
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
+        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+    };
     use auctioneer_runtime::{
         AuctionBudget, ChargeKind, Clock as _, FakeClock, ResourceError, SeededRng,
     };
@@ -48,6 +48,7 @@ mod tests {
                 .map(|call| {
                     self.0.lock().unwrap().push(call.request.url().to_owned());
                     BidderCallResult {
+                        transport_reach: auctioneer_exchange::TransportReach::Reached,
                         result: Ok(BidderHttpResponse::new(204, vec![], vec![])),
                         elapsed: Duration::ZERO,
                     }
@@ -232,7 +233,7 @@ mod tests {
             }
             for _ in 0..=self.additional_rows {
                 sink.diagnostic(
-                    auctioneer_bidder::ConstructionDiagnostic::InvalidImpressionParameters,
+                    auctioneer_provider::ConstructionDiagnostic::InvalidImpressionParameters,
                 );
             }
             for _ in 0..self.sink_failures {
@@ -552,7 +553,7 @@ mod tests {
         let mut host = host();
         host.resource_limits.max_outbound_request_bytes = 1024;
         let (response, sent) = run_response(&host, &registry(), request(2048));
-        assert_eq!(response.nbr, Some(7_i32));
+        assert_eq!(response.nbr, Some(2_i32));
         let ext = response.ext.unwrap();
         assert!(sent.is_empty());
         for name in ["fake_first", "fake_second"] {

@@ -50,12 +50,12 @@ tests. A crate-local convention must not weaken them.
 
 ## Enforcement
 
-`auctioneer-bidder`'s workspace-wide `test_isolation` target checks source imports
+`auctioneer-provider`'s workspace-wide `test_isolation` target checks source imports
 in every crate, including nested attributes, expression-position includes and
 generated-directory escapes. Run it after changing module or test wiring:
 
 ```sh
-cargo test -p auctioneer-bidder --test test_isolation --locked
+cargo test -p auctioneer-provider --test test_isolation --locked
 ```
 
 Do not narrow the scanned crates or weaken these controls to make a new source

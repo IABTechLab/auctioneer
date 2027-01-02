@@ -28,7 +28,7 @@
 //! observed value against the charged one.
 //!
 //! The two bidder-derived inputs arrive as scalars. `outbound_meta_bytes`
-//! is computed by `auctioneer-bidder`, which owns the byte-pool layout, and
+//! is computed by `auctioneer-provider`, which owns the byte-pool layout, and
 //! passed into [`validate_isolate_limits`] already finished: this crate
 //! depends on no auctioneer crate and must never re-derive a layout it does
 //! not own.
@@ -1382,7 +1382,7 @@ pub fn validate_aux_route_peak(
 /// Prove a configuration fits its isolate, and hand back every term.
 ///
 /// `outbound_meta_bytes` is the finished per-call metadata charge from
-/// `auctioneer_bidder::outbound_meta_bytes`. It arrives as a scalar
+/// `auctioneer_provider::outbound_meta_bytes`. It arrives as a scalar
 /// precisely so no byte-pool layout constant crosses the crate
 /// boundary: a second copy of that layout here would silently diverge
 /// from the pool the sink actually allocates.

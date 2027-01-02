@@ -8,11 +8,13 @@
 //!   already sorted; we never re-shuffle).
 
 use crate::responsetime::ResponseTimeStat;
-use auctioneer_bidder::{BidderName, BrowserAuctionConfig, ConstructionDiagnostics, TypedBid};
 use auctioneer_openrtb::types::bid_response::{Bid, BidResponse, SeatBid};
+use auctioneer_provider::{BidderName, BrowserAuctionConfig, ConstructionDiagnostics, TypedBid};
 use serde::ser::{Error as _, SerializeSeq as _};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+const NO_BID_INVALID_REQUEST: i32 = 2;
 
 /// A single error/warning row. The wire shape is
 /// `{code, message}` — the code is a raw `u32` so any code value
@@ -46,6 +48,9 @@ pub struct BidderResultBundle {
     /// True iff at least one outbound call dispatched (i.e. the bidder
     /// produced a `make_requests` result that survived limits + privacy).
     pub dispatched: bool,
+    /// At least one successful transport result was decoded by `make_bids`.
+    /// Empty decoded responses count; preflight, transport and decoder errors do not.
+    pub decoded_response: bool,
     /// Canonical identity is retained once, not copied into every provider record.
     pub browser_auctions: Option<BrowserAuctionResult>,
 }
@@ -79,7 +84,7 @@ pub struct ResponseInput {
 /// with the rest of the error path).
 pub fn build_response(input: ResponseInput) -> Result<BidResponse, serde_json::Error> {
     let no_live = input.bundles.values().all(|b| !b.dispatched);
-    let nbr = (no_live && !input.bundles.is_empty()).then_some(7_i32);
+    let nbr = (no_live && !input.bundles.is_empty()).then_some(NO_BID_INVALID_REQUEST);
 
     // Everything that READS the bundles runs before the bids are moved
     // out of them, so the move below is the last use.
@@ -324,11 +329,70 @@ mod tests {
         BidderName, BidderResultBundle, BrowserAuctionResult, ErrorEntry, ResponseInput,
         build_response,
     };
-    use auctioneer_bidder::BrowserAuctionConfig;
+    use auctioneer_provider::BrowserAuctionConfig;
     use serde_json::json;
     use std::collections::BTreeMap;
 
     const RESERVED_PREBID_NAMESPACE: &str = "prebid";
+
+    #[test]
+    fn invalid_request_no_bid_code_requires_only_undispatched_nonempty_bundles() {
+        for (dispatched, failed, expected_nbr) in [
+            (false, false, Some(2_i32)),
+            (false, true, Some(2_i32)),
+            (true, false, None),
+            (true, true, None),
+        ] {
+            let response = build_response(ResponseInput {
+                bidder_visible_tmax_ms: 750,
+                auction_timestamp_ms: 42,
+                return_all_bid_status: false,
+                seatnonbid: BTreeMap::new(),
+                bundles: BTreeMap::from([(
+                    BidderName::new("fake_bidder"),
+                    BidderResultBundle {
+                        dispatched,
+                        errors: if failed {
+                            vec![ErrorEntry {
+                                code: 1,
+                                message: "fixed failure".into(),
+                            }]
+                        } else {
+                            Vec::new()
+                        },
+                        ..BidderResultBundle::default()
+                    },
+                )]),
+                construction_diagnostics: BTreeMap::new(),
+                prebid_errors: Vec::new(),
+                prebid_warnings: Vec::new(),
+            })
+            .unwrap();
+            assert!(response.seatbid.is_empty());
+            assert!(response.cur.is_empty());
+            assert_eq!(response.nbr, expected_nbr);
+            let wire = serde_json::to_value(&response).unwrap();
+            assert_eq!(
+                wire.get("nbr").and_then(serde_json::Value::as_i64),
+                expected_nbr.map(i64::from)
+            );
+        }
+        let empty = build_response(ResponseInput {
+            bidder_visible_tmax_ms: 750,
+            auction_timestamp_ms: 42,
+            return_all_bid_status: false,
+            seatnonbid: BTreeMap::new(),
+            bundles: BTreeMap::new(),
+            construction_diagnostics: BTreeMap::new(),
+            prebid_errors: Vec::new(),
+            prebid_warnings: Vec::new(),
+        })
+        .unwrap();
+        assert!(empty.nbr.is_none());
+        assert!(empty.seatbid.is_empty());
+        assert!(empty.cur.is_empty());
+        assert!(serde_json::to_value(&empty).unwrap().get("nbr").is_none());
+    }
 
     #[test]
     fn browser_only_results_move_payloads_with_authoritative_alias_and_adapter_names() {
@@ -439,7 +503,7 @@ mod tests {
 
     #[test]
     fn nonfatal_diagnostics_join_existing_errors_without_losing_global_alias_rows() {
-        use auctioneer_bidder::{ConstructionDiagnostic, ConstructionDiagnostics};
+        use auctioneer_provider::{ConstructionDiagnostic, ConstructionDiagnostics};
         use serde_json::json;
 
         let mut diagnostics = ConstructionDiagnostics::default();

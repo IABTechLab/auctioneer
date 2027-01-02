@@ -1,7 +1,7 @@
 //! Allocation and privacy guards over the sealed projector, collector and engine.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 use auctioneer_runtime::test_support::alloc_track;
@@ -15,12 +15,12 @@ static ALLOCATOR: debug_allocation::Allocator = debug_allocation::Allocator;
 #[cfg(test)]
 mod tests {
     use super::{alloc_track, debug_allocation};
-    use auctioneer_bidder::{
+    use auctioneer_exchange::debug::capture::Capture;
+    use auctioneer_exchange::{BidderCallResult, FanoutError};
+    use auctioneer_provider::{
         BidderError, BidderErrorKind, BidderHttpResponse, DebugBodyEligibility, DebugBodySchema,
         DebugBodyStatus, project_request_body,
     };
-    use auctioneer_exchange::debug::capture::Capture;
-    use auctioneer_exchange::{BidderCallResult, FanoutError};
     use auctioneer_runtime::bounded_json::NODE_RETAINED_BYTES;
     use auctioneer_runtime::debug_budget::{
         DEBUG_BODY_INPUT_FACTOR, DEBUG_CONVERSION_RETAINED_FACTOR, DEBUG_DEPTH_FRAME_BYTES,
@@ -55,6 +55,7 @@ mod tests {
 
     fn response(value: &Value) -> BidderCallResult {
         BidderCallResult {
+            transport_reach: auctioneer_exchange::TransportReach::Reached,
             result: Ok(BidderHttpResponse::from_transport(
                 200,
                 vec![
@@ -77,6 +78,38 @@ mod tests {
     fn projected(part: &Value) -> Value {
         assert_eq!(part["body_status"], "captured");
         serde_json::from_str(part["body"].as_str().unwrap()).unwrap()
+    }
+
+    fn assert_collected_debug_rows(
+        value: &Value,
+        alias: &str,
+        calls: usize,
+        headers: bool,
+        complete: bool,
+    ) -> usize {
+        let rows = value["httpcalls"][alias].as_array().unwrap();
+        assert!(!rows.is_empty());
+        let kept = rows.len();
+        assert_eq!(
+            value["dropped_calls"],
+            calls
+                .checked_sub(kept)
+                .expect("kept rows cannot exceed calls")
+        );
+        if !headers {
+            assert_eq!(kept, calls.min(64));
+        }
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row["call_index"], index);
+            assert_eq!(projected(&row["request"]), json!({"test": 1_i32}));
+            if complete {
+                assert_eq!(row["response"]["status"], 204_i32);
+                assert_eq!(row["response"]["body_status"], "empty");
+            } else {
+                assert!(row.get("response").is_none());
+            }
+        }
+        kept
     }
 
     #[test]
@@ -180,6 +213,7 @@ mod tests {
             thread::spawn(move || {
                 let request = outbound(&json!({"test": 1_i32}), headers);
                 let empty = BidderCallResult {
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result: Ok(
                         BidderHttpResponse::new(204, vec![], vec![]).within_node_budget(4096)
                     ),
@@ -223,23 +257,7 @@ mod tests {
                 let peak = capture_peak.max(retained + conversion_peak);
                 assert!(retained <= MAX_DEBUG_RETAINED_BYTES);
                 assert!(u64::try_from(wire.len()).unwrap() <= MAX_DEBUG_SERIALIZED_BYTES);
-                let rows = value["httpcalls"][&alias].as_array().unwrap();
-                assert!(!rows.is_empty());
-                let kept = rows.len();
-                assert_eq!(value["dropped_calls"], calls - kept);
-                if !headers {
-                    assert_eq!(kept, calls.min(64));
-                }
-                for (index, row) in rows.iter().enumerate() {
-                    assert_eq!(row["call_index"], index);
-                    assert_eq!(projected(&row["request"]), json!({"test": 1_i32}));
-                    if complete {
-                        assert_eq!(row["response"]["status"], 204_i32);
-                        assert_eq!(row["response"]["body_status"], "empty");
-                    } else {
-                        assert!(row.get("response").is_none());
-                    }
-                }
+                let kept = assert_collected_debug_rows(&value, &alias, calls, headers, complete);
                 let conversion_funded = MAX_DEBUG_RETAINED_BYTES * DEBUG_CONVERSION_RETAINED_FACTOR
                     + (u64::try_from(kept).unwrap() * DEBUG_ROW_VALUE_NODES
                         + DEBUG_OUTER_VALUE_NODES)
@@ -518,6 +536,7 @@ mod tests {
             capture.complete(
                 slot,
                 &BidderCallResult {
+                    transport_reach: auctioneer_exchange::TransportReach::Reached,
                     result,
                     elapsed: Duration::ZERO,
                 },
@@ -543,6 +562,7 @@ mod tests {
 
     fn engine_results(count: usize, mime: &str) -> Vec<BidderCallResult> {
         iter::repeat_with(|| BidderCallResult {
+            transport_reach: auctioneer_exchange::TransportReach::Reached,
             result: Ok(BidderHttpResponse::from_transport(
                 200,
                 vec![("Content-Type".into(), mime.into())],

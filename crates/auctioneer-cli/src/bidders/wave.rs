@@ -284,7 +284,7 @@ source_files = [
 
 [[bidders.operations]]
 id = "display_check"
-driver = "auctioneer-bidder::fake_example"
+driver = "auctioneer-provider::fake_example"
 assertion = "Display request and response mappings need Rust tests."
 shared_prerequisites = ["core_gate"]
 "#
@@ -372,7 +372,7 @@ shared_prerequisites = ["core_gate"]
         assert_eq!(wave.bidders[0].operations[0].id, "operation_0");
         assert_eq!(
             wave.bidders[0].operations[0].driver,
-            "auctioneer-bidder::fake_example"
+            "auctioneer-provider::fake_example"
         );
         assert_eq!(
             wave.bidders[0].operations[0].shared_prerequisites,
@@ -395,7 +395,7 @@ shared_prerequisites = ["core_gate"]
     fn committed_priority_contract_passes_the_shared_parser() {
         use sha2::{Digest as _, Sha256};
         let bytes = include_bytes!(
-            "../../../auctioneer-bidder/tests/conformance/fixtures/waves/priority.toml"
+            "../../../auctioneer-provider/tests/conformance/fixtures/waves/priority.toml"
         );
         assert_eq!(
             hex::encode(Sha256::digest(bytes)),
@@ -560,7 +560,7 @@ shared_prerequisites = ["core_gate"]
             "review_status = \"pending\"",
             "routing = \"https_review_pending\"",
             "path = \"adapters/fake_exampleBase/fake_example.go\"",
-            "driver = \"auctioneer-bidder::fake_example\"",
+            "driver = \"auctioneer-provider::fake_example\"",
         ] {
             assert_eq!(text.matches(line).count(), 1);
             let duplicated = text.replace(line, &format!("{line}\n{line}"));
@@ -872,7 +872,7 @@ shared_prerequisites = ["core_gate"]
     #[test]
     fn driver_is_a_two_segment_test_label_not_a_command_or_path() {
         for valid in [
-            "auctioneer-bidder::fake_bidder".to_owned(),
+            "auctioneer-provider::fake_bidder".to_owned(),
             "auctioneer-core::bidder_onboarding".to_owned(),
             format!("{}::{}", "x".repeat(64), "y".repeat(64)),
         ] {
